@@ -1693,6 +1693,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stop_file_must_not_exist_at_startup() {
+        let dir = std::env::temp_dir().join(format!("eve-bots-stop-fixture-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("worker.stop");
+        let _ = std::fs::remove_file(&marker);
+        require_fresh_stop_file(&marker).unwrap();
+        std::fs::write(&marker, b"").unwrap();
+        assert!(require_fresh_stop_file(&marker).is_err());
+        assert!(marker.exists(), "caller owns the marker");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn chat_host_flag_parses_and_sets_the_config() {
         let sa = parse_chat_host("127.0.0.1:5222").unwrap();
         assert!(parse_chat_host("localhost:5222").is_err());

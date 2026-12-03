@@ -365,3 +365,17 @@ without complete corresponding source and the original license and notices.
 Python with tkinter is still required for the launcher. The operator must
 prepare their own client and content on a disconnected host. The package
 is a preview, not proof of gameplay or an equivalent of the Linux jail.
+
+### Build and real worker validation
+
+The build now compiles and executes a tiny synthetic Rust MSVC program
+first to detect a missing target or linker, and runs a locked offline
+Cargo check of eve-crypto for that target before the full workspace.
+A missing distro dependency still requires review, not an alternate
+registry. The controls smoke runner now starts the actual native
+eve-bots worker with no roster, asks it to list groups via the authenticated
+dashboard, requires the expected empty-group response, and requests a
+cooperative stop-file exit. It does not spawn actual pilots or exercise
+client gameplay. Preview packaging requires a receipt including the
+new dependency-check step. These are new validation paths; execution
+on Windows remains pending.

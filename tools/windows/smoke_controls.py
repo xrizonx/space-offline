@@ -2,6 +2,7 @@
 """Manual native Windows bot/admin ACL and protocol smoke test (no game client)."""
 import argparse
 import http.client
+import json
 import os
 from pathlib import Path
 import shutil
@@ -9,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
 sys.path.append(str(Path(__file__).resolve().parent))
@@ -41,6 +43,60 @@ def bot_hello(address, token):
             return lines.readline(64).strip()
 
 
+def list_bots(address, token):
+    host, port = address.split(":")
+    conn = http.client.HTTPConnection(host, int(port), timeout=15)
+    try:
+        conn.request("POST", "/api/action/bots", body=json.dumps({"words": "list"}),
+                     headers={"X-Admin-Token": token, "Content-Type": "application/json"})
+        response = conn.getresponse()
+        raw = response.read(65536)
+        if response.status != 200:
+            return False
+        reply = json.loads(raw)
+        return reply.get("ok") is True and "no bot groups" in reply.get("text", "")
+    finally:
+        conn.close()
+
+
+def exercise_worker(binary, game, admin, token, control, run, timeout, content=None):
+    marker = run / "worker.stop"
+    cmd = [str(binary), "--connect", game, "--control", str(control),
+           "--stop-file", str(marker)]
+    if content is not None:
+        cmd += ["--content", str(content)]
+    with (run / "worker.log").open("xb") as log:
+        worker = subprocess.Popen(cmd, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                require(worker.poll() is None, "Worker exited before authenticated relay")
+                try:
+                    if list_bots(admin, token):
+                        break
+                except (OSError, ValueError, http.client.HTTPException):
+                    pass
+                time.sleep(2)
+            else:
+                raise RuntimeError("Worker did not answer authenticated list command")
+            print("PASS: actual eve-bots worker answered dashboard list command")
+            marker.touch(exist_ok=False)
+            require(worker.wait(timeout=timeout) == 0, "Worker cooperative shutdown failed")
+        finally:
+            if worker.poll() is None:
+                try:
+                    marker.touch(exist_ok=True)
+                    worker.wait(timeout=10)
+                except (OSError, subprocess.TimeoutExpired):
+                    # Only this disposable test worker, never another process.
+                    worker.kill()
+                    worker.wait(timeout=10)
+    report = (run / "worker.log").read_text(encoding="utf-8", errors="replace")
+    require("stop-file request: stopping workers" in report, "Worker stop-file evidence missing")
+    marker.unlink(missing_ok=True)
+    print("PASS: actual eve-bots worker stopped cooperatively")
+
+
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
@@ -49,6 +105,7 @@ def require(condition, message):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=smoke.DEFAULT_BIN)
+    parser.add_argument("--bots-binary", type=Path, help="defaults to eve-bots.exe beside the server")
     parser.add_argument("--content", type=Path)
     parser.add_argument("--timeout", type=int, default=120)
     args = parser.parse_args()
@@ -57,8 +114,9 @@ def main():
     if args.timeout < 5:
         parser.error("timeout must be at least 5 seconds")
     binary = args.binary.resolve()
-    if not binary.is_file():
-        parser.error("build the native server first")
+    worker_binary = args.bots_binary.resolve() if args.bots_binary else binary.with_name("eve-bots.exe")
+    if not binary.is_file() or not worker_binary.is_file():
+        parser.error("build the native server and worker first")
     local = Path(os.environ["LOCALAPPDATA"])
     control = local / ("SpaceOffline-Control-smoke-" + uuid.uuid4().hex)
     if control.exists():
@@ -98,6 +156,8 @@ def main():
             require(bot_hello(addr, "invalid-test-token") == b"NO", "Bot link must refuse invalid token")
             require(bot_hello(addr, bot_token) == b"OK", "Bot link must accept its private token")
             print("PASS: authenticated bot-control greeting")
+            exercise_worker(worker_binary, game, admin, token, control, run, args.timeout,
+                            bundle if args.content else None)
             second_addr = smoke.local_address()
             while second_addr in (game, admin):
                 second_addr = smoke.local_address()

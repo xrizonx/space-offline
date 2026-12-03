@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = "x86_64-pc-windows-msvc"
@@ -17,6 +18,21 @@ SPEC.loader.exec_module(receipt)
 
 def run(args, cwd=ROOT):
     subprocess.run(args, cwd=cwd, check=True)
+
+
+def check_toolchain(out, report):
+    """Fail early on a missing Rust target or MSVC linker, before workspace build."""
+    for tool in ("rustc", "cargo"):
+        run([tool, "-V"])
+        report.data[tool] = receipt.command_text([tool, "-V"], ROOT)
+    with tempfile.TemporaryDirectory(prefix="toolchain-", dir=out) as tmp:
+        source = Path(tmp) / "probe.rs"
+        exe = Path(tmp) / "probe.exe"
+        source.write_text("fn main() {}\n", encoding="utf-8")
+        run(["rustc", "--target", TARGET, str(source), "-o", str(exe)])
+        if not exe.is_file():
+            raise RuntimeError("MSVC toolchain did not produce a probe executable")
+        run([str(exe)])
 
 
 def main():
@@ -37,7 +53,7 @@ def main():
     registry = args.registry.absolute()
     out = ROOT / "out/windows-build"
     report = receipt.Receipt(out / "reports", ROOT, TARGET, {
-        "registry": True, "toolchain": True, "release_build": True,
+        "registry": True, "toolchain": True, "target_dependency_check": True, "release_build": True,
         "workspace_tests": args.test, "python_tests": args.test,
         "server_smoke": args.smoke, "controls_smoke": args.smoke_controls,
         "binary_hashes": True,
@@ -51,11 +67,7 @@ def main():
             raise RuntimeError("missing verified distro registry; see docs/guides/windows11.md")
         report.step("registry", lambda: run([sys.executable, "-I", str(ROOT / "tools/windows/prepare_registry.py"),
                                              "--check", "--destination", str(registry)]))
-        def toolchain():
-            for tool in ("rustc", "cargo"):
-                run([tool, "-V"])
-                report.data[tool] = receipt.command_text([tool, "-V"], ROOT)
-        report.step("toolchain", toolchain)
+        report.step("toolchain", lambda: check_toolchain(out, report))
         config = out / "registry.toml"
         config.write_text("[source.distro]\ndirectory = " +
                           json.dumps(registry.as_posix(), ensure_ascii=False) +
@@ -63,6 +75,11 @@ def main():
         common = ["cargo", "--config", str(config)]
         flags = ["--locked", "--offline", "--workspace", "--target", TARGET,
                  "--target-dir", str(out), "--jobs", str(args.jobs)]
+        # Check the approved randomness dependency on the requested target
+        # first. Never relax the lockfile or replace a failed crate.
+        report.step("target_dependency_check", lambda: run(
+            common + ["check", "--locked", "--offline", "-p", "eve-crypto", "--target", TARGET,
+                      "--target-dir", str(out), "--jobs", str(args.jobs)], ROOT / "server"))
         report.step("release_build", lambda: run(common + ["build", "--release"] + flags, ROOT / "server"))
         if args.test:
             report.step("workspace_tests", lambda: run(common + ["test"] + flags, ROOT / "server"))

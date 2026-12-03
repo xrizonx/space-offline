@@ -12,6 +12,7 @@ Never distribute client files, extracted data, credentials or saves.
 - [x] M1 prevent Windows process termination during stale-content cleanup.
 - [x] M1 source: stage only allowlisted distro crates from a trusted exported registry, verify digests before publication, refuse existing destinations, integrate into Windows build.
 - [x] M1 source: unique local build receipts with revision, clean-tree state, toolchain, binary hashes and requested-step results.
+- [x] M1 source: early native MSVC link-and-run probe and locked offline target dependency check before full compilation.
 - [ ] M1 validate actual MSVC release build and full tests using verified apt registry; confirm distro getrandom supports MSVC without changing dependencies.
 - [x] M2 source: native Windows extraction writer lease and failed bundle-publication rollback; synthetic regression tests.
 - [ ] M2 native extraction and complete pinned bundle check on Windows.
@@ -21,6 +22,7 @@ Never distribute client files, extracted data, credentials or saves.
 - [ ] M2 complete full workspace platform audit and run native persistence / lock tests.
 - [x] M2 source implementation: dedicated NTFS ACL-backed control directory, verified token readers, exclusive directory lease, opt-in loopback admin and bot control.
 - [x] M2 add Windows ACL positive/negative unit tests and manual authenticated dashboard/bot-link smoke runner (source only).
+- [x] M2 source: extend controls smoke to exercise a real worker through authenticated dashboard list and cooperative shutdown, plus stop-marker regression.
 - [ ] M2 execute native ACL tests and dashboard/bot worker integration before considering controls supported.
 - [x] M3 experimental GUI launcher, account input, loopback server lifecycle and client launch parameters (source only).
 - [x] M3 launcher readiness now uses the existing protocol greeting probe in a background worker; no stop-file request before readiness.
