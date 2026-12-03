@@ -497,3 +497,13 @@ of gameplay or the isolated client environment. Build receipts and
 GitHub job logs are the failure evidence. Artifacts expire after 30
 days (receipts 14). No client data, saves, tokens or user logs are
 uploaded. A red run is not a release.
+
+### CI run 1 registry mismatch
+
+Run 47185421786 downloaded the three signed packages but rejected the
+amd64 libc 0.2.178 tree; cfg-if and getrandom matched. The registry
+fetcher now logs expected and observed libc digests and tries the same
+package revision for other signed Ubuntu architectures. It accepts only
+an exact match, then reruns the full existing dependency verifier. This
+is a candidate recovery path, not evidence that the original digest
+has been recovered. No dependency policy changes or Docker fallback.

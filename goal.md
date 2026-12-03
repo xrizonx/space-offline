@@ -61,3 +61,7 @@ Cargo, Docker and GitHub DNS access; the audited apt registry has not
 been supplied to a Windows build host. The first native build is now
 the next validation milestone; avoid feature churn until its receipt
 and logs reveal actual failures.
+
+CI run 1 (47185421786): signed downloads passed; libc tree digest mismatch;
+Windows job skipped. Follow-up: exact-match signed architecture candidates
+and explicit digest logs. Await CI evidence; no hashes changed.
