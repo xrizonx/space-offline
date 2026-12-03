@@ -33,7 +33,8 @@ Never distribute client files, extracted data, credentials or saves.
 - [x] M4 source foundation: optional bot worker stop-file lifecycle and join of tracked spawned workers.
 - [x] M3 source: save only client folder preference; read-only diagnostics; core bundle checks; separate dev world, dashboard link and cooperative worker controls (explicit experimental opt-in).
 - [ ] M4 validate bot controls, second client and LAN (only after isolation and security validation).
-- [ ] M4 portable distribution, documented manual smoke tests and release validation.
+- [x] M4 source: local preview packaging gate requires same clean Git revision, passing requested native build and all regression/smoke checks, and matching executable hashes; ZIP includes complete tracked source and notices.
+- [ ] M4 execute validated portable preview packaging and test on a fresh Windows host; standalone launcher EXE, release validation.
 
 A source change is not a successful build or verified gameplay. Do not mark
 those checks complete without actual evidence. No assumptions about the live

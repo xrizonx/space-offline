@@ -346,3 +346,22 @@ folder button opens the directory containing the admin token; copy it
 locally into the dashboard yourself, do not send or save it elsewhere.
 These controls are opt-in, not native-validated, and do not enable LAN or
 connected-host play. Use the separate dev world for all experiments.
+
+## Portable preview packaging (not a standalone EXE)
+
+After a successful native build with --test --smoke --smoke-controls, use
+the exact generated build receipt path:
+
+    py -3 -I tools/windows/package.py --receipt out/windows-build/reports/build-<id>.json
+
+This refuses a dirty or changed checkout, an incomplete receipt, any
+unexecuted required test, or a changed executable. It uses git archive for
+the complete tracked source and license notices, adds only the four
+verified native executables and the validated receipt, checks their hashes
+inside the ZIP, and prints the ZIP's SHA-256. No user worlds, settings,
+tokens, logs, client files, extracted data or dependency registry are
+included. The output is under out/windows-dist. Do not share modified builds
+without complete corresponding source and the original license and notices.
+Python with tkinter is still required for the launcher. The operator must
+prepare their own client and content on a disconnected host. The package
+is a preview, not proof of gameplay or an equivalent of the Linux jail.

@@ -79,7 +79,7 @@ def main():
         if args.test:
             def python_tests():
                 for test in ("test_launcher.py", "test_smoke.py", "test_isolation.py",
-                             "test_registry.py", "test_build_receipt.py"):
+                             "test_registry.py", "test_build_receipt.py", "test_package.py"):
                     run([sys.executable, "-I", str(ROOT / "tools/windows" / test)])
                 for test in ("test_content.py", "test_check_deps.py"):
                     run([sys.executable, "-I", str(ROOT / "tools" / test)])
