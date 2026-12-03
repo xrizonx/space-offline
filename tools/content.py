@@ -324,7 +324,8 @@ class Ctx:
 
     def input(self, path):
         """Record an authored `content/` file a section read (`input` rows)."""
-        self.inputs[os.path.relpath(path, os.path.dirname(_HERE))] = sha256_file(path)
+        rel = os.path.relpath(path, os.path.dirname(_HERE)).replace(os.sep, "/")
+        self.inputs[rel] = sha256_file(path)
         return path
 
     def messages(self):
@@ -796,6 +797,10 @@ def _sweep_stale(out):
     for d in glob.glob(glob.escape(out) + ".tmp-*"):
         pid = d.rsplit("-", 1)[-1]
         if not pid.isdigit():
+            continue
+        # On Windows os.kill(pid, 0) terminates the process. Leave other
+        # processes' staging directories for explicit operator cleanup instead.
+        if os.name == "nt" and int(pid) != os.getpid():
             continue
         try:
             if int(pid) != os.getpid():
