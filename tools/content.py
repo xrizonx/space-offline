@@ -904,6 +904,8 @@ def _windows_extract_lock(out):
 def publish_bundle(tmp, out):
     """Publish a complete staging directory; restore the old one on failure."""
     if not os.path.exists(out):
+        if glob.glob(glob.escape(out) + ".old-*"):
+            raise ContentError("previous bundle backup exists while output is absent; recover it manually")
         os.rename(tmp, out)
         return
     old = "%s.old-%d" % (out, os.getpid())

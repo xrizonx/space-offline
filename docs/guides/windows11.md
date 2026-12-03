@@ -420,3 +420,23 @@ registry, or a game client:
 This is not a native build receipt. The native build still requires
 the approved registry and all requested native checks. Registry staging
 or missing-registry errors now mark the registry receipt step failed.
+
+## First pinned-content preparation
+
+After building and manually preparing your own separate client copy,
+disconnect all networking and close all server/client/helper processes.
+Run the dedicated operator command:
+
+    py -3 -I tools/windows/prepare_content.py --client 'D:\EVE-offline\tq-offline' --confirm-disconnected
+
+It uses the pinned build, full sections and sibling ResFiles, checks
+network configuration before and after, validates manifest paths,
+authored input hashes, recorded resource-index MD5s and the existing
+full client-backed content --check. Use --check-only to verify an existing
+bundle without extracting. It does not patch or launch anything. The
+index comparison is not a complete independent checksum of every cached
+resource. The launcher also checks authored input freshness before Start
+and compares the selected client's resource index before Play. If an
+interrupted publication leaves only a backup, new publication is refused
+until the operator recovers the old bundle. Native extraction remains
+unverified.

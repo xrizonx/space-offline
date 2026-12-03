@@ -31,6 +31,10 @@ _guard_spec = importlib.util.spec_from_file_location(
     "space_offline_isolation", Path(__file__).with_name("isolation.py"))
 isolation = importlib.util.module_from_spec(_guard_spec)
 _guard_spec.loader.exec_module(isolation)
+_bundle_spec = importlib.util.spec_from_file_location(
+    "space_offline_bundle_validation", Path(__file__).with_name("bundle_validation.py"))
+bundle_validation = importlib.util.module_from_spec(_bundle_spec)
+_bundle_spec.loader.exec_module(bundle_validation)
 
 
 def pinned_build(root=ROOT):
@@ -126,10 +130,26 @@ def bot_args(control, stopfile):
             "--stop-file", str(stopfile)]
 
 
-def verify_bundle():
-    # Import the existing verifier, keeping tools/ behind the standard library.
-    sys.path.append(str(ROOT / "tools"))
+def content_module():
+    # Keep tools/dis.py behind the standard library.
+    if str(ROOT / "tools") not in sys.path:
+        sys.path.append(str(ROOT / "tools"))
     import content
+    return content
+
+
+def verify_bundle_sources(client):
+    content = content_module()
+    single, _ = content.read_manifest(str(BUNDLE))
+    if single.get("client_build") != pinned_build() or single.get("extractor") != content.extractor_hash():
+        raise ValueError("Bundle no longer matches the pinned extractor/build.")
+    inputs, sources = content.read_records(str(BUNDLE))
+    bundle_validation.verify_inputs(ROOT, inputs)
+    bundle_validation.verify_sources(ROOT, client, sources)
+
+
+def verify_bundle():
+    content = content_module()
     single, files = content.read_manifest(str(BUNDLE))
     if (single.get("client_build") != pinned_build()
             or single.get("systems") != "all" or not files
@@ -139,6 +159,9 @@ def verify_bundle():
             "types/typedata.tsv", "types/skills.tsv"}
     if not core.issubset({row[0] for row in files}):
         raise ValueError("The bundle is missing required core sections; run a full extraction.")
+    bundle_validation.verify_paths(BUNDLE, files)
+    inputs, _ = content.read_records(str(BUNDLE))
+    bundle_validation.verify_inputs(ROOT, inputs)
     if content.check_manifest(str(BUNDLE)):
         raise ValueError("Content manifest verification failed; re-extract and run --check.")
 
@@ -166,6 +189,7 @@ def prepare_launch(path):
 def verified_launch(path):
     """Read-only client verification, then a fresh disconnected-host check."""
     client, block = prepare_launch(path)
+    verify_bundle_sources(client)
     isolation.check()
     return client, block, time.monotonic()
 

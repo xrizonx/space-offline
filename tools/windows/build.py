@@ -37,7 +37,7 @@ def check_toolchain(out, report):
 
 def python_tests():
     for test in ("test_launcher.py", "test_smoke.py", "test_isolation.py",
-                 "test_registry.py", "test_build_receipt.py", "test_package.py"):
+                 "test_registry.py", "test_build_receipt.py", "test_package.py", "test_bundle_validation.py"):
         run([sys.executable, "-I", str(ROOT / "tools/windows" / test)])
     for test in ("test_content.py", "test_check_deps.py"):
         run([sys.executable, "-I", str(ROOT / "tools" / test)])
@@ -78,6 +78,8 @@ def main():
     })
     print("Build receipt:", report.path, flush=True)
     try:
+        if args.test:
+            report.step("python_tests", python_tests)
         def registry_check():
             if args.registry_source is not None:
                 run([sys.executable, "-I", str(ROOT / "tools/windows/prepare_registry.py"),
@@ -113,8 +115,6 @@ def main():
             report.data["binaries"] = [receipt.hash_binary(binary / name) for name in required]
         report.step("binary_hashes", binaries)
         print("Windows binaries:", binary)
-        if args.test:
-            report.step("python_tests", python_tests)
         if args.smoke:
             report.step("server_smoke", lambda: run([sys.executable, "-I", str(ROOT / "tools/windows/smoke.py"),
                  "--binary", str(binary / "eve-offline-server.exe")]))

@@ -71,13 +71,23 @@ class LauncherTests(unittest.TestCase):
                 launcher.client_copy(root, root)
 
     def test_verified_launch_refuses_failed_network_check(self):
-        with mock.patch.object(launcher, "prepare_launch", return_value=(Path("test"), {})):
+        with mock.patch.object(launcher, "prepare_launch", return_value=(Path("test"), {})), \
+                mock.patch.object(launcher, "verify_bundle_sources"):
             with mock.patch.object(launcher.isolation, "check", side_effect=launcher.isolation.IsolationError("offline required")):
                 with self.assertRaises(launcher.isolation.IsolationError):
                     launcher.verified_launch("test")
 
+    def test_verified_launch_refuses_stale_client_resource_index(self):
+        with mock.patch.object(launcher, "prepare_launch", return_value=(Path("test"), {})), \
+                mock.patch.object(launcher, "verify_bundle_sources", side_effect=ValueError("stale")):
+            with mock.patch.object(launcher.isolation, "check") as check:
+                with self.assertRaises(ValueError):
+                    launcher.verified_launch("test")
+                check.assert_not_called()
+
     def test_verified_launch_timestamps_successful_check(self):
-        with mock.patch.object(launcher, "prepare_launch", return_value=(Path("test"), {})):
+        with mock.patch.object(launcher, "prepare_launch", return_value=(Path("test"), {})), \
+                mock.patch.object(launcher, "verify_bundle_sources"):
             with mock.patch.object(launcher.isolation, "check", return_value=True) as check:
                 with mock.patch.object(launcher.time, "monotonic", return_value=123.0):
                     self.assertEqual(launcher.verified_launch("test"), (Path("test"), {}, 123.0))

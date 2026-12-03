@@ -199,6 +199,15 @@ class AtomicWrite(Fixture):
         with content._windows_extract_lock(self.out):
             pass
 
+    def test_missing_output_with_backup_refuses_new_publication(self):
+        self.module("zz", ZZ)
+        self.assertEqual(self.run_driver("--sections", "zz"), 0)
+        backup = self.out + ".old-12345"
+        os.rename(self.out, backup)
+        self.assertEqual(self.run_driver("--sections", "zz"), 2)
+        self.assertFalse(os.path.exists(self.out))
+        self.assertEqual(content.check_manifest(backup), [])
+
     def test_a_stale_tmp_dir_of_a_dead_run_is_swept(self):
         self.module("zz", ZZ)
         os.makedirs(self.out + ".tmp-%d" % os.getpid())
