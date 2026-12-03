@@ -555,6 +555,7 @@ pub struct Server {
     writers: Arc<Writers>,
     /// The durable half of the world, shared with every connection.
     store: Arc<dyn crate::store::Store>,
+    world_flushed: bool,
     /// **The world. One per process, shared by every connection.**
     ///
     /// This used to be built per connection, from `config.sandbox.clone()`, so
@@ -583,11 +584,24 @@ pub struct Server {
 /// this, and then the disk is at most `push::SAVE_EVERY` behind.
 impl Drop for Server {
     fn drop(&mut self) {
-        crate::dispatch::flush_world(&self.world, &*self.store);
+        if !self.world_flushed
+            && let Err(e) = self.flush_shutdown()
+        {
+            crate::errln!("[world] shutdown save failed: {e}");
+        }
     }
 }
 
 impl Server {
+    /// Explicit clean shutdown: surface asynchronous disk failures to the CLI.
+    pub fn flush_shutdown(&mut self) -> io::Result<()> {
+        if self.world_flushed {
+            return Err(io::Error::other("world already flushed"));
+        }
+        self.world_flushed = true;
+        crate::dispatch::flush_world(&self.world, &*self.store)
+    }
+
     pub fn bind(mut config: Config) -> io::Result<Self> {
         if config.listeners.is_empty() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "no listener"));
@@ -964,6 +978,7 @@ impl Server {
             writers,
             world,
             store,
+            world_flushed: false,
             stop,
             gate,
         })

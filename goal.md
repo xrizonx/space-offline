@@ -19,6 +19,7 @@ Never distribute client files, extracted data, credentials or saves.
 - [x] M2 initial Rust audit: world kernel locking, snapshot replacement, Linux scheduler, bot/admin token file portability.
 - [x] M2 fix Unix-only token imports; disable disk-backed bot/admin control on non-Unix until private ACL support exists; add bounded Windows save retry and regression coverage (source only).
 - [x] M2 manual smoke runner: real greeting, concurrent world edit refusal, graceful stop and restart of a disposable world (source only).
+- [x] M2 source: propagate last asynchronous save failure/diversion to explicit shutdown exit status; regression cases for failure and recovery.
 - [ ] M2 complete full workspace platform audit and run native persistence / lock tests.
 - [x] M2 source implementation: dedicated NTFS ACL-backed control directory, verified token readers, exclusive directory lease, opt-in loopback admin and bot control.
 - [x] M2 add Windows ACL positive/negative unit tests and manual authenticated dashboard/bot-link smoke runner (source only).

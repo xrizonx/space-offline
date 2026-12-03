@@ -2809,7 +2809,8 @@ impl GpsSession {
 /// the world tainted, as a turn does (IP9), so the save goes to
 /// `<file>.tainted` and never over the good file. A kill skips this, and
 /// then the disk is at most `SAVE_EVERY` behind.
-pub fn flush_world(world: &RwLock<Registry>, store: &dyn crate::store::Store) {
+pub fn flush_world(world: &RwLock<Registry>, store: &dyn crate::store::Store) -> std::io::Result<()> {
+    let mut result = Ok(());
     {
         let asked = Instant::now();
         let waiting = crate::clock_probe::Waiter::enter();
@@ -2825,6 +2826,7 @@ pub fn flush_world(world: &RwLock<Registry>, store: &dyn crate::store::Store) {
             && let Err(e) = store.save_owned(w.to_snapshot()).map(|_| ())
         {
             crate::errln!("[world] shutdown save failed: {e}");
+            result = Err(e);
         }
         crate::clock_probe::note_other(
             "flush_world",
@@ -2833,6 +2835,11 @@ pub fn flush_world(world: &RwLock<Registry>, store: &dyn crate::store::Store) {
         );
     }
     store.close();
+    result?;
+    if let Some(error) = store.last_write_error() {
+        return Err(std::io::Error::other(error));
+    }
+    Ok(())
 }
 
 /// The key (`msg`) of a `UserError` value, for the log line; `-` for any
@@ -3145,7 +3152,7 @@ mod tests {
     fn shutdown_flushes_the_last_snapshot_and_closes() {
         let (world, minted) = dirty_world();
         let store = Counted::default();
-        flush_world(&world, &store);
+        flush_world(&world, &store).unwrap();
         {
             let saves = store.saves.lock().expect("saves");
             assert_eq!(saves.len(), 1);
@@ -3153,7 +3160,7 @@ mod tests {
         }
         assert!(store.closed.load(Ordering::Relaxed));
         let again = Counted::default();
-        flush_world(&world, &again);
+        flush_world(&world, &again).unwrap();
         assert!(again.saves.lock().expect("saves").is_empty(), "clean");
         assert!(again.closed.load(Ordering::Relaxed));
     }
@@ -3170,7 +3177,7 @@ mod tests {
             .expect("spawns");
         let (world, minted) = dirty_world();
         assert!(crate::account_book::lock_world(&path).is_err(), "held");
-        flush_world(&world, &saver);
+        flush_world(&world, &saver).unwrap();
         let back = crate::store::FileStore::new(&path)
             .load()
             .expect("loads")

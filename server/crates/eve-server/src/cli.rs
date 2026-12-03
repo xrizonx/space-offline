@@ -1245,7 +1245,7 @@ fn build(plan: &Assembled, args: Vec<String>) -> Result<Built, String> {
 /// The run step: serve until the connection (`--once`) or the clean stop.
 fn run_ready(ready: Ready) -> Result<(), String> {
     let Ready {
-        server,
+        mut server,
         once,
         world_file,
     } = ready;
@@ -1267,8 +1267,10 @@ fn run_ready(ready: Ready) -> Result<(), String> {
     );
     server.hang_up(crate::shutdown::SESSION_DRAIN);
     let stop = server.stop();
+    let saved = server.flush_shutdown();
     drop(server);
     stop.clear_file();
+    saved.map_err(|e| format!("[shutdown] world save not confirmed: {e}"))?;
     match &world_file {
         Some(p) => println!("[shutdown] world written to {}; exit 0", p.display()),
         None => println!("[shutdown] no --world to write; exit 0"),

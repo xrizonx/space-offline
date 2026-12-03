@@ -585,6 +585,8 @@ pub trait Store: Send + Sync {
     /// refuse later saves. A store that writes as it is called has nothing
     /// to do; [`Saver`] joins its thread and releases the world's lock.
     fn close(&self) {}
+    /// The newest asynchronous save failure, or a failed saver thread, after close.
+    fn last_write_error(&self) -> Option<String> { None }
 }
 
 /// A store that keeps nothing. The default, and what the tests use.
@@ -917,6 +919,7 @@ pub struct Saver {
     /// while taking another lock, so the clock may take it under the world
     /// lock.
     written: Arc<Mutex<SaveWrites>>,
+    last_error: Arc<Mutex<Option<String>>>,
     generation: AtomicU64,
     said_closed: AtomicBool,
 }
@@ -931,17 +934,20 @@ impl Saver {
         let disk = Arc::clone(&store);
         let written = Arc::new(Mutex::new(SaveWrites::default()));
         let tally = Arc::clone(&written);
+        let last_error = Arc::new(Mutex::new(None));
+        let error = Arc::clone(&last_error);
         let thread = std::thread::Builder::new()
             .name("world-saver".to_owned())
             .spawn(move || {
                 let _lock = lock;
-                saver_loop(&disk, &rx, &tally);
+                saver_loop(&disk, &rx, &tally, &error);
             })?;
         Ok(Saver {
             store,
             tx: Mutex::new(Some(tx)),
             thread: Mutex::new(Some(thread)),
             written,
+            last_error,
             generation: AtomicU64::new(0),
             said_closed: AtomicBool::new(false),
         })
@@ -1016,8 +1022,14 @@ impl Store for Saver {
         if let Some(t) = thread
             && t.join().is_err()
         {
-            crate::errln!("[world] the saver thread panicked; the last save may not be on disk");
+            let message = "the saver thread panicked; the last save may not be on disk";
+            crate::errln!("[world] {message}");
+            *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(message.to_owned());
         }
+    }
+
+    fn last_write_error(&self) -> Option<String> {
+        self.last_error.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
@@ -1033,7 +1045,12 @@ impl Drop for Saver {
 /// when every sender is gone, after writing what was queued. Each write is
 /// added to `written` for the clock's `[save]` line (E1b); the thread
 /// prints nothing of its own but a failure.
-fn saver_loop(store: &FileStore, rx: &mpsc::Receiver<SaveJob>, written: &Mutex<SaveWrites>) {
+fn saver_loop(
+    store: &FileStore,
+    rx: &mpsc::Receiver<SaveJob>,
+    written: &Mutex<SaveWrites>,
+    last_error: &Mutex<Option<String>>,
+) {
     while let Ok(first) = rx.recv() {
         let mut newest: Option<Box<Rendered>> = None;
         let mut acks = Vec::new();
@@ -1049,15 +1066,26 @@ fn saver_loop(store: &FileStore, rx: &mpsc::Receiver<SaveJob>, written: &Mutex<S
             let text = store.render(&r.snapshot);
             let tainted = r.snapshot.tainted;
             drop(r.snapshot);
-            match store.write_rendered(&text, tainted) {
-                Ok(()) => written.lock().unwrap_or_else(|e| e.into_inner()).observe(
-                    text.len() as u64,
-                    start.elapsed(),
-                    coalesced,
-                    r.generation,
-                ),
-                Err(e) => crate::errln!("[world] save failed: {e}"),
-            }
+            let outcome = match store.write_rendered(&text, tainted) {
+                Ok(()) => {
+                    written.lock().unwrap_or_else(|e| e.into_inner()).observe(
+                        text.len() as u64, start.elapsed(), coalesced, r.generation,
+                    );
+                    if tainted {
+                        Some("latest snapshot diverted to .tainted; original world preserved".to_owned())
+                    } else if store.guard().refused.is_some() {
+                        Some("latest snapshot diverted to .downgrade; original world preserved".to_owned())
+                    } else {
+                        None
+                    }
+                }
+                Err(e) => {
+                    crate::errln!("[world] save failed: {e}");
+                    Some(e.to_string())
+                }
+            };
+            // A later successful whole-world snapshot supersedes an earlier failure.
+            *last_error.lock().unwrap_or_else(|e| e.into_inner()) = outcome;
         }
         for ack in acks {
             let _ = ack.send(());
@@ -2623,6 +2651,37 @@ mod tests {
 
     /// IP11's divert still applies off the lock: a tainted snapshot,
     /// rendered under it, goes to `<file>.tainted` and never over the file.
+    #[test]
+    fn failed_last_snapshot_is_reported_after_close() {
+        let dir = scratch("saver-last-error");
+        let path = dir.join("world.dat");
+        let saver = Saver::spawn(FileStore::new(&path), None).expect("spawns");
+        // A directory at the staging path forces an I/O error on every OS.
+        fs::create_dir(dir.join("world.dat.tmp")).unwrap();
+        saver.save(&sample_with(1.0)).unwrap();
+        saver.close();
+        assert!(saver.last_write_error().is_some());
+        assert!(!path.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_later_successful_snapshot_clears_previous_write_error() {
+        let dir = scratch("saver-recover-error");
+        let path = dir.join("world.dat");
+        let saver = Saver::spawn(FileStore::new(&path), None).expect("spawns");
+        fs::create_dir(dir.join("world.dat.tmp")).unwrap();
+        saver.save(&sample_with(1.0)).unwrap();
+        saver.flush();
+        assert!(saver.last_write_error().is_some());
+        fs::remove_dir(dir.join("world.dat.tmp")).unwrap();
+        saver.save(&sample_with(2.0)).unwrap();
+        saver.close();
+        assert!(saver.last_write_error().is_none());
+        assert_eq!(loaded(&path).balances[0].1, 2.0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_saver_keeps_the_tainted_divert() {
         let dir = scratch("saver-taint");

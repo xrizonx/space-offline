@@ -379,3 +379,14 @@ cooperative stop-file exit. It does not spawn actual pilots or exercise
 client gameplay. Preview packaging requires a receipt including the
 new dependency-check step. These are new validation paths; execution
 on Windows remains pending.
+
+## Shutdown durability reporting
+
+The explicit clean server shutdown now waits for the saver and returns a
+failure status if the latest submitted snapshot could not be persisted
+or was intentionally diverted to .tainted or .downgrade. A newer successful
+whole snapshot clears an earlier write failure. An unsuccessful final
+write does not replace the last good file or print a successful shutdown
+message. Keep the logs and any staged snapshot for diagnosis; never delete
+the old world to work around a sharing violation. No world format change.
+Synthetic regression cases cover failed writes and subsequent recovery.
