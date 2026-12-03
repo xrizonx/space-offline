@@ -1098,7 +1098,20 @@ fn build(plan: &Assembled, args: Vec<String>) -> Result<Built, String> {
     {
         config.bot_control = crate::bot_control::dir_for(bot_control, config.world_file.as_deref());
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        // Opt-in only: the normal world directory is not a credential vault.
+        if let Some(addr) = admin {
+            if !addr.ip().is_loopback() {
+                return Err("Windows --admin must bind loopback".to_owned());
+            }
+            if bot_control.is_none() {
+                return Err("Windows --admin needs an explicit private --bot-control directory".to_owned());
+            }
+        }
+        config.bot_control = bot_control;
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         // A world must still boot without publishing privileged bearer tokens.
         // Refuse explicit requests rather than silently weakening file privacy.

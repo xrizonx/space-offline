@@ -779,6 +779,13 @@ const REDIAL: Duration = Duration::from_secs(2);
 
 /// Read where the server's link is and its token from `dir`.
 pub fn read_link(dir: &Path) -> Result<(SocketAddr, String), String> {
+    #[cfg(windows)]
+    {
+        if !dir.join("bot-control.addr").is_file() || !dir.join("bot-control.token").is_file() {
+            return Err("bot control link files not ready".to_owned());
+        }
+        eve_server::private_acl::verify_link(dir).map_err(|e| e.to_string())?;
+    }
     let addr = std::fs::read_to_string(dir.join("bot-control.addr"))
         .map_err(|e| format!("{}/bot-control.addr: {e}", dir.display()))?;
     let addr: SocketAddr = addr
@@ -1286,6 +1293,18 @@ mod tests {
         assert_eq!((got[1].fc, got[1].quarry), (Some(42), Some((5, 77))));
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn the_link_refuses_unapproved_files() {
+        let dir = std::env::temp_dir().join(format!("botctl-unapproved-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("bot-control.addr"), "127.0.0.1:9\n").unwrap();
+        std::fs::write(dir.join("bot-control.token"), "synthetic-token\n").unwrap();
+        assert!(read_link(&dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(windows))]
     #[test]
     fn the_link_files_must_be_loopback() {
         let dir = std::env::temp_dir().join(format!("botctl-link-{}", std::process::id()));

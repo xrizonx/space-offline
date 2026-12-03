@@ -154,6 +154,8 @@ pub mod superweapon;
 pub mod world_events;
 // Lane clock: `--time-scale N`, the slow game timers N times faster.
 pub mod bot_control;
+#[cfg(windows)]
+pub mod private_acl;
 // Lane admin-web: `--admin ADDR`, the owner's read-only web page and API.
 pub mod admin_actions;
 pub mod admin_web;

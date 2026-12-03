@@ -387,6 +387,10 @@ impl Shared {
 
     /// Read or write the token in `dir`, bind `addr` and start serving.
     pub fn open(addr: SocketAddr, dir: &Path, map: &MapData) -> io::Result<Arc<Shared>> {
+        #[cfg(windows)]
+        if !addr.ip().is_loopback() {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Windows admin must bind loopback"));
+        }
         let token = token_in(dir)?;
         let listener = TcpListener::bind(addr)?;
         let mut shared = Shared::new(token, map);
@@ -468,7 +472,31 @@ fn token_in(dir: &Path) -> io::Result<String> {
     Ok(token)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn token_in(dir: &Path) -> io::Result<String> {
+    crate::private_acl::prepare_dir(dir)?;
+    let path = dir.join(TOKEN_FILE);
+    match std::fs::symlink_metadata(&path) {
+        Ok(_) => {
+            crate::private_acl::verify_file(&path)?;
+            let text = std::fs::read_to_string(&path)?;
+            let token = text.trim();
+            if token.len() >= 32 && token.bytes().all(|b| b.is_ascii_graphic()) {
+                return Ok(token.to_owned());
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let token: String = crate::accounts::urandom32()?
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    crate::private_acl::write_private(&path, &format!("{token}\n"))?;
+    Ok(token)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn token_in(_dir: &Path) -> io::Result<String> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
@@ -2046,11 +2074,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     #[test]
     fn admin_token_files_are_refused_without_access_control_support() {
         let dir = std::env::temp_dir().join(format!("admin-token-refused-{}", std::process::id()));
         assert!(matches!(token_in(&dir), Err(e) if e.kind() == io::ErrorKind::Unsupported));
+        assert!(!dir.join(TOKEN_FILE).exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn admin_refuses_non_loopback_and_unapproved_directory() {
+        let dir = std::env::temp_dir().join(format!("admin-refused-{}", std::process::id()));
+        assert!(Shared::open("0.0.0.0:0".parse().unwrap(), &dir, &map()).is_err());
+        assert!(token_in(&dir).is_err());
         assert!(!dir.join(TOKEN_FILE).exists());
     }
 

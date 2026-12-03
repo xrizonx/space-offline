@@ -148,3 +148,38 @@ The launcher now uses the protocol greeting probe rather than TCP acceptance
 as its readiness gate. It cannot stop via the stop file before readiness,
 because the server clears stale stop files at startup. If startup never
 finishes, inspect the server log; the GUI will not force-kill a real world.
+
+## Experimental private control directory (M2 follow-up)
+
+The earlier blanket Windows refusal is replaced by an explicit opt-in. The
+ordinary world directory is never used for credentials on Windows. Windows
+PowerShell 5.1 is invoked with an embedded, noninteractive ACL helper; it
+receives only an operation and a path, never a token. The helper requires
+a local NTFS directory directly under LocalApplicationData named
+SpaceOffline-Control or SpaceOffline-Control-<suffix>. It creates it with
+a protected current-user-only DACL, refuses unfamiliar existing ACLs and
+reparse points, checks the local profile parent, and verifies token files
+before reading or writing. It does not repair insecure files. A separate
+kernel lock prevents two server processes sharing one control directory.
+
+For an experimental manual run (after native compilation and with a verified
+bundle), in PowerShell:
+
+    $control = Join-Path $env:LOCALAPPDATA 'SpaceOffline-Control-dev'
+    $bin = 'out/windows-build/x86_64-pc-windows-msvc/release'
+    & "$bin/eve-offline-server.exe" --dev --world var/windows/dev/world.dat --content out/content --world-accounts --bind 127.0.0.1:26000,signup=on --chat --gateway --gateway-addr 127.0.0.1 --bot-control $control --admin 127.0.0.1:8090
+
+In a second terminal:
+
+    $control = Join-Path $env:LOCALAPPDATA 'SpaceOffline-Control-dev'
+    & 'out/windows-build/x86_64-pc-windows-msvc/release/eve-bots.exe' --connect 127.0.0.1:26000 --control $control --content out/content
+
+The admin dashboard uses its existing admin.token and X-Admin-Token flow.
+Do not publish tokens, expose the dashboard to LAN, or use an elevated
+account. If an old control directory fails verification, leave it alone
+and choose a new unused suffix. The manual --tokens path on Windows must
+be an absolute path to bots.tsv in such a directory. The ACL helper does
+not provision bot accounts. Normal gameplay remains available without the
+optional flags. This mechanism assumes a trusted normal user profile; it
+does not isolate against the same user, local administrators or a
+compromised OS. Actual native security and integration tests are pending.

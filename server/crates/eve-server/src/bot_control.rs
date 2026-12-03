@@ -78,26 +78,38 @@ pub struct Link {
     dir: Option<PathBuf>,
     peer: Mutex<Option<Peer>>,
     next_id: Mutex<u64>,
+    #[cfg(windows)]
+    _control_lock: Option<std::fs::File>,
 }
 
 impl Link {
     /// Bind the link and start accepting peers. With `dir`, write the
     /// address and token files there (created if need be).
     pub fn open(dir: Option<&Path>) -> io::Result<Arc<Link>> {
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         if dir.is_some() {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "bot control token files require verified platform access controls",
             ));
         }
+        #[cfg(windows)]
+        let control_lock = dir.map(crate::private_acl::lock_dir).transpose()?;
         let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))?;
         let addr = listener.local_addr()?;
         let token = hex(&crate::accounts::urandom32()?);
         if let Some(dir) = dir {
-            std::fs::create_dir_all(dir)?;
-            std::fs::write(dir.join(ADDR_FILE), format!("{addr}\n"))?;
-            write_private(&dir.join(TOKEN_FILE), &format!("{token}\n"))?;
+            #[cfg(not(windows))]
+            {
+                std::fs::create_dir_all(dir)?;
+                std::fs::write(dir.join(ADDR_FILE), format!("{addr}\n"))?;
+                write_private(&dir.join(TOKEN_FILE), &format!("{token}\n"))?;
+            }
+            #[cfg(windows)]
+            {
+                write_private(&dir.join(TOKEN_FILE), &format!("{token}\n"))?;
+                write_private(&dir.join(ADDR_FILE), &format!("{addr}\n"))?;
+            }
         }
         let link = Arc::new(Link {
             token,
@@ -105,6 +117,8 @@ impl Link {
             dir: dir.map(Path::to_path_buf),
             peer: Mutex::new(None),
             next_id: Mutex::new(1),
+            #[cfg(windows)]
+            _control_lock: control_lock,
         });
         let accept = Arc::clone(&link);
         std::thread::Builder::new()
@@ -327,7 +341,12 @@ fn write_private(path: &Path, text: &str) -> io::Result<()> {
     f.write_all(text.as_bytes())
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn write_private(path: &Path, text: &str) -> io::Result<()> {
+    crate::private_acl::write_private(path, text)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn write_private(_path: &Path, _text: &str) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
@@ -1386,13 +1405,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     #[test]
     fn disk_token_link_refuses_without_access_control_support() {
         let dir = std::env::temp_dir().join(format!("bot-ctl-refused-{}", std::process::id()));
         assert!(matches!(Link::open(Some(&dir)), Err(e) if e.kind() == io::ErrorKind::Unsupported));
         assert!(!dir.join(TOKEN_FILE).exists());
         assert!(Link::open(None).unwrap().addr().ip().is_loopback());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn disk_token_link_refuses_unapproved_directory() {
+        let dir = std::env::temp_dir().join(format!("bot-ctl-refused-{}", std::process::id()));
+        assert!(Link::open(Some(&dir)).is_err());
+        assert!(!dir.join(TOKEN_FILE).exists());
     }
 
     #[test]

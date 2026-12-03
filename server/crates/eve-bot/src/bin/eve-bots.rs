@@ -1608,7 +1608,12 @@ fn load_tokens(path: &Path) -> Result<BTreeMap<String, String>, String> {
             ));
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        let _ = meta;
+        eve_server::private_acl::verify_file(path).map_err(|e| format!("--tokens {shown}: {e}"))?;
+    }
+    #[cfg(not(any(unix, windows)))]
     let _ = meta;
     let text = std::fs::read_to_string(&abs).map_err(|e| format!("--tokens {shown}: {e}"))?;
     parse_tokens(&text).map_err(|e| format!("--tokens {shown}: {e}"))
