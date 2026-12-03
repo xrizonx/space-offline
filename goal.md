@@ -1,7 +1,7 @@
 # Windows 11 native port
 
 Branch: windows11-port. Scope: Windows 11 x64, offline/local play first.
-No CI/CD additions or activation; no PR until the owner requests it.
+Owner requested CI/CD on 2026-12-03: Windows-port-only hosted CI and validated artifact delivery. No PR or main merge until requested.
 Preserve the Linux workflow, dependency allowlist, lock and digests.
 Never distribute client files, extracted data, credentials or saves.
 
@@ -15,6 +15,7 @@ Never distribute client files, extracted data, credentials or saves.
 - [x] M1 source: early native MSVC link-and-run probe and locked offline target dependency check before full compilation.
 - [x] M1 source: UTF-8 and portable licence order; normal-user Windows synthetic symlink-test handling; independent Python-only test entry point.
 - [x] M1 source: exclusive native build/package lease and First-Build.cmd full validation entry point.
+- [x] M1 source: Docker-free signed Ubuntu archive registry acquisition and hosted Windows build workflow; exact existing crate digests remain mandatory.
 - [ ] M1 validate actual MSVC release build and full tests using verified apt registry; confirm distro getrandom supports MSVC without changing dependencies.
 - [x] M2 source: native Windows extraction writer lease and failed bundle-publication rollback; synthetic regression tests.
 - [x] M2 source: operator-only full pinned content preparation/check entry point, authored input and selected client source provenance, safe manifest paths and backup recovery refusal.

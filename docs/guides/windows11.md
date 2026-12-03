@@ -470,3 +470,30 @@ First-build evidence available without a native environment: 14 selected
 synthetic Python tests passed on Linux using Git-blob-verified source
 copies. The full Python suite and native workspace, ACL, extraction and
 end-to-end tests remain to be run. No claim of a compiled release.
+
+## Docker-free CI/CD (Phase 8)
+
+The Windows port owner requested hosted CI on 2026-12-03. The
+Windows 11 native preview workflow runs on pushes to windows11-port.
+The existing upstream PR workflow remains untouched. No deployment
+to a user's machine or automatic GitHub release is performed.
+
+The registry job downloads three explicitly versioned Ubuntu 26.04
+(resolute) binary packages using signed APT metadata in a temporary
+directory. It unpacks them without installing packages or running
+maintainer scripts, then stages only the allowed crates and validates
+their existing tree digests and notices. This is a candidate source
+for the exact same bytes; if they differ, fail rather than change the
+lock or hashes. No Docker is needed on either runner or the user's PC.
+
+The audited-windows-registry artifact contains audited-registry.zip.
+Extract both the GitHub artifact wrapper and inner ZIP. Point the
+existing manual build kit at the resulting windows-registry folder.
+The Windows job independently validates the same registry, builds
+with MSVC, runs all required tests, and only publishes the portable
+preview if package.py accepts the receipt. The runner is Windows
+Server 2025 x64, not a Windows 11 desktop. Native CI is not proof
+of gameplay or the isolated client environment. Build receipts and
+GitHub job logs are the failure evidence. Artifacts expire after 30
+days (receipts 14). No client data, saves, tokens or user logs are
+uploaded. A red run is not a release.
