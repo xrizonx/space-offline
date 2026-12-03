@@ -18,6 +18,7 @@ def run(args, cwd=ROOT):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--registry", type=Path, default=ROOT / "out/windows-registry")
+    parser.add_argument("--registry-source", type=Path, help="stage approved crates from an exported registry first")
     parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1))
     parser.add_argument("--test", action="store_true", help="also run the workspace tests")
     parser.add_argument("--smoke", action="store_true", help="run isolated server lifecycle smoke test")
@@ -29,14 +30,17 @@ def main():
         parser.error("Python 3.11 or newer required")
     if args.jobs < 1:
         parser.error("--jobs must be positive")
-    registry = args.registry.resolve()
-    if not registry.is_dir():
-        parser.error("missing verified distro registry; see docs/guides/windows11.md")
+    registry = args.registry.absolute()
     try:
+        if args.registry_source is not None:
+            run([sys.executable, "-I", str(ROOT / "tools/windows/prepare_registry.py"),
+                 "--source", str(args.registry_source), "--destination", str(registry)])
+        if not registry.is_dir():
+            raise RuntimeError("missing verified distro registry; see docs/guides/windows11.md")
+        run([sys.executable, "-I", str(ROOT / "tools/windows/prepare_registry.py"),
+             "--check", "--destination", str(registry)])
         run(["rustc", "-V"])
         run(["cargo", "-V"])
-        run([sys.executable, "-I", str(ROOT / "tools/check_deps.py"),
-             "--registry", str(registry)])
         out = ROOT / "out/windows-build"
         out.mkdir(parents=True, exist_ok=True)
         config = out / "registry.toml"
@@ -57,7 +61,7 @@ def main():
             raise RuntimeError("missing binaries: " + ", ".join(missing))
         print("Windows binaries:", binary)
         if args.test:
-            for test in ("test_launcher.py", "test_smoke.py", "test_isolation.py"):
+            for test in ("test_launcher.py", "test_smoke.py", "test_isolation.py", "test_registry.py"):
                 run([sys.executable, "-I", str(ROOT / "tools/windows" / test)])
         if args.smoke:
             run([sys.executable, "-I", str(ROOT / "tools/windows/smoke.py"),

@@ -248,3 +248,32 @@ A future connected-host Windows solution needs an independently verified
 default-deny boundary covering all client/helper processes, DNS and both
 IP families. Merely adding per-executable Windows Firewall rules or a dead
 HTTP proxy is insufficient. No LAN or connected-host option is enabled.
+
+## Simplified audited dependency preparation
+
+The existing Linux build image is still the source of the approved crate
+bytes. Export its registry as described above, then stage just the crates
+in deps.allow:
+
+    py -3 -I tools/windows/prepare_registry.py --source 'D:\export\registry'
+
+The default destination is out/windows-registry. The tool rejects links,
+reparse points and special files, copies only the allowlisted versions into
+a temporary sibling directory, runs the existing digest/policy verifier,
+and publishes the directory only on success. It refuses to overwrite an
+existing registry. Use a trusted, private local staging parent, not a
+shared or concurrently modified directory. It never fetches anything.
+
+For an existing registry, check without copying:
+
+    py -3 -I tools/windows/prepare_registry.py --check
+
+Or prepare and build in one command (only when the destination is absent):
+
+    py -3 -I tools/windows/build.py --registry-source 'D:\export\registry' --jobs 4 --test --smoke --smoke-controls
+
+The distro-patched getrandom package's Windows target support remains
+unverified. A matching digest proves the approved source bytes, not that
+the crate compiles on MSVC. If Cargo reports a missing Windows dependency
+or unsupported target, retain the full log for an owner-approved
+dependency review. Do not edit the lockfile or bypass the digests.
