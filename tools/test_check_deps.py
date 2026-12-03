@@ -548,6 +548,28 @@ class RegistryMode(unittest.TestCase):
         (self.reg / "zeta-1.0.0/extra.rs").write_text("")
         self.assertIn("zeta-1.0.0 digest differs", "\n".join(self.errors()))
 
+    def test_digest_preserves_original_posix_component_order(self):
+        import hashlib
+        import pathlib
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "a").mkdir()
+            (root / "a" / "x").write_bytes(b"child")
+            (root / "a.rs").write_bytes(b"sibling")
+            (root / "B").write_bytes(b"uppercase")
+            (root / "z").write_bytes(b"lowercase")
+            paths = [p for p in root.rglob("*") if p.is_file()]
+            def ordered_digest(key):
+                h = hashlib.sha256()
+                for p in sorted(paths, key=key):
+                    rel = p.relative_to(root).as_posix()
+                    h.update(f"{rel}\0{hashlib.sha256(p.read_bytes()).hexdigest()}\n".encode())
+                return h.hexdigest()
+            original = ordered_digest(lambda p: pathlib.PurePosixPath(p.relative_to(root).as_posix()))
+            flat = ordered_digest(lambda p: p.relative_to(root).as_posix())
+            self.assertNotEqual(original, flat)
+            self.assertEqual(check_deps.tree_digest(root), original)
+
     def test_the_digest_covers_paths_not_just_contents(self):
         a = self.reg / "zeta-1.0.0"
         before = check_deps.tree_digest(a)

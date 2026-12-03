@@ -65,3 +65,11 @@ and logs reveal actual failures.
 CI run 1 (47185421786): signed downloads passed; libc tree digest mismatch;
 Windows job skipped. Follow-up: exact-match signed architecture candidates
 and explicit digest logs. Await CI evidence; no hashes changed.
+
+CI run 2 (47186063523): every available Ubuntu architecture returned the
+same libc hash under the port's flattened-path ordering. Audit found the
+original digest algorithm used POSIX path-component ordering, not flattened
+strings. Restore the original case-sensitive component ordering on every OS;
+add a regression fixture that distinguishes both sorts. Remove the ineffective
+architecture search. All dependency pins remain unchanged. CI must confirm
+whether the original libc digest is reproduced.

@@ -507,3 +507,17 @@ package revision for other signed Ubuntu architectures. It accepts only
 an exact match, then reruns the full existing dependency verifier. This
 is a candidate recovery path, not evidence that the original digest
 has been recovered. No dependency policy changes or Docker fallback.
+
+### CI run 2 and digest algorithm correction
+
+Run 47186063523 found identical libc digests for all seven available Ubuntu
+architectures. The portability audit then identified a concrete algorithm
+regression in tree_digest: the pinned digest was calculated with PosixPath
+ordering (lexicographic tuples of components), whereas the Windows port
+sorted flattened slash-separated strings. For example a/x sorts before a.rs
+with the original algorithm and after it with the flattened algorithm.
+The verifier now sorts relative path components, preserving the original
+case-sensitive POSIX ordering even on Windows. A regression test compares
+both algorithms. The fetcher returns to the signed amd64 packages and prints
+actual tree digests; no digest or package pin is changed. The next CI run
+must confirm the existing audited registry matches.

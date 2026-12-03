@@ -149,9 +149,12 @@ def tree_digest(directory):
     """SHA-256 over the sorted `relative path NUL file-sha256` lines of a tree."""
     directory = pathlib.Path(directory)
     h = hashlib.sha256()
-    # Sort by the portable manifest spelling, not WindowsPath case folding.
+    # The pinned digests were generated with PosixPath ordering: compare
+    # case-sensitive path components, NOT the flattened slash-separated
+    # string (e.g. a/x precedes a.rs). Preserve that exact order on Windows
+    # without WindowsPath's case-insensitive comparisons.
     for f in sorted((p for p in directory.rglob("*") if p.is_file()),
-                    key=lambda p: p.relative_to(directory).as_posix()):
+                    key=lambda p: p.relative_to(directory).parts):
         rel = f.relative_to(directory).as_posix()
         h.update(f"{rel}\0{hashlib.sha256(f.read_bytes()).hexdigest()}\n".encode())
     return h.hexdigest()
