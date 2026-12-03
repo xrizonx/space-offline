@@ -1099,7 +1099,7 @@ fn write_atomic_with(
         f.sync_all()?;
     }
     before_rename()?;
-    fs::rename(&tmp, path)?;
+    replace_snapshot(&tmp, path)?;
     // The rename itself lives in the directory; without this a power cut
     // can bring back the old name. Best effort: not every platform opens a
     // directory, and the data is already safe either way.
@@ -1107,6 +1107,24 @@ fn write_atomic_with(
         let _ = d.sync_all();
     }
     Ok(())
+}
+
+/// Replace a complete snapshot without deleting the previous file first.
+/// Windows readers or scanners can briefly deny sharing or lock the target.
+/// Retry only those two transient OS errors, with a bounded 250 ms budget.
+fn replace_snapshot(tmp: &Path, path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        for _ in 0..5 {
+            match fs::rename(tmp, path) {
+                Err(e) if matches!(e.raw_os_error(), Some(32 | 33)) => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                result => return result,
+            }
+        }
+    }
+    fs::rename(tmp, path)
 }
 
 /// Escape a string so it survives a tab-separated, line-oriented file.
@@ -2556,6 +2574,28 @@ mod tests {
             .save(&sample_with(3.0))
             .expect("the next save goes through");
         assert_eq!(loaded(&path).balances[0].1, 3.0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_sharing_violation_keeps_the_previous_snapshot() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = scratch("windows-sharing");
+        let path = dir.join("world.dat");
+        write_atomic(&path, b"old world").unwrap();
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        assert!(write_atomic(&path, b"new world").is_err());
+        drop(held);
+        assert_eq!(fs::read(&path).unwrap(), b"old world");
+        assert_eq!(fs::read(dir.join("world.dat.tmp")).unwrap(), b"new world");
+        write_atomic(&path, b"new world").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new world");
+        assert!(!dir.join("world.dat.tmp").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 

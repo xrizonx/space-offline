@@ -12,7 +12,10 @@ Never distribute client files, extracted data, credentials or saves.
 - [x] M1 prevent Windows process termination during stale-content cleanup.
 - [ ] M1 validate actual MSVC release build and full tests using verified apt registry.
 - [ ] M2 native extraction and complete pinned bundle check on Windows.
-- [ ] M2 audit Rust persistence, locks, networking and other OS-dependent paths.
+- [x] M2 initial Rust audit: world kernel locking, snapshot replacement, Linux scheduler, bot/admin token file portability.
+- [x] M2 fix Unix-only token imports; disable disk-backed bot/admin control on non-Unix until private ACL support exists; add bounded Windows save retry and regression coverage (source only).
+- [ ] M2 complete full workspace platform audit and run native persistence / lock tests.
+- [ ] M2 implement private Windows ACL-backed control tokens and verify them before enabling dashboard and bots.
 - [x] M3 experimental GUI launcher, account input, loopback server lifecycle and client launch parameters (source only).
 - [ ] M3 run synthetic launcher tests and Windows end-to-end lifecycle validation.
 - [ ] M3 verify Windows client isolation (including helpers, DNS, IPv6 and no egress).

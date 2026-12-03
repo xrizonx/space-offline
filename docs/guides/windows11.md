@@ -103,3 +103,25 @@ Source-level tests (invented data only):
 
 Native build, runtime, client preparation, shutdown and isolation remain
 unverified. LAN, additional clients, bot controls and packaging are deferred.
+
+## Windows persistence and privileged control (M2)
+
+World files still use the existing Rust File::try_lock and atomic snapshot
+format. Windows now retries sharing/lock violations on snapshot rename for
+up to 250 ms. It never deletes the last good snapshot to work around a
+locked destination. If the save still fails, the existing error path logs
+it and leaves the old file and staged snapshot; close the conflicting
+reader and retry. Directory fsync remains best effort.
+
+The Unix control token and admin token routines used Unix permissions APIs
+unconditionally. Non-Unix now refuses disk-backed control tokens rather
+than writing a credential with unverified permissions. Normal Windows
+worlds do not create the implicit bot-control link. Explicit --bot-control
+and --admin are not available until Windows ACL creation and validation
+are implemented. This is an intentional temporary limitation, not a working
+Windows dashboard. Linux retains its current behavior. The DNS query log
+also still needs Linux /proc privilege checks; it is not a Windows jail.
+
+The new Windows-specific regression covers a locked snapshot destination,
+preservation of the old world, and a subsequent successful replacement.
+Native tests remain to be run. No new crates, unsafe code, or CI workflows.

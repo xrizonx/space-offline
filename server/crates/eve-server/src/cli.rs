@@ -309,6 +309,7 @@ fn usage(plan: &Assembled) -> String {
 pub const MALLOC_ARENA_MAX: &str = "2";
 
 /// The environment to re-execute with, or `None` to run as we are.
+#[cfg(any(target_os = "linux", test))]
 fn arena_cap(current: Option<std::ffi::OsString>) -> Option<(&'static str, &'static str)> {
     current
         .is_none()
@@ -1093,7 +1094,19 @@ fn build(plan: &Assembled, args: Vec<String>) -> Result<Built, String> {
     // #141: the ISK faucet multipliers.
     config.econ_scale =
         crate::econ_scale::EconScale::from_cli([0, 1, 2, 3, 4].map(|i| econ_flags[i].as_deref()))?;
-    config.bot_control = crate::bot_control::dir_for(bot_control, config.world_file.as_deref());
+    #[cfg(unix)]
+    {
+        config.bot_control = crate::bot_control::dir_for(bot_control, config.world_file.as_deref());
+    }
+    #[cfg(not(unix))]
+    {
+        // A world must still boot without publishing privileged bearer tokens.
+        // Refuse explicit requests rather than silently weakening file privacy.
+        if bot_control.is_some() || admin.is_some() {
+            return Err("--bot-control and --admin require platform-private token files; not yet supported here".to_owned());
+        }
+        config.bot_control = None;
+    }
     config.admin = admin;
     // **Validated here, and a bad name is fatal.**
     //

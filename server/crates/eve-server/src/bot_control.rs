@@ -84,6 +84,13 @@ impl Link {
     /// Bind the link and start accepting peers. With `dir`, write the
     /// address and token files there (created if need be).
     pub fn open(dir: Option<&Path>) -> io::Result<Arc<Link>> {
+        #[cfg(not(unix))]
+        if dir.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "bot control token files require verified platform access controls",
+            ));
+        }
         let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))?;
         let addr = listener.local_addr()?;
         let token = hex(&crate::accounts::urandom32()?);
@@ -308,6 +315,7 @@ fn same(a: &str, b: &str) -> bool {
             == 0
 }
 
+#[cfg(unix)]
 fn write_private(path: &Path, text: &str) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let mut f = std::fs::OpenOptions::new()
@@ -317,6 +325,14 @@ fn write_private(path: &Path, text: &str) -> io::Result<()> {
         .mode(0o600)
         .open(path)?;
     f.write_all(text.as_bytes())
+}
+
+#[cfg(not(unix))]
+fn write_private(_path: &Path, _text: &str) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "private token files are not supported on this platform",
+    ))
 }
 
 /// The world slot: whether `/bots` is allowed, and the link it relays over.
@@ -1346,6 +1362,7 @@ mod tests {
         assert!(link.relay("list").unwrap_err().contains("no eve-bots"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_token_file_is_private_and_the_link_is_loopback() {
         let dir = std::env::temp_dir().join(format!("bot-ctl-{}", std::process::id()));
@@ -1367,6 +1384,15 @@ mod tests {
             .unwrap();
         assert_eq!(t.trim(), link.token());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(unix))]
+    #[test]
+    fn disk_token_link_refuses_without_access_control_support() {
+        let dir = std::env::temp_dir().join(format!("bot-ctl-refused-{}", std::process::id()));
+        assert!(matches!(Link::open(Some(&dir)), Err(e) if e.kind() == io::ErrorKind::Unsupported));
+        assert!(!dir.join(TOKEN_FILE).exists());
+        assert!(Link::open(None).unwrap().addr().ip().is_loopback());
     }
 
     #[test]

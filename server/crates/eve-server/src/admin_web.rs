@@ -443,6 +443,7 @@ impl Shared {
 
 /// The token in `<dir>/admin.token`, kept when it is long enough, else a
 /// fresh one written there (0600).
+#[cfg(unix)]
 fn token_in(dir: &Path) -> io::Result<String> {
     let path = dir.join(TOKEN_FILE);
     if let Ok(text) = std::fs::read_to_string(&path) {
@@ -465,6 +466,14 @@ fn token_in(dir: &Path) -> io::Result<String> {
         .open(&path)?;
     f.write_all(format!("{token}\n").as_bytes())?;
     Ok(token)
+}
+
+#[cfg(not(unix))]
+fn token_in(_dir: &Path) -> io::Result<String> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "admin token files require verified platform access controls",
+    ))
 }
 
 /// Equal without stopping at the first different byte.
@@ -2006,6 +2015,7 @@ mod tests {
     }
 
     /// Over a real socket on loopback: no token, 401; the token, 200.
+    #[cfg(unix)]
     #[test]
     fn listener_refuses_without_the_token() {
         let dir = std::env::temp_dir().join(format!("admin-web-test-{}", std::process::id()));
@@ -2034,6 +2044,14 @@ mod tests {
         assert!(ask("").starts_with("HTTP/1.1 401 "));
         assert!(ask(&format!("X-Admin-Token: {token}\r\n")).starts_with("HTTP/1.1 200 "));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(unix))]
+    #[test]
+    fn admin_token_files_are_refused_without_access_control_support() {
+        let dir = std::env::temp_dir().join(format!("admin-token-refused-{}", std::process::id()));
+        assert!(matches!(token_in(&dir), Err(e) if e.kind() == io::ErrorKind::Unsupported));
+        assert!(!dir.join(TOKEN_FILE).exists());
     }
 
     fn ms_list(a: u64, b: u64) -> Vec<Duration> {

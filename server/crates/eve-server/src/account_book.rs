@@ -946,7 +946,8 @@ pub fn lock_path(world_file: &Path) -> PathBuf {
 }
 
 /// Take the world file's lock, or say who holds it. The lock is the
-/// kernel's (`flock`), so a killed server leaves none behind.
+/// kernel's (Rust File::try_lock, flock on Unix and LockFileEx on Windows),
+/// so a killed server leaves no held lock behind. The lock file may remain.
 pub fn lock_world(world_file: &Path) -> io::Result<std::fs::File> {
     let path = lock_path(world_file);
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
