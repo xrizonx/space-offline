@@ -54,7 +54,8 @@ def verify(path):
 def stage(source, destination):
     source = Path(source).absolute()
     destination = Path(destination).absolute()
-    if not source.is_dir() or source.is_symlink():
+    if (not source.is_dir() or source.is_symlink()
+            or getattr(source.lstat(), "st_file_attributes", 0) & 0x400):
         raise ValueError("Source must be an exported registry directory")
     if destination.exists() or destination.is_symlink():
         raise ValueError("Destination already exists; verify it or choose a new directory")

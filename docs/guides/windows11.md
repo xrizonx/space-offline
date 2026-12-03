@@ -298,3 +298,18 @@ The workspace build --test also runs the existing synthetic content and
 dependency checker tests. Native full extraction from the pinned client
 and data_hash comparison against a verified Linux extraction remain
 operator validation tasks, not demonstrated by these source changes.
+
+### Build evidence and reporting
+
+Each native build invocation creates a new JSON receipt under
+out/windows-build/reports. It records source revision and clean/dirty state
+before and after, toolchain versions, requested validation step outcomes,
+and the four expected executable SHA-256 hashes after a successful Cargo
+build. A failed or interrupted step is not recorded as passed; unrequested
+steps are explicitly labelled. An incomplete receipt is not a successful
+build. Only a receipt from a clean, unchanged revision is suitable for
+identifying a candidate release; a passing receipt does not establish
+client gameplay, isolation or release readiness. Do not run simultaneous
+builds in the same checkout. The receipt is local and must not include
+client data or credentials. Send the relevant JSON and failure output
+when reporting a build problem.

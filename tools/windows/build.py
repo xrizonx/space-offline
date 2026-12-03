@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Manual, offline Windows x64 workspace build; never installs dependencies."""
 import argparse
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = "x86_64-pc-windows-msvc"
+SPEC = importlib.util.spec_from_file_location("windows_build_receipt", Path(__file__).with_name("build_receipt.py"))
+receipt = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(receipt)
 
 
 def run(args, cwd=ROOT):
@@ -31,18 +35,27 @@ def main():
     if args.jobs < 1:
         parser.error("--jobs must be positive")
     registry = args.registry.absolute()
+    out = ROOT / "out/windows-build"
+    report = receipt.Receipt(out / "reports", ROOT, TARGET, {
+        "registry": True, "toolchain": True, "release_build": True,
+        "workspace_tests": args.test, "python_tests": args.test,
+        "server_smoke": args.smoke, "controls_smoke": args.smoke_controls,
+        "binary_hashes": True,
+    })
+    print("Build receipt:", report.path, flush=True)
     try:
         if args.registry_source is not None:
             run([sys.executable, "-I", str(ROOT / "tools/windows/prepare_registry.py"),
                  "--source", str(args.registry_source), "--destination", str(registry)])
         if not registry.is_dir():
             raise RuntimeError("missing verified distro registry; see docs/guides/windows11.md")
-        run([sys.executable, "-I", str(ROOT / "tools/windows/prepare_registry.py"),
-             "--check", "--destination", str(registry)])
-        run(["rustc", "-V"])
-        run(["cargo", "-V"])
-        out = ROOT / "out/windows-build"
-        out.mkdir(parents=True, exist_ok=True)
+        report.step("registry", lambda: run([sys.executable, "-I", str(ROOT / "tools/windows/prepare_registry.py"),
+                                             "--check", "--destination", str(registry)]))
+        def toolchain():
+            for tool in ("rustc", "cargo"):
+                run([tool, "-V"])
+                report.data[tool] = receipt.command_text([tool, "-V"], ROOT)
+        report.step("toolchain", toolchain)
         config = out / "registry.toml"
         config.write_text("[source.distro]\ndirectory = " +
                           json.dumps(registry.as_posix(), ensure_ascii=False) +
@@ -50,31 +63,42 @@ def main():
         common = ["cargo", "--config", str(config)]
         flags = ["--locked", "--offline", "--workspace", "--target", TARGET,
                  "--target-dir", str(out), "--jobs", str(args.jobs)]
-        run(common + ["build", "--release"] + flags, ROOT / "server")
+        report.step("release_build", lambda: run(common + ["build", "--release"] + flags, ROOT / "server"))
         if args.test:
-            run(common + ["test"] + flags, ROOT / "server")
+            report.step("workspace_tests", lambda: run(common + ["test"] + flags, ROOT / "server"))
         binary = out / TARGET / "release"
         required = ["eve-offline-server.exe", "eve-server.exe", "eve-bots.exe",
                     "eve-dns.exe"]
-        missing = [name for name in required if not (binary / name).is_file()]
-        if missing:
-            raise RuntimeError("missing binaries: " + ", ".join(missing))
+        def binaries():
+            missing = [name for name in required if not (binary / name).is_file()]
+            if missing:
+                raise RuntimeError("missing binaries: " + ", ".join(missing))
+            report.data["binaries"] = [receipt.hash_binary(binary / name) for name in required]
+        report.step("binary_hashes", binaries)
         print("Windows binaries:", binary)
         if args.test:
-            for test in ("test_launcher.py", "test_smoke.py", "test_isolation.py", "test_registry.py"):
-                run([sys.executable, "-I", str(ROOT / "tools/windows" / test)])
-            for test in ("test_content.py", "test_check_deps.py"):
-                run([sys.executable, "-I", str(ROOT / "tools" / test)])
+            def python_tests():
+                for test in ("test_launcher.py", "test_smoke.py", "test_isolation.py",
+                             "test_registry.py", "test_build_receipt.py"):
+                    run([sys.executable, "-I", str(ROOT / "tools/windows" / test)])
+                for test in ("test_content.py", "test_check_deps.py"):
+                    run([sys.executable, "-I", str(ROOT / "tools" / test)])
+            report.step("python_tests", python_tests)
         if args.smoke:
-            run([sys.executable, "-I", str(ROOT / "tools/windows/smoke.py"),
-                 "--binary", str(binary / "eve-offline-server.exe")])
+            report.step("server_smoke", lambda: run([sys.executable, "-I", str(ROOT / "tools/windows/smoke.py"),
+                 "--binary", str(binary / "eve-offline-server.exe")]))
         if args.smoke_controls:
-            run([sys.executable, "-I", str(ROOT / "tools/windows/smoke_controls.py"),
-                 "--binary", str(binary / "eve-offline-server.exe")])
+            report.step("controls_smoke", lambda: run([sys.executable, "-I", str(ROOT / "tools/windows/smoke_controls.py"),
+                 "--binary", str(binary / "eve-offline-server.exe")]))
+        report.finish(ROOT, True)
         return 0
     except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
+        report.finish(ROOT, False)
         print("Windows build failed:", exc, file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        report.finish(ROOT, False)
+        return 130
 
 
 if __name__ == "__main__":
