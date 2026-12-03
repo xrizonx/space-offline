@@ -28,6 +28,31 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(args[args.index("--stop-file") + 1], "test.stop")
         self.assertIn("--world-accounts", args)
 
+    def test_dev_world_and_private_control_are_explicit(self):
+        control = Path("private")
+        args = launcher.server_args(Path("marker"), False, True, control)
+        self.assertEqual(args[args.index("--world") + 1], str(launcher.DEV_WORLD))
+        self.assertEqual(args[args.index("--admin") + 1], "127.0.0.1:8090")
+        self.assertIn("--dev", args)
+        self.assertNotIn("--dev", launcher.server_args(Path("marker"), False))
+        self.assertNotIn("--bot-control", launcher.server_args(Path("marker"), False))
+        with self.assertRaises(ValueError):
+            launcher.server_args(Path("marker"), False, True)
+        bot = launcher.bot_args(control, Path("worker.stop"))
+        self.assertEqual(bot[bot.index("--connect") + 1], "127.0.0.1:26000")
+        self.assertEqual(bot[bot.index("--stop-file") + 1], "worker.stop")
+
+    def test_settings_only_save_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "settings.json"
+            self.assertEqual(launcher.load_settings(file), "")
+            launcher.save_settings("example folder", file)
+            self.assertEqual(launcher.load_settings(file), "example folder")
+            self.assertEqual(launcher.json.loads(file.read_text()),
+                             {"schema": 1, "client_folder": "example folder"})
+            file.write_text("broken")
+            self.assertEqual(launcher.load_settings(file), "")
+
     def test_copy_and_build(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

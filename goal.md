@@ -31,6 +31,7 @@ Never distribute client files, extracted data, credentials or saves.
 - [ ] M3 design a genuine connected-host Windows network boundary before any connected-host or LAN client support.
 - [ ] M3 human test on a personally installed, separately prepared pinned client.
 - [x] M4 source foundation: optional bot worker stop-file lifecycle and join of tracked spawned workers.
+- [x] M3 source: save only client folder preference; read-only diagnostics; core bundle checks; separate dev world, dashboard link and cooperative worker controls (explicit experimental opt-in).
 - [ ] M4 validate bot controls, second client and LAN (only after isolation and security validation).
 - [ ] M4 portable distribution, documented manual smoke tests and release validation.
 

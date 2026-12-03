@@ -325,3 +325,24 @@ stop requests. The caller removes its marker after process exit. Shutdown
 may take time if a worker is blocked in a network operation. No force-stop
 of the production server is performed. Native worker lifecycle tests remain
 pending.
+
+## Phase 6 launcher preview
+
+The GUI remembers the separate client folder only when Remember folder is
+pressed. The JSON under var/windows never stores account names, passwords,
+tokens, signup choices, dev mode or network confirmation. Diagnostics checks
+the binaries, core content sections and manifest, pinned client, patch
+verification, disconnected network snapshot and local TCP ports without
+launching a client. A free TCP port is not a readiness proof.
+
+The optional experimental dev checkbox selects var/windows/dev/world.dat
+instead of the normal var/windows/world.dat. It explicitly enables the
+private per-checkout control directory and loopback admin port 8090. Start
+bots launches only the control worker (no initial bot roster), and Stop
+bots writes its unique stop marker. Stop the worker before stopping the
+server; the GUI never kills an owned server to close it. The dashboard
+button opens the local URL without passing a credential. The control
+folder button opens the directory containing the admin token; copy it
+locally into the dashboard yourself, do not send or save it elsewhere.
+These controls are opt-in, not native-validated, and do not enable LAN or
+connected-host play. Use the separate dev world for all experiments.

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Experimental Windows local-play launcher. No patching or stored credentials."""
 import importlib.util
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,9 @@ ROOT = Path(__file__).resolve().parents[2]
 BIN = ROOT / "out/windows-build/x86_64-pc-windows-msvc/release"
 BUNDLE = ROOT / "out/content"
 WORLD = ROOT / "var/windows/world.dat"
+DEV_WORLD = ROOT / "var/windows/dev/world.dat"
+SETTINGS = ROOT / "var/windows/launcher-settings.json"
+ADMIN_PORT = 8090
 HOST = "127.0.0.1"
 PORT = 26000
 NETWORK_CHECK_INTERVAL = 10.0
@@ -66,12 +70,59 @@ def client_copy(path, root=ROOT):
     return client
 
 
-def server_args(stopfile, signup):
-    return [str(BIN / "eve-offline-server.exe"),
-            "--world", str(WORLD), "--content", str(BUNDLE),
+def load_settings(file=SETTINGS):
+    try:
+        data = json.loads(file.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("schema") == 1:
+            value = data.get("client_folder")
+            if isinstance(value, str) and len(value) <= 4096:
+                return value
+    except (OSError, ValueError):
+        pass
+    return ""
+
+
+def save_settings(client_folder, file=SETTINGS):
+    # An explicit save action, only a local folder preference. Never passwords,
+    # account names, network confirmation, command arguments or control tokens.
+    if not isinstance(client_folder, str) or len(client_folder) > 4096:
+        raise ValueError("Invalid folder preference")
+    file.parent.mkdir(parents=True, exist_ok=True)
+    tmp = file.with_name(file.name + "." + uuid.uuid4().hex + ".tmp")
+    try:
+        tmp.write_text(json.dumps({"schema": 1, "client_folder": client_folder},
+                                  ensure_ascii=False) + "\n", encoding="utf-8")
+        tmp.replace(file)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def control_directory(root=ROOT):
+    local = Path(os.environ.get("LOCALAPPDATA", ""))
+    if not local.is_absolute():
+        raise ValueError("LocalApplicationData directory unavailable.")
+    identity = hashlib.sha256(str(root.resolve()).casefold().encode("utf-8")).hexdigest()[:16]
+    return local / ("SpaceOffline-Control-dev-" + identity)
+
+
+def server_args(stopfile, signup, dev=False, control=None):
+    if dev != (control is not None):
+        raise ValueError("Experimental controls require a separate dev world.")
+    world = DEV_WORLD if dev else WORLD
+    args = [str(BIN / "eve-offline-server.exe"),
+            "--world", str(world), "--content", str(BUNDLE),
             "--authored", str(ROOT / "content"), "--world-accounts", "--chat",
             "--gateway", "--gateway-addr", HOST,
             "--bind", f"{HOST}:{PORT},signup={'on' if signup else 'off'}",
+            "--stop-file", str(stopfile), "--status", str(world.parent / "status.tsv")]
+    if dev:
+        args += ["--dev", "--bot-control", str(control), "--admin", f"{HOST}:{ADMIN_PORT}"]
+    return args
+
+
+def bot_args(control, stopfile):
+    return [str(BIN / "eve-bots.exe"), "--connect", f"{HOST}:{PORT}",
+            "--content", str(BUNDLE), "--control", str(control),
             "--stop-file", str(stopfile)]
 
 
@@ -84,6 +135,10 @@ def verify_bundle():
             or single.get("systems") != "all" or not files
             or single.get("extractor") != content.extractor_hash()):
         raise ValueError("Missing, partial or stale pinned content bundle; re-extract first.")
+    core = {"universe/celestials.tsv", "belts/rocks.tsv", "planets/pi-statics.tsv",
+            "types/typedata.tsv", "types/skills.tsv"}
+    if not core.issubset({row[0] for row in files}):
+        raise ValueError("The bundle is missing required core sections; run a full extraction.")
     if content.check_manifest(str(BUNDLE)):
         raise ValueError("Content manifest verification failed; re-extract and run --check.")
 
@@ -136,9 +191,9 @@ def client_args(client, block, token):
             "/ssoToken=" + token, *block["args"]]
 
 
-def reachable():
+def reachable(port=PORT):
     try:
-        with socket.create_connection((HOST, PORT), timeout=0.15):
+        with socket.create_connection((HOST, port), timeout=0.15):
             return True
     except OSError:
         return False
@@ -156,6 +211,30 @@ def probe_server():
         return False
 
 
+def diagnostics(selected):
+    """Read-only readiness checks; no client is launched, no files modified."""
+    checks = []
+    def check(label, fn):
+        try:
+            fn()
+            checks.append(f"PASS  {label}")
+        except Exception:
+            checks.append(f"FAIL  {label}")
+    def require_binary(name):
+        if not (BIN / name).is_file():
+            raise ValueError("missing")
+    check("Server binary", lambda: require_binary("eve-offline-server.exe"))
+    check("Bot worker binary (optional)", lambda: require_binary("eve-bots.exe"))
+    check("Pinned content manifest and core sections", verify_bundle)
+    check("Separate pinned client folder", lambda: client_copy(selected))
+    if selected:
+        check("Client patch and launch manifest (read-only)", lambda: prepare_launch(selected))
+    check("Disconnected IPv4/IPv6 host snapshot", isolation.check)
+    for port in (PORT, 5222, 8443, ADMIN_PORT):
+        checks.append(("BUSY  " if reachable(port) else "FREE  ") + f"Loopback TCP {port}")
+    return "\n".join(checks)
+
+
 def main():
     if os.name != "nt":
         sys.exit("This launcher is for Windows 11.")
@@ -164,19 +243,25 @@ def main():
 
     window = tk.Tk()
     window.title("Space Offline | Windows 11 preview")
-    window.geometry("720x450")
-    window.minsize(680, 430)
+    window.geometry("820x580")
+    window.minsize(760, 560)
     frame = ttk.Frame(window, padding=18)
     frame.pack(fill="both", expand=True)
     frame.columnconfigure(0, weight=1)
-    path = tk.StringVar()
+    path = tk.StringVar(value=load_settings())
     user = tk.StringVar()
     password = tk.StringVar()
     signup = tk.BooleanVar(value=False)
+    dev = tk.BooleanVar(value=False)
     isolated = tk.BooleanVar(value=False)
     status = tk.StringVar(value="Server stopped. Prepare content and client first.")
     server = None
     client = None
+    bot = None
+    bot_stopfile = None
+    bot_stopping = False
+    control = None
+    active_dev = False
     stopfile = None
     ready = False
     busy = False
@@ -199,6 +284,13 @@ def main():
         if selected:
             path.set(selected)
     ttk.Button(paths, text="Browse", command=browse).grid(row=0, column=1, padx=(6, 0))
+    def remember():
+        try:
+            save_settings(path.get())
+            status.set("Client folder preference saved; no credentials saved.")
+        except (OSError, ValueError):
+            messagebox.showerror("Settings", "Could not save folder preference.")
+    ttk.Button(paths, text="Remember folder", command=remember).grid(row=0, column=2, padx=(6, 0))
     fields = ttk.Frame(frame)
     fields.grid(sticky="ew", pady=8)
     fields.columnconfigure((0, 1), weight=1)
@@ -206,8 +298,10 @@ def main():
     ttk.Label(fields, text="Password (not saved)").grid(row=0, column=1, sticky="w")
     ttk.Entry(fields, textvariable=user).grid(row=1, column=0, sticky="ew", padx=(0, 5))
     ttk.Entry(fields, textvariable=password, show="*").grid(row=1, column=1, sticky="ew")
-    ttk.Checkbutton(frame, text="Allow new local accounts for this server run",
-                    variable=signup).grid(sticky="w")
+    signup_check = ttk.Checkbutton(frame, text="Allow new local accounts for this server run", variable=signup)
+    signup_check.grid(sticky="w")
+    dev_check = ttk.Checkbutton(frame, text="Experimental dev world, local dashboard and bot controls (separate save)", variable=dev)
+    dev_check.grid(sticky="w")
     ttk.Checkbutton(frame, text="This PC/VM is physically offline; all external networking is disconnected.",
                     variable=isolated).grid(sticky="w", pady=(6, 0))
     ttk.Label(frame, text="Network configuration is checked before and during play. "
@@ -227,19 +321,24 @@ def main():
                 results.put((done, None, str(exc)))
         threading.Thread(target=worker, daemon=True).start()
 
-    def start_done(_):
-        nonlocal server, stopfile, ready, started, stopping, next_probe
-        if reachable():
-            raise ValueError("Local game port is already occupied.")
-        WORLD.parent.mkdir(parents=True, exist_ok=True)
+    def start_done(options):
+        nonlocal server, stopfile, ready, started, stopping, next_probe, active_dev, control
+        requested_dev, requested_signup = options
+        ports = (PORT, 5222, 8443, ADMIN_PORT) if requested_dev else (PORT, 5222, 8443)
+        if any(reachable(port) for port in ports):
+            raise ValueError("A required local game, chat, gateway or dashboard port is occupied.")
+        world = DEV_WORLD if requested_dev else WORLD
+        selected_control = control_directory() if requested_dev else None
+        world.parent.mkdir(parents=True, exist_ok=True)
         logdir = ROOT / "logs/windows"
         logdir.mkdir(parents=True, exist_ok=True)
         runid = uuid.uuid4().hex
-        stopfile = WORLD.parent / ("launcher-" + runid + ".stop")
+        stopfile = world.parent / ("launcher-" + runid + ".stop")
         with (logdir / ("server-" + runid + ".log")).open("xb") as log:
-            server = subprocess.Popen(server_args(stopfile, signup.get()),
+            server = subprocess.Popen(server_args(stopfile, requested_signup, requested_dev, selected_control),
                                       cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
                                       creationflags=subprocess.CREATE_NO_WINDOW)
+        active_dev, control = requested_dev, selected_control
         ready = False
         stopping = 0.0
         started = time.monotonic()
@@ -247,17 +346,21 @@ def main():
         status.set("Server starting; waiting for game protocol greeting...")
 
     def start():
-        if busy or server is not None:
+        if busy or server is not None or bot is not None:
             return
         if not (BIN / "eve-offline-server.exe").is_file():
             messagebox.showerror("Build required", "Run tools/windows/build.py first.")
             return
+        options = (dev.get(), signup.get())
+        def prepare_server():
+            verify_bundle()
+            return options
         status.set("Verifying content bundle...")
-        work(verify_bundle, start_done)
+        work(prepare_server, start_done)
 
     def stop():
         nonlocal stopping
-        if server is None or not ready or stopping or client is not None or busy:
+        if server is None or not ready or stopping or client is not None or bot is not None or busy:
             return
         try:
             stopfile.touch(exist_ok=False)
@@ -300,12 +403,82 @@ def main():
         status.set("Verifying offline client, resources and Windows networking...")
         work(lambda: verified_launch(selected), launch_done)
 
+    def start_bots():
+        nonlocal bot, bot_stopfile, bot_stopping
+        if busy or not ready or stopping or not active_dev or control is None or bot is not None:
+            return
+        if not (BIN / "eve-bots.exe").is_file():
+            messagebox.showerror("Bot worker", "Build the native bot executable first.")
+            return
+        # The server validates the private ACL and the worker checks it again.
+        if not (control / "bot-control.token").is_file():
+            messagebox.showerror("Bot worker", "The server has not published its control link.")
+            return
+        runid = uuid.uuid4().hex
+        bot_stopfile = DEV_WORLD.parent / ("bots-" + runid + ".stop")
+        try:
+            with (ROOT / "logs/windows" / ("bots-" + runid + ".log")).open("xb") as log:
+                bot = subprocess.Popen(bot_args(control, bot_stopfile), cwd=ROOT,
+                                       stdout=log, stderr=subprocess.STDOUT,
+                                       creationflags=subprocess.CREATE_NO_WINDOW)
+        except OSError:
+            messagebox.showerror("Bot worker", "Worker could not start.")
+            return
+        bot_stopping = False
+        status.set("Experimental bot worker started; use GM /bots or the dashboard to control it.")
+
+    def stop_bots():
+        nonlocal bot_stopping
+        if bot is None or bot_stopping:
+            return
+        try:
+            bot_stopfile.touch(exist_ok=True)
+            bot_stopping = True
+            status.set("Bot worker stopping cooperatively; server remains running.")
+        except OSError:
+            messagebox.showerror("Bot worker", "Could not write the worker stop marker.")
+
+    def open_dashboard():
+        if not active_dev or not ready or stopping:
+            return
+        try:
+            os.startfile(f"http://{HOST}:{ADMIN_PORT}/")
+        except OSError:
+            messagebox.showerror("Dashboard", "Open the loopback dashboard in your browser.")
+
+    def open_control():
+        if control is None or not ready or not active_dev:
+            return
+        try:
+            os.startfile(str(control))
+        except OSError:
+            messagebox.showerror("Control directory", "Private control folder unavailable.")
+
+    def run_diagnostics():
+        if busy or server is not None or client is not None or bot is not None:
+            return
+        selected = path.get()
+        status.set("Checking local readiness...")
+        def done(report):
+            status.set("Diagnostics complete.")
+            messagebox.showinfo("Local readiness (not gameplay proof)", report)
+        work(lambda: diagnostics(selected), done)
+
     start_button = ttk.Button(buttons, text="Start server", command=start)
     stop_button = ttk.Button(buttons, text="Stop server", command=stop)
     play_button = ttk.Button(buttons, text="Play client", command=play)
     for widget in (start_button, stop_button, play_button):
         widget.pack(side="left", padx=(0, 8))
-    ttk.Label(frame, textvariable=status, wraplength=610).grid(sticky="ew")
+    extras = ttk.Frame(frame)
+    extras.grid(sticky="ew", pady=(0, 10))
+    bots_start_button = ttk.Button(extras, text="Start bots", command=start_bots)
+    bots_stop_button = ttk.Button(extras, text="Stop bots", command=stop_bots)
+    admin_button = ttk.Button(extras, text="Dashboard", command=open_dashboard)
+    control_button = ttk.Button(extras, text="Control folder", command=open_control)
+    diag_button = ttk.Button(extras, text="Diagnostics", command=run_diagnostics)
+    for widget in (bots_start_button, bots_stop_button, admin_button, control_button, diag_button):
+        widget.pack(side="left", padx=(0, 6))
+    ttk.Label(frame, textvariable=status, wraplength=730).grid(sticky="ew")
 
     def probe_done(ok):
         nonlocal ready
@@ -337,7 +510,17 @@ def main():
             network_fault()
 
     def refresh():
-        nonlocal server, client, ready, busy, stopping, stopfile, next_probe, next_network_check
+        nonlocal server, client, bot, bot_stopfile, bot_stopping, ready, busy, stopping, stopfile, next_probe, next_network_check
+        if bot is not None and bot.poll() is not None:
+            code = bot.returncode
+            bot = None
+            bot_stopping = False
+            if bot_stopfile is not None:
+                try:
+                    bot_stopfile.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            status.set(f"Bot worker exited ({code}). Logs: logs/windows")
         if client is not None and client.poll() is not None:
             client = None
             if not isolation_fault:
@@ -355,7 +538,12 @@ def main():
                 ready = False
                 stopping = 0.0
                 if stopfile is not None:
-                    stopfile.unlink(missing_ok=True)
+                    try:
+                        stopfile.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                if bot is not None:
+                    stop_bots()
                 status.set(f"Server exited ({code}). Logs: logs/windows")
             elif stopping and time.monotonic() - stopping > 30:
                 status.set("Server still saving/stopping. No forced termination performed.")
@@ -378,14 +566,23 @@ def main():
             except (OSError, ValueError, RuntimeError) as exc:
                 status.set("Operation failed.")
                 messagebox.showerror("Space Offline", str(exc))
-        start_button.configure(state="normal" if server is None and not busy and client is None else "disabled")
-        stop_button.configure(state="normal" if server is not None and ready and not stopping and not busy and client is None else "disabled")
+        idle = server is None and not busy and client is None and bot is None
+        start_button.configure(state="normal" if idle else "disabled")
+        diag_button.configure(state="normal" if idle else "disabled")
+        signup_check.configure(state="normal" if idle else "disabled")
+        dev_check.configure(state="normal" if idle else "disabled")
+        controls_ready = active_dev and ready and server is not None and not stopping
+        bots_start_button.configure(state="normal" if controls_ready and not busy and bot is None else "disabled")
+        bots_stop_button.configure(state="normal" if bot is not None and not bot_stopping else "disabled")
+        admin_button.configure(state="normal" if controls_ready else "disabled")
+        control_button.configure(state="normal" if controls_ready else "disabled")
+        stop_button.configure(state="normal" if server is not None and ready and not stopping and not busy and client is None and bot is None else "disabled")
         play_button.configure(state="normal" if ready and isolated.get() and not isolation_fault and not stopping and not busy and client is None else "disabled")
         window.after(500, refresh)
 
     def close():
-        if busy or client is not None or server is not None:
-            messagebox.showinfo("Close", "Close the client, stop the server cleanly, then close the launcher.")
+        if busy or client is not None or server is not None or bot is not None:
+            messagebox.showinfo("Close", "Close the client, stop bots, stop the server cleanly, then close the launcher.")
         else:
             if isolation_fault:
                 messagebox.showwarning("Isolation", "Keep networking disconnected until every client helper has exited.")
