@@ -313,3 +313,15 @@ client gameplay, isolation or release readiness. Do not run simultaneous
 builds in the same checkout. The receipt is local and must not include
 client data or credentials. Send the relevant JSON and failure output
 when reporting a build problem.
+
+## Bot worker shutdown (experimental)
+
+The worker accepts an optional --stop-file FILE, using a fresh caller-owned
+marker. Creating it requests an orderly worker stop, rather than killing
+the process by name. Existing markers are refused at startup. The worker
+stops its launch handles, closes the control link and joins currently
+tracked spawned workers; previously despawned workers already received
+stop requests. The caller removes its marker after process exit. Shutdown
+may take time if a worker is blocked in a network operation. No force-stop
+of the production server is performed. Native worker lifecycle tests remain
+pending.

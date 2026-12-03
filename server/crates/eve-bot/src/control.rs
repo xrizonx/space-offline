@@ -326,6 +326,26 @@ impl Controller {
         )
     }
 
+    /// Only called after the control link has stopped: no new spawns can race
+    /// shutdown. Stop every tracked worker first, then join the groups.
+    /// Workers previously despawned already received a stop request.
+    pub fn shutdown_join(&mut self) {
+        let groups = std::mem::take(&mut self.groups);
+        for g in groups.values() {
+            for m in &g.members {
+                m.handle.stop();
+            }
+        }
+        for (_, h) in std::mem::take(&mut self.loose) {
+            h.stop();
+        }
+        for g in groups.into_values() {
+            for m in g.members {
+                let _ = m.thread.join();
+            }
+        }
+    }
+
     /// Adopt bots started at launch (a roster file's rows) so `/bots list`
     /// and `despawn` see them too.
     pub fn adopt(&mut self, spec: Spawn, members: Vec<Member>) {

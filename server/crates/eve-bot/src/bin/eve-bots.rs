@@ -224,6 +224,7 @@ usage: eve-bots --connect IP:PORT (--name NAME ... | --prefix P --count N ...)
                         server advertises (default: the advertised one on
                         5222). For bots in the server's own network
                         namespace, e.g. 127.0.0.1:5222
+  --stop-file FILE      optional fresh marker path; stop workers and exit when created
   --run SECONDS         stop after this long; 0 (default) runs until killed
   --tokens FILE         each bot's SSO token, `NAME TOKEN` per line, outside
                         the repo, chmod 600. A bot with no line (or no file)
@@ -360,6 +361,7 @@ fn run() -> Result<(), String> {
     let mut bootstrap = false;
     let mut accept = AcceptFleet::Any;
     let mut run_for: Option<Duration> = None;
+    let mut stop_file: Option<std::path::PathBuf> = None;
     let mut tokens: Option<String> = None;
     let mut allies_file: Option<String> = None;
     let mut agent: Option<i64> = None;
@@ -458,6 +460,7 @@ fn run() -> Result<(), String> {
                 let secs: u64 = v.parse().map_err(|e| format!("--run {v}: {e}"))?;
                 run_for = (secs > 0).then(|| Duration::from_secs(secs));
             }
+            "--stop-file" => stop_file = Some(std::path::PathBuf::from(value("--stop-file")?)),
             "--tokens" => tokens = Some(value("--tokens")?),
             "--allies" => allies_file = Some(value("--allies")?),
             "--agent" => agent = Some(id("--agent", &value("--agent")?)?),
@@ -568,6 +571,9 @@ fn run() -> Result<(), String> {
         }
     }
 
+    if let Some(path) = &stop_file {
+        require_fresh_stop_file(path)?;
+    }
     // **An IP literal, never a name** (module header).
     let connect = connect.ok_or("--connect is required")?;
     let addr: SocketAddr = connect.parse().map_err(|_| {
@@ -1350,6 +1356,14 @@ fn run() -> Result<(), String> {
         || (control_thread.is_some() && run_for.is_none_or(|d| clock::wall_since(started) < d))
     {
         std::thread::sleep(Duration::from_millis(500));
+        if stop_file.as_deref().is_some_and(|path| path.try_exists().unwrap_or(true)) {
+            println!("eve-bots: stop-file request: stopping workers");
+            control_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            for (_, h) in &launched {
+                h.stop();
+            }
+            break;
+        }
         if let Some(every) = stats_every
             && clock::wall_since(stats_last) >= every
         {
@@ -1407,9 +1421,9 @@ fn run() -> Result<(), String> {
     control_stop.store(true, std::sync::atomic::Ordering::Relaxed);
     if let Some((link, controller)) = control_thread {
         let _ = link.join();
-        // Whatever the GM spawned stops with the process.
+        // Stop and join currently tracked GM-spawned workers after the link exits.
         if let Ok(mut c) = controller.lock() {
-            let _ = c.handle("despawn all");
+            c.shutdown_join();
         }
     }
     if let Some(t) = battle {
@@ -1427,6 +1441,16 @@ fn run() -> Result<(), String> {
         println!("eve-bots: the society file did not save: {e}");
     }
     Ok(())
+}
+
+/// The launcher chooses a unique marker per run. Never remove an existing
+/// request or follow a stale marker on startup; the caller owns cleanup.
+fn require_fresh_stop_file(path: &Path) -> Result<(), String> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Ok(_) => Err("--stop-file already exists; choose a fresh path".to_owned()),
+        Err(e) => Err(format!("--stop-file cannot be checked: {e}")),
+    }
 }
 
 /// DOC-9: the `[doc]` rollup (doctrine per leader, switches, theatres,
