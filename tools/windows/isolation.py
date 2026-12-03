@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Conservative disconnected-host preflight; NOT a Windows network jail."""
 import argparse
+import base64
 import ipaddress
 import json
 import os
@@ -17,6 +18,10 @@ class IsolationError(RuntimeError):
     """A missing or unsafe network inventory; never authorize launch."""
 
 
+def encoded_command(script):
+    return base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+
+
 def inventory():
     if os.name != "nt":
         raise IsolationError("Windows network inventory requires Windows.")
@@ -26,8 +31,8 @@ def inventory():
     shell = root / "System32/WindowsPowerShell/v1.0/powershell.exe"
     try:
         result = subprocess.run(
-            [str(shell), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-             SCRIPT.read_text(encoding="utf-8")],
+            [str(shell), "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand",
+             encoded_command(SCRIPT.read_text(encoding="utf-8"))],
             stdin=subprocess.DEVNULL, capture_output=True, timeout=15,
             text=True, encoding="ascii", errors="strict",
             creationflags=subprocess.CREATE_NO_WINDOW, check=False)

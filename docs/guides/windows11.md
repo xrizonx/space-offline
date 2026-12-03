@@ -390,3 +390,15 @@ write does not replace the last good file or print a successful shutdown
 message. Keep the logs and any staged snapshot for diagnosis; never delete
 the old world to work around a sharing violation. No world format change.
 Synthetic regression cases cover failed writes and subsequent recovery.
+
+### Windows PowerShell compatibility
+
+Both native ACL verification and network inventory pass a static
+UTF-16LE base64 encoded command to Windows PowerShell rather than
+depending on nested native argument quoting. This encoding is not
+encryption and contains no credentials. The Rust ACL helper now has
+a bounded execution timeout; a hung or refused helper never authorizes
+a control operation. The bot worker verifies its explicit Windows
+control link before starting any workers, in addition to its checks
+on reconnect. Start the server first. These paths still require native
+validation on a normal Windows profile.

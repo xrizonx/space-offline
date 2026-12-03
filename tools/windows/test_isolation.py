@@ -30,6 +30,10 @@ def fixture():
 
 
 class GuardTests(unittest.TestCase):
+    def test_powershell_encoding(self):
+        self.assertEqual(guard.encoded_command('A'), 'QQA=')
+        self.assertEqual(guard.encoded_command('ABC'), 'QQBCAEMA')
+
     def test_disconnected_and_loopback_only(self):
         self.assertTrue(guard.validate(fixture()))
         data = fixture()

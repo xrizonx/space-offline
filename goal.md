@@ -24,6 +24,7 @@ Never distribute client files, extracted data, credentials or saves.
 - [x] M2 source implementation: dedicated NTFS ACL-backed control directory, verified token readers, exclusive directory lease, opt-in loopback admin and bot control.
 - [x] M2 add Windows ACL positive/negative unit tests and manual authenticated dashboard/bot-link smoke runner (source only).
 - [x] M2 source: extend controls smoke to exercise a real worker through authenticated dashboard list and cooperative shutdown, plus stop-marker regression.
+- [x] M2 source: bounded ACL-helper execution, UTF-16LE encoded PowerShell command transport, and fail-fast Windows worker ACL check.
 - [ ] M2 execute native ACL tests and dashboard/bot worker integration before considering controls supported.
 - [x] M3 experimental GUI launcher, account input, loopback server lifecycle and client launch parameters (source only).
 - [x] M3 launcher readiness now uses the existing protocol greeting probe in a background worker; no stop-file request before readiness.

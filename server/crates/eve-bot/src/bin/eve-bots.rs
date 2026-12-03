@@ -648,6 +648,12 @@ fn run() -> Result<(), String> {
     if control.is_some() && society {
         return Err("--control is not for --society runs (the minds pick the roles)".to_owned());
     }
+    #[cfg(windows)]
+    if let Some(dir) = &control {
+        // Fail before building bot state or launching any worker when the
+        // explicit private control directory cannot be authenticated.
+        eve_server::private_acl::verify_link(Path::new(dir)).map_err(|e| e.to_string())?;
+    }
     for (i, (n, _)) in names.iter().enumerate() {
         if names[..i].iter().any(|(m, _)| m == n) {
             return Err(format!("--name {n}: given twice"));

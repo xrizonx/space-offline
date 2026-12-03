@@ -8,8 +8,28 @@ use std::io::{self, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const SCRIPT: &str = include_str!("private_acl.ps1");
+
+/// PowerShell 5.1's -EncodedCommand accepts UTF-16LE base64. This avoids
+/// native Windows argv quoting changing the meaning of embedded script
+/// quotes/newlines. Only static script text is encoded, never credentials.
+fn encoded_command(script: &str) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let a = chunk[0];
+        let b = chunk.get(1).copied().unwrap_or(0);
+        let c = chunk.get(2).copied().unwrap_or(0);
+        encoded.push(ALPHABET[(a >> 2) as usize] as char);
+        encoded.push(ALPHABET[(((a & 3) << 4) | (b >> 4)) as usize] as char);
+        encoded.push(if chunk.len() >= 2 { ALPHABET[(((b & 15) << 2) | (c >> 6)) as usize] as char } else { '=' });
+        encoded.push(if chunk.len() == 3 { ALPHABET[(c & 63) as usize] as char } else { '=' });
+    }
+    encoded
+}
 
 fn check(operation: &str, path: &Path) -> io::Result<()> {
     let root = std::env::var_os("SystemRoot")
@@ -17,15 +37,28 @@ fn check(operation: &str, path: &Path) -> io::Result<()> {
         .filter(|p| p.is_absolute())
         .ok_or_else(|| io::Error::other("Windows SystemRoot missing"))?;
     let shell = root.join("System32/WindowsPowerShell/v1.0/powershell.exe");
-    let status = Command::new(shell)
-        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+    let mut child = Command::new(shell)
+        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand"])
+        .arg(encoded_command(SCRIPT))
         .env("EVE_PRIVATE_ACL_OPERATION", operation)
         .env("EVE_PRIVATE_ACL_PATH", path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .creation_flags(0x0800_0000)
-        .status()?;
+        .spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "private Windows ACL helper did not finish"));
+            }
+        }
+    };
     if status.success() {
         Ok(())
     } else {
@@ -90,6 +123,14 @@ pub(crate) fn lock_dir(dir: &Path) -> io::Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn powershell_encoding_is_utf16le_base64() {
+        assert_eq!(encoded_command(""), "");
+        assert_eq!(encoded_command("A"), "QQA=");
+        assert_eq!(encoded_command("AB"), "QQBCAA==");
+        assert_eq!(encoded_command("ABC"), "QQBCAEMA");
+    }
 
     struct Scratch(PathBuf);
 

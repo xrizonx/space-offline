@@ -1,6 +1,7 @@
 # Read-only Windows 11 network inventory. No DNS queries, network probes,
 # interface changes, firewall changes or elevation. Fail on query errors.
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 try {
     $adapters = @(Get-NetAdapter -IncludeHidden -ErrorAction Stop | ForEach-Object {
         @{ index = [int]$_.ifIndex; state = [string]$_.Status }

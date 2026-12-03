@@ -1,6 +1,7 @@
 # Embedded by private_acl.rs. Windows PowerShell 5.1 / .NET Framework.
 # No credentials enter this process. Only an operation and a filesystem path.
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 try {
     $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
     $sidType = [System.Security.Principal.SecurityIdentifier]
