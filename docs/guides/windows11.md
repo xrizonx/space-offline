@@ -202,3 +202,24 @@ or after building:
 
 Only run these on a normal non-elevated Windows account with a protected
 local NTFS profile. Failure is a blocker; do not weaken ACLs to get a pass.
+
+## Disconnected Windows host preflight
+
+The new read-only check uses built-in Windows PowerShell 5.1 networking
+cmdlets, not Internet probes. Run on a physically disconnected PC or a
+dedicated Windows VM with no network adapter attached:
+
+    py -3 -I tools/windows/isolation.py
+
+It requires both IPv4 and IPv6 loopback and rejects active or unknown
+adapter/interface states, external default or gateway routes, unknown
+interfaces and malformed or incomplete inventory. Disable or disconnect
+all external physical and virtual networking yourself before the check;
+do not run this over a remote desktop connection that would be lost.
+The tool never disables an adapter, changes DNS, changes firewall policy,
+requests elevation or contacts a live service. A pass is a snapshot only,
+not a per-process network boundary. In particular it cannot exclude a
+network reattachment, unknown OS channel, or helper process outside the
+client directory. Keep the machine physically disconnected until all
+client-related processes exit. A connected-host Windows jail remains
+unimplemented and must not be inferred from this check.

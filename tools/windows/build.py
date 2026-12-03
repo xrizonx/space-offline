@@ -57,7 +57,7 @@ def main():
             raise RuntimeError("missing binaries: " + ", ".join(missing))
         print("Windows binaries:", binary)
         if args.test:
-            for test in ("test_launcher.py", "test_smoke.py"):
+            for test in ("test_launcher.py", "test_smoke.py", "test_isolation.py"):
                 run([sys.executable, "-I", str(ROOT / "tools/windows" / test)])
         if args.smoke:
             run([sys.executable, "-I", str(ROOT / "tools/windows/smoke.py"),
