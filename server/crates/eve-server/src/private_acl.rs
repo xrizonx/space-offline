@@ -86,3 +86,70 @@ pub(crate) fn lock_dir(dir: &Path) -> io::Result<File> {
     })?;
     Ok(file)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new() -> Self {
+            let id: String = crate::accounts::urandom32()
+                .unwrap()
+                .iter()
+                .take(8)
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("local app data"));
+            let dir = local.join(format!("SpaceOffline-Control-test-{id}"));
+            assert!(!dir.exists());
+            prepare_dir(&dir).expect("private ACL directory");
+            Self(dir)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn private_files_and_exclusive_directory_lease() {
+        let dir = Scratch::new();
+        let path = dir.0.join("bot-control.token");
+        write_private(&path, "invented-test-value\n").unwrap();
+        verify_file(&path).unwrap();
+        write_private(&path, "second-invented-value\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "second-invented-value\n");
+        let addr = dir.0.join("bot-control.addr");
+        write_private(&addr, "127.0.0.1:9\n").unwrap();
+        verify_link(&dir.0).unwrap();
+        let first = lock_dir(&dir.0).unwrap();
+        assert_eq!(lock_dir(&dir.0).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        drop(first);
+        let second = lock_dir(&dir.0).unwrap();
+        drop(second);
+    }
+
+    #[test]
+    fn expanded_file_acl_is_refused_before_any_secret_write() {
+        let dir = Scratch::new();
+        let path = dir.0.join("admin.token");
+        write_private(&path, "synthetic-only\n").unwrap();
+        let icacls = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+            .join("System32/icacls.exe");
+        let status = Command::new(icacls)
+            .arg(&path)
+            .args(["/grant", "*S-1-1-0:(R)"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "grant a deliberately broad test ACE");
+        assert_eq!(verify_file(&path).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert!(write_private(&path, "must-not-write\n").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "synthetic-only\n");
+    }
+}

@@ -53,6 +53,7 @@ try {
     foreach ($ace in $parentRaw.DiscretionaryAcl) {
         if ($ace -isnot [Security.AccessControl.CommonAce] -or $ace.IsCallback) { throw 'Unsupported profile ACE' }
         if ($ace.AceQualifier -eq [Security.AccessControl.AceQualifier]::AccessAllowed -and
+            -not ($ace.AceFlags -band [Security.AccessControl.AceFlags]::InheritOnly) -and
             $trusted -notcontains $ace.SecurityIdentifier.Value -and
             (($ace.AccessMask -band $danger) -ne 0 -or ($ace.AccessMask -band 0x10000000) -ne 0)) {
             throw 'Untrusted profile write/delete control'

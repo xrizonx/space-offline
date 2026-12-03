@@ -17,7 +17,8 @@ Never distribute client files, extracted data, credentials or saves.
 - [x] M2 manual smoke runner: real greeting, concurrent world edit refusal, graceful stop and restart of a disposable world (source only).
 - [ ] M2 complete full workspace platform audit and run native persistence / lock tests.
 - [x] M2 source implementation: dedicated NTFS ACL-backed control directory, verified token readers, exclusive directory lease, opt-in loopback admin and bot control.
-- [ ] M2 execute native ACL positive/negative tests and dashboard/bot worker integration before considering controls supported.
+- [x] M2 add Windows ACL positive/negative unit tests and manual authenticated dashboard/bot-link smoke runner (source only).
+- [ ] M2 execute native ACL tests and dashboard/bot worker integration before considering controls supported.
 - [x] M3 experimental GUI launcher, account input, loopback server lifecycle and client launch parameters (source only).
 - [x] M3 launcher readiness now uses the existing protocol greeting probe in a background worker; no stop-file request before readiness.
 - [ ] M3 run synthetic launcher and smoke tests and Windows end-to-end lifecycle validation.

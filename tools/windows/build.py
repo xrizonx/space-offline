@@ -21,6 +21,7 @@ def main():
     parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1))
     parser.add_argument("--test", action="store_true", help="also run the workspace tests")
     parser.add_argument("--smoke", action="store_true", help="run isolated server lifecycle smoke test")
+    parser.add_argument("--smoke-controls", action="store_true", help="run private Windows controls smoke test")
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("run on Windows with the MSVC Rust toolchain")
@@ -60,6 +61,9 @@ def main():
                 run([sys.executable, "-I", str(ROOT / "tools/windows" / test)])
         if args.smoke:
             run([sys.executable, "-I", str(ROOT / "tools/windows/smoke.py"),
+                 "--binary", str(binary / "eve-offline-server.exe")])
+        if args.smoke_controls:
+            run([sys.executable, "-I", str(ROOT / "tools/windows/smoke_controls.py"),
                  "--binary", str(binary / "eve-offline-server.exe")])
         return 0
     except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:

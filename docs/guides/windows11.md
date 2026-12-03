@@ -113,13 +113,12 @@ locked destination. If the save still fails, the existing error path logs
 it and leaves the old file and staged snapshot; close the conflicting
 reader and retry. Directory fsync remains best effort.
 
-The Unix control token and admin token routines used Unix permissions APIs
-unconditionally. Non-Unix now refuses disk-backed control tokens rather
+Initially, the Unix control token and admin token routines used Unix permissions APIs
+unconditionally. The first port revision refused disk-backed control tokens rather
 than writing a credential with unverified permissions. Normal Windows
 worlds do not create the implicit bot-control link. Explicit --bot-control
-and --admin are not available until Windows ACL creation and validation
-are implemented. This is an intentional temporary limitation, not a working
-Windows dashboard. Linux retains its current behavior. The DNS query log
+and --admin were disabled in that revision. See the private-control follow-up
+below for the new experimental Windows opt-in; native validation is still required. Linux retains its current behavior. The DNS query log
 also still needs Linux /proc privilege checks; it is not a Windows jail.
 
 The new Windows-specific regression covers a locked snapshot destination,
@@ -183,3 +182,23 @@ not provision bot accounts. Normal gameplay remains available without the
 optional flags. This mechanism assumes a trusted normal user profile; it
 does not isolate against the same user, local administrators or a
 compromised OS. Actual native security and integration tests are pending.
+
+### Manual credential and control validation
+
+The native workspace tests include positive creation, file verification,
+exclusive lock checks and a negative test that adds an Everyone read ACE
+to a synthetic token file and checks that the write is refused. No actual
+credentials are used. The separate smoke runner starts a disposable dev
+world, checks HTTP 401/200 authentication, verifies the bot control
+HELLO/NO/OK exchange, attempts a competing server using the same control
+directory, then stops and removes the disposable credential directory.
+The smoke runner does not start the actual bot worker or prove gameplay.
+
+    py -3 -I tools/windows/build.py --jobs 4 --test --smoke --smoke-controls
+
+or after building:
+
+    py -3 -I tools/windows/smoke_controls.py
+
+Only run these on a normal non-elevated Windows account with a protected
+local NTFS profile. Failure is a blocker; do not weaken ACLs to get a pass.
