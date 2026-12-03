@@ -61,6 +61,7 @@ import os  # noqa: E402
 import shutil  # noqa: E402
 import sys  # noqa: E402
 import tempfile  # noqa: E402
+from contextlib import contextmanager  # noqa: E402
 
 #: The manifest's `format` (`schema.md` §1.2). A header change bumps MINOR.
 #: 1.1 (BA-3) adds the `data_hash` record; 1.0 bundles still read and merge.
@@ -877,9 +878,60 @@ def merge_manifest(base, files, inputs, sources):
             {**sources, **old_sources})
 
 
+@contextmanager
+def _windows_extract_lock(out):
+    """One Windows writer per output; persistent lock file, kernel-held lease."""
+    if os.name != "nt":
+        yield
+        return
+    import msvcrt
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out + ".extract.lock", "a+b") as lock:
+        # Windows supports byte-range locking beyond EOF. Do not truncate or
+        # unlink this file; a crashed process automatically releases its lock.
+        lock.seek(0)
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            raise ContentError("another extraction holds the bundle lock: %s" % out) from None
+        try:
+            yield
+        finally:
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def publish_bundle(tmp, out):
+    """Publish a complete staging directory; restore the old one on failure."""
+    if not os.path.exists(out):
+        os.rename(tmp, out)
+        return
+    old = "%s.old-%d" % (out, os.getpid())
+    if os.path.lexists(old):
+        raise ContentError("previous bundle backup still exists: %s; recover it manually" % old)
+    os.rename(out, old)
+    try:
+        os.rename(tmp, out)
+    except BaseException:
+        try:
+            if os.path.lexists(out):
+                raise OSError("output path unexpectedly exists")
+            os.rename(old, out)
+        except OSError as e:
+            raise ContentError("bundle publish and rollback failed; previous bundle preserved at %s (%s)"
+                               % (old, e)) from e
+        raise
+    shutil.rmtree(old, ignore_errors=True)
+
+
 def extract(args, sections, merge=False):
-    """Write the bundle. `merge` (a `--sections` run) keeps an existing
-    bundle's other files: see `merge_base`."""
+    """Write the bundle, serializing Windows writers for the entire extraction."""
+    with _windows_extract_lock(os.path.abspath(args.out)):
+        return _extract(args, sections, merge)
+
+
+def _extract(args, sections, merge=False):
+    """Write the bundle. A sections run keeps other files (see merge_base)."""
     out = os.path.abspath(args.out)
     build = client_build(args)
     parent = os.path.dirname(out)
@@ -916,13 +968,7 @@ def extract(args, sections, merge=False):
                              inputs, sources)
         with open(os.path.join(tmp, MANIFEST), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
-        if os.path.exists(out):
-            old = "%s.old-%d" % (out, os.getpid())
-            os.rename(out, old)
-            os.rename(tmp, out)
-            shutil.rmtree(old, ignore_errors=True)
-        else:
-            os.rename(tmp, out)
+        publish_bundle(tmp, out)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
@@ -1048,7 +1094,7 @@ def main(argv=None, section_dir=_HERE):
                       if names is None or s.name in names]
             return run_check(args, picked)
         files = extract(args, order(sections, wanted), merge=wanted is not None)
-    except ContentError as e:
+    except (ContentError, OSError) as e:
         print("content: %s" % e, file=sys.stderr)
         return 2
     print("content: %d files -> %s" % (len(files), os.path.abspath(args.out)),

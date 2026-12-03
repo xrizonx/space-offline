@@ -277,3 +277,24 @@ unverified. A matching digest proves the approved source bytes, not that
 the crate compiles on MSVC. If Cargo reports a missing Windows dependency
 or unsupported target, retain the full log for an owner-approved
 dependency review. Do not edit the lockfile or bypass the digests.
+
+## Content publication safety (Phase 5)
+
+A Windows extraction holds a kernel byte-range writer lease beside the
+output directory. Do not remove content.extract.lock: it is an empty,
+reusable lock file, not evidence that a process is running. Windows releases
+the held lease when the extractor exits or is killed. All Windows extractor
+instances targeting the same output use this lease. Stop the server and
+client before extracting; the lease serializes writers, not readers.
+If a completed staging directory cannot be renamed into place, the driver
+attempts to restore the previous bundle. If Windows also refuses rollback,
+the previous bundle remains under content.old-<pid>; do not delete it.
+Close conflicting readers, verify the backup with the manifest checker,
+and recover it manually before attempting another extraction. A process
+crash between renames is not fully transactional. A fresh extraction is
+required after the extractor source changes.
+
+The workspace build --test also runs the existing synthetic content and
+dependency checker tests. Native full extraction from the pinned client
+and data_hash comparison against a verified Linux extraction remain
+operator validation tasks, not demonstrated by these source changes.

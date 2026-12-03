@@ -16,6 +16,7 @@ import textwrap
 import types
 import unittest
 from contextlib import redirect_stderr
+from unittest import mock
 
 # `tools/` goes LAST: it holds a `dis.py` that would shadow the stdlib's.
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -152,6 +153,51 @@ class AtomicWrite(Fixture):
             self.run_driver("--sections", "boom")
         self.assertEqual(_read(os.path.join(self.out, content.MANIFEST)), before)
         self.assertEqual(self.leftovers(), [])
+
+    def test_publish_failure_restores_previous_bundle(self):
+        self.module("zz", ZZ)
+        self.assertEqual(self.run_driver("--sections", "zz"), 0)
+        before = _read(os.path.join(self.out, content.MANIFEST))
+        rename = os.rename
+
+        def fail_publish(src, dst):
+            if ".tmp-" in src and dst == self.out:
+                raise PermissionError("synthetic sharing violation")
+            return rename(src, dst)
+
+        with mock.patch.object(content.os, "rename", side_effect=fail_publish):
+            self.assertEqual(self.run_driver("--sections", "zz"), 2)
+        self.assertEqual(_read(os.path.join(self.out, content.MANIFEST)), before)
+        self.assertEqual(self.leftovers(), [])
+        self.assertEqual(content.check_manifest(self.out), [])
+
+    def test_failed_rollback_preserves_backup(self):
+        self.module("zz", ZZ)
+        self.assertEqual(self.run_driver("--sections", "zz"), 0)
+        before = _read(os.path.join(self.out, content.MANIFEST))
+        rename = os.rename
+        backup = self.out + ".old-%d" % os.getpid()
+
+        def fail_publish_and_restore(src, dst):
+            if dst == self.out:
+                raise PermissionError("synthetic sharing violation")
+            return rename(src, dst)
+
+        with mock.patch.object(content.os, "rename", side_effect=fail_publish_and_restore):
+            self.assertEqual(self.run_driver("--sections", "zz"), 2)
+        self.assertFalse(os.path.exists(self.out))
+        self.assertEqual(_read(os.path.join(backup, content.MANIFEST)), before)
+        self.assertEqual(content.check_manifest(backup), [])
+        self.assertEqual(self.leftovers(), [backup])
+
+    @unittest.skipUnless(os.name == "nt", "Windows byte-range locking")
+    def test_windows_writer_lock_rejects_second_writer_and_releases(self):
+        with content._windows_extract_lock(self.out):
+            with self.assertRaises(content.ContentError):
+                with content._windows_extract_lock(self.out):
+                    self.fail("second writer acquired the lease")
+        with content._windows_extract_lock(self.out):
+            pass
 
     def test_a_stale_tmp_dir_of_a_dead_run_is_swept(self):
         self.module("zz", ZZ)

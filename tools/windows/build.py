@@ -63,6 +63,8 @@ def main():
         if args.test:
             for test in ("test_launcher.py", "test_smoke.py", "test_isolation.py", "test_registry.py"):
                 run([sys.executable, "-I", str(ROOT / "tools/windows" / test)])
+            for test in ("test_content.py", "test_check_deps.py"):
+                run([sys.executable, "-I", str(ROOT / "tools" / test)])
         if args.smoke:
             run([sys.executable, "-I", str(ROOT / "tools/windows/smoke.py"),
                  "--binary", str(binary / "eve-offline-server.exe")])

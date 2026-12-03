@@ -12,6 +12,7 @@ Never distribute client files, extracted data, credentials or saves.
 - [x] M1 prevent Windows process termination during stale-content cleanup.
 - [x] M1 source: stage only allowlisted distro crates from a trusted exported registry, verify digests before publication, refuse existing destinations, integrate into Windows build.
 - [ ] M1 validate actual MSVC release build and full tests using verified apt registry; confirm distro getrandom supports MSVC without changing dependencies.
+- [x] M2 source: native Windows extraction writer lease and failed bundle-publication rollback; synthetic regression tests.
 - [ ] M2 native extraction and complete pinned bundle check on Windows.
 - [x] M2 initial Rust audit: world kernel locking, snapshot replacement, Linux scheduler, bot/admin token file portability.
 - [x] M2 fix Unix-only token imports; disable disk-backed bot/admin control on non-Unix until private ACL support exists; add bounded Windows save retry and regression coverage (source only).
