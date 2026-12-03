@@ -73,3 +73,12 @@ strings. Restore the original case-sensitive component ordering on every OS;
 add a regression fixture that distinguishes both sorts. Remove the ineffective
 architecture search. All dependency pins remain unchanged. CI must confirm
 whether the original libc digest is reproduced.
+
+CI run 3 (47186566779): original dependency digests verified on Linux and
+Windows; registry artifact published; all 154 Python tests passed; MSVC
+link/run and eve-crypto target check passed. Release compilation failed
+in eve-dns on Unix-only OpenOptionsExt and mode. Preserve Unix private
+query files, reject unverified non-Unix file logging, retain synthetic
+sink tests and platform refusal tests. Add workspace-wide all-targets
+cargo check as a required receipt step before release optimization.
+Native release, Rust tests and smoke/packaging still pending.

@@ -83,7 +83,7 @@ def main():
 def native_build(args, out):
     registry = args.registry.absolute()
     report = receipt.Receipt(out / "reports", ROOT, TARGET, {
-        "registry": True, "toolchain": True, "target_dependency_check": True, "release_build": True,
+        "registry": True, "toolchain": True, "target_dependency_check": True, "workspace_check": True, "release_build": True,
         "workspace_tests": args.test, "python_tests": args.test,
         "server_smoke": args.smoke, "controls_smoke": args.smoke_controls,
         "binary_hashes": True,
@@ -114,6 +114,9 @@ def native_build(args, out):
         report.step("target_dependency_check", lambda: run(
             common + ["check", "--locked", "--offline", "-p", "eve-crypto", "--target", TARGET,
                       "--target-dir", str(out), "--jobs", str(args.jobs)], ROOT / "server"))
+        # Type-check binaries, libraries, examples and test targets before spending
+        # minutes on optimized codegen. Keep the release and test gates too.
+        report.step("workspace_check", lambda: run(common + ["check", "--all-targets"] + flags, ROOT / "server"))
         report.step("release_build", lambda: run(common + ["build", "--release"] + flags, ROOT / "server"))
         if args.test:
             report.step("workspace_tests", lambda: run(common + ["test"] + flags, ROOT / "server"))

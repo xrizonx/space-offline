@@ -521,3 +521,16 @@ case-sensitive POSIX ordering even on Windows. A regression test compares
 both algorithms. The fetcher returns to the signed amd64 packages and prints
 actual tree digests; no digest or package pin is changed. The next CI run
 must confirm the existing audited registry matches.
+
+### CI run 3 and native DNS portability
+
+Run 47186566779 confirmed the original three dependency pins on both
+platforms and passed 154 Python tests plus the MSVC probe and crypto
+check. Compilation stopped in eve-dns on Unix-only file mode APIs.
+The Unix file opener retains its existing permissions. Non-Unix public
+file opening is explicitly refused until private ACL support is designed;
+the CLI's --log remains Linux-only, with stderr as the portable default.
+Synthetic sink tests still exercise Windows writes and loopback sockets.
+The build now type-checks all workspace targets before optimized codegen;
+the receipt and package gate require that check as well. Native release
+and gameplay remain unverified. DNS compilation is not a Windows jail.

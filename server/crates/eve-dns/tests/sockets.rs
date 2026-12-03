@@ -434,3 +434,18 @@ fn the_binary_rejects_bad_arguments() {
     assert!(help.status.success());
     assert!(String::from_utf8_lossy(&help.stdout).contains("NXDOMAIN"));
 }
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn the_binary_refuses_unverified_private_log_files() {
+    let path = std::env::temp_dir().join(format!("eve-dns-cli-refused-{}.log", std::process::id()));
+    assert!(!path.exists());
+    let output = Command::new(env!("CARGO_BIN_EXE_eve-dns"))
+        .args(["--bind", "127.0.0.1:0", "--log"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("private DNS query log files"));
+    assert!(!path.exists());
+}

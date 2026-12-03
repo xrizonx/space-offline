@@ -12,12 +12,17 @@
 //! over the same codec, whereas not answering would stall the client for its
 //! full resolver timeout.
 
+#[cfg(any(unix, test))]
 use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(unix, test))]
+use std::path::PathBuf;
 use std::process;
+#[cfg(any(unix, test))]
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -67,6 +72,7 @@ pub const EXIT_QUERY_LOG_FAILED: i32 = 3;
 
 /// Permissions on a query log this process creates: the owner only. The
 /// names the client asked for are the owner's business.
+#[cfg(unix)]
 const QUERY_LOG_MODE: u32 = 0o600;
 
 /// Where the per-query lines go: stderr (the default), or a file.
@@ -95,6 +101,7 @@ pub struct QueryLog {
 #[derive(Debug)]
 enum Sink {
     Stderr,
+    #[cfg(any(unix, test))]
     File { path: PathBuf, file: Mutex<File> },
 }
 
@@ -110,6 +117,7 @@ impl QueryLog {
     /// launcher that wants a fresh one truncates it itself. Call this after
     /// the privilege drop -- `eve-dns` refuses `--log` as root -- so the
     /// open is performed as the user who owns the path.
+    #[cfg(unix)]
     pub fn open(path: &Path) -> io::Result<Self> {
         let file = OpenOptions::new()
             .append(true)
@@ -124,10 +132,21 @@ impl QueryLog {
         })
     }
 
+    /// File-backed audit logs require verified private file permissions.
+    /// Do not silently use inherited ACLs on a non-Unix host.
+    #[cfg(not(unix))]
+    pub fn open(_path: &Path) -> io::Result<Self> {
+        Err(io::Error::new(
+            ErrorKind::Unsupported,
+            "private DNS query log files are not supported on this platform; use stderr",
+        ))
+    }
+
     /// The file this writes to, if any.
     pub fn path(&self) -> Option<&Path> {
         match &self.sink {
             Sink::Stderr => None,
+            #[cfg(any(unix, test))]
             Sink::File { path, .. } => Some(path),
         }
     }
@@ -142,6 +161,7 @@ impl QueryLog {
                 crate::log!("{line}");
                 Ok(())
             }
+            #[cfg(any(unix, test))]
             Sink::File { file, .. } => {
                 let mut buf = Vec::with_capacity(line.len() + 1);
                 buf.extend_from_slice(line.as_bytes());
@@ -651,6 +671,33 @@ mod tests {
         }
     }
 
+    // Synthetic files exercise the common sink on Windows without exposing
+    // an unverified private-file opener in the production API.
+    fn fixture_log(path: &Path) -> QueryLog {
+        #[cfg(unix)]
+        {
+            QueryLog::open(path).unwrap()
+        }
+        #[cfg(not(unix))]
+        {
+            let file = OpenOptions::new().append(true).create(true).open(path).unwrap();
+            QueryLog {
+                sink: Sink::File {
+                    path: path.to_path_buf(),
+                    file: Mutex::new(file),
+                },
+            }
+        }
+    }
+
+    #[cfg(not(unix))]
+    #[test]
+    fn private_log_open_refuses_without_creating_a_file() {
+        let tmp = TempLog::new("refused");
+        assert_eq!(QueryLog::open(&tmp.0).unwrap_err().kind(), ErrorKind::Unsupported);
+        assert!(!tmp.0.exists());
+    }
+
     /// The fields `tools/jail-drops.sh`'s awk reads from one line: `$1` must
     /// be `query`, `$2` is the name (trailing dot stripped), and the line
     /// counts as answered iff it contains `-> `.
@@ -667,7 +714,7 @@ mod tests {
     fn log_appends_one_line_per_query() {
         let tmp = TempLog::new("append");
         std::fs::write(&tmp.0, "an earlier run's line\n").unwrap();
-        let log = QueryLog::open(&tmp.0).unwrap();
+        let log = fixture_log(&tmp.0);
         assert_eq!(log.path(), Some(tmp.0.as_path()));
         let policy = policy();
 
@@ -725,7 +772,7 @@ mod tests {
     #[test]
     fn the_census_fields_name_the_peer_and_the_time() {
         let tmp = TempLog::new("census");
-        let log = QueryLog::open(&tmp.0).unwrap();
+        let log = fixture_log(&tmp.0);
         let policy = policy();
         // Documentation addresses (RFC 5737, RFC 3849): invented peers.
         let v4: SocketAddr = "192.0.2.2:40001".parse().unwrap();
@@ -766,7 +813,7 @@ mod tests {
         // Over real loopback sockets: the UDP loop names the datagram's
         // source, the TCP loop the connection's peer.
         let tmp = TempLog::new("listeners");
-        let log = QueryLog::open(&tmp.0).unwrap();
+        let log = fixture_log(&tmp.0);
         let policy = policy();
         let udp = bind_udp("127.0.0.1:0".parse().unwrap()).unwrap();
         let tcp = bind_tcp("127.0.0.1:0".parse().unwrap()).unwrap();
@@ -843,7 +890,7 @@ mod tests {
         msg.extend_from_slice(&[0, 0, 1, 0, 1]);
 
         let tmp = TempLog::new("hostile");
-        let log = QueryLog::open(&tmp.0).unwrap();
+        let log = fixture_log(&tmp.0);
         assert!(handle_message_logged(&policy(), &log, &msg).is_some());
         drop(log);
 
@@ -855,10 +902,25 @@ mod tests {
         assert!(fields[4].starts_with("t="), "{text:?}");
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_failed_log_write_is_an_error_not_silence() {
         // /dev/full accepts the open and fails every write with ENOSPC.
         let log = QueryLog::open(Path::new("/dev/full")).unwrap();
         assert!(log.write_line("query sentry.io. A NXDOMAIN").is_err());
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn a_failed_log_write_is_an_error_not_silence() {
+        let tmp = TempLog::new("read-only");
+        std::fs::write(&tmp.0, b"synthetic").unwrap();
+        let log = QueryLog {
+            sink: Sink::File {
+                path: tmp.0.clone(),
+                file: Mutex::new(File::open(&tmp.0).unwrap()),
+            },
+        };
+        assert!(log.write_line("synthetic query").is_err());
     }
 }

@@ -8,6 +8,7 @@
 //! so that the whole thing is testable on a high port without root.
 
 use std::env;
+#[cfg(target_os = "linux")]
 use std::fs;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -40,7 +41,7 @@ usage: eve-dns [options]
       --log FILE      append one line per query to FILE (created 0600,
                       never truncated) instead of stderr. Refused as root:
                       run it after the privilege drop, so the user, not
-                      root, opens the path.
+                      root, opens the path. Linux only; elsewhere use stderr.
   -h, --help          this text
 
 Each option also has an environment variable: EVE_DNS_BIND, EVE_DNS_TARGET,
@@ -161,6 +162,7 @@ fn parse_ttl(value: &str) -> Result<u32, ArgError> {
 
 /// The effective uid from a `/proc/self/status` text: the second number on
 /// its `Uid:` line (real, effective, saved, filesystem; proc(5)).
+#[cfg(any(target_os = "linux", test))]
 fn effective_uid(status: &str) -> Option<u32> {
     status
         .lines()
@@ -178,6 +180,7 @@ fn effective_uid(status: &str) -> Option<u32> {
 /// only after `setpriv` has dropped to the user, and this checks that it
 /// did rather than trusting the launcher. If the uid cannot be read the
 /// answer is no: an unaudited resolver is worse than none.
+#[cfg(target_os = "linux")]
 fn open_query_log(path: &Path) -> Result<QueryLog, String> {
     let status = fs::read_to_string("/proc/self/status")
         .map_err(|err| format!("cannot read /proc/self/status to check the uid: {err}"))?;
@@ -189,6 +192,11 @@ fn open_query_log(path: &Path) -> Result<QueryLog, String> {
         None => return Err("no effective uid in /proc/self/status".to_owned()),
     }
     QueryLog::open(path).map_err(|err| format!("cannot open --log {}: {err}", path.display()))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn open_query_log(_path: &Path) -> Result<QueryLog, String> {
+    Err("private DNS query log files require Linux privilege verification; use stderr".to_owned())
 }
 
 fn main() -> ExitCode {
