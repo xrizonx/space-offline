@@ -13,7 +13,8 @@ Never distribute client files, extracted data, credentials or saves.
 - [ ] M1 validate actual MSVC release build and full tests using verified apt registry.
 - [ ] M2 native extraction and complete pinned bundle check on Windows.
 - [ ] M2 audit Rust persistence, locks, networking and other OS-dependent paths.
-- [ ] M3 local launcher, account flow, server lifecycle and client launch parameters.
+- [x] M3 experimental GUI launcher, account input, loopback server lifecycle and client launch parameters (source only).
+- [ ] M3 run synthetic launcher tests and Windows end-to-end lifecycle validation.
 - [ ] M3 verify Windows client isolation (including helpers, DNS, IPv6 and no egress).
 - [ ] M3 human test on a personally installed, separately prepared pinned client.
 - [ ] M4 bot controls, second client and LAN (only after isolation and security validation).

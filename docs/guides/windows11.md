@@ -58,3 +58,48 @@ verification and human client testing. The Linux jail does not exist on
 Windows; application flags are not an egress boundary. Do not launch the
 offline client on a connected machine without a validated isolation method.
 See goal.md for remaining work.
+
+## Experimental GUI launcher
+
+Run from the checkout (Python with tkinter):
+
+    tools\windows\Launch.cmd
+
+or:
+
+    py -3 -I tools/windows/launcher.py
+
+The operator must first create their own separate tq-offline copy with sibling
+ResFiles and prepare that copy using the existing patcher guide. For local
+play pass the server address to both patch commands:
+
+    py -3 -I tools/eve_patch.py apply --client 'D:\EVE-offline\tq-offline' --server 127.0.0.1
+    py -3 -I tools/eve_patch.py verify --client 'D:\EVE-offline\tq-offline' --server 127.0.0.1
+
+Do not patch the live installation. Prepare the copy and extract content with
+external networking disconnected. The GUI does not patch or copy client data.
+It currently requires the exact pinned client build, a verified full bundle,
+and human confirmation that all external networking is disconnected before
+Play. This confirmation is not a technical isolation check; no Windows jail
+has been implemented. Do not reconnect until the client and its helpers exit.
+Use a trusted server only. The upstream server can execute client code.
+
+Start server checks the manifest and starts a loopback-only account world at
+var/windows/world.dat. It uses the existing chat and gateway flags and writes
+one server log per run under logs/windows. Enable sign-up on the first run,
+enter a local account name and password and choose Play once the game port is
+ready. Close the client before Stop server, which uses the native server stop
+file and waits without force-killing. The GUI refuses to close while its
+processes remain active. Passwords are not written by the GUI; the existing
+client protocol requires the token in its process arguments, visible to local
+process inspection. Use a unique offline-only password. TCP readiness is not
+proof of client login.
+
+Source-level tests (invented data only):
+
+    py -3 -I tools/windows/test_launcher.py
+    py -3 -I tools/test_content.py
+    py -3 -I tools/test_check_deps.py
+
+Native build, runtime, client preparation, shutdown and isolation remain
+unverified. LAN, additional clients, bot controls and packaging are deferred.
