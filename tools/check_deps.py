@@ -189,7 +189,7 @@ def check(server, registry=None):
         return p.relative_to(top).as_posix()
 
     allow_path = server / "deps.allow"
-    rows, problems = parse_allow(allow_path.read_text())
+    rows, problems = parse_allow(allow_path.read_text(encoding="utf-8"))
     errors += [f"{rel(allow_path)}: {p}" for p in problems]
     by_name = {}
     for r in rows:
@@ -319,13 +319,13 @@ def check(server, registry=None):
         for f in sources_rs:
             if f == allowed:
                 continue
-            if uses_crate(f.read_text(errors="replace"), r["name"]):
+            if uses_crate(f.read_text(encoding="utf-8", errors="replace"), r["name"]):
                 errors.append(f"{rel(f)}: names crate '{r['name']}', which may be used only in "
                               f"{r['used_in'] if allowed else 'no file of ours'}")
 
     for r in rows:
         if r["used_in"] != "-" and (server / "crates" / r["used_in"]).is_file():
-            if reexports_crate((server / "crates" / r["used_in"]).read_text(errors="replace"), r["name"]):
+            if reexports_crate((server / "crates" / r["used_in"]).read_text(encoding="utf-8", errors="replace"), r["name"]):
                 errors.append(f"{r['used_in']}: re-exports crate '{r['name']}'; the wrapper must not")
 
     # Digest and notices: host consistency, then the registry check.
@@ -335,7 +335,7 @@ def check(server, registry=None):
         if not digest_path.exists():
             errors.append(f"{rel(digest_path)}: missing")
         else:
-            digests = parse_digest(digest_path.read_text())
+            digests = parse_digest(digest_path.read_text(encoding="utf-8"))
             if set(digests) != set(by_key):
                 errors.append(f"{rel(digest_path)}: names {sorted(digests)}, deps.allow names {sorted(by_key)}")
         if not notices_path.exists():
@@ -358,7 +358,7 @@ def check(server, registry=None):
             if pkg.get("name") != r["name"]:
                 errors.append(f"registry: {d.name}/Cargo.toml names package '{pkg.get('name')}'")
             for link in symlinks(d):
-                errors.append(f"registry: {d.name} holds a symlink: {link.relative_to(d)}")
+                errors.append(f"registry: {d.name} holds a symlink: {link.relative_to(d).as_posix()}")
             if pkg.get("version") != r["version"]:
                 errors.append(f"registry: {d.name} says version {pkg.get('version')}")
             if pkg.get("license") != r["licence"]:
@@ -373,7 +373,7 @@ def check(server, registry=None):
                 errors.append(f"registry: {d.name} digest differs from {DIGEST_NAME}; the image's crate "
                               f"changed (review it, then regenerate with --print-digest)")
         if rows and notices_path.exists():
-            if notices_path.read_text() != load_notices().render(rows, reg):
+            if notices_path.read_text(encoding="utf-8") != load_notices().render(rows, reg):
                 errors.append(f"{rel(notices_path)}: stale; regenerate with tools/dep-notices.py")
 
     summary = (f"deps: {len(workspace_deps)} direct, {len(external)} external in Cargo.lock"
@@ -398,7 +398,7 @@ def main(argv=None):
         if registry is None:
             print("check_deps: --print-digest needs --registry", file=sys.stderr)
             return 2
-        rows, problems = parse_allow((SERVER / "deps.allow").read_text())
+        rows, problems = parse_allow((SERVER / "deps.allow").read_text(encoding="utf-8"))
         if problems:
             print("\n".join(problems), file=sys.stderr)
             return 1

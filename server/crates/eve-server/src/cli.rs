@@ -1251,6 +1251,7 @@ fn run_ready(ready: Ready) -> Result<(), String> {
     } = ready;
     if once {
         let end = server.run_once().map_err(|e| e.to_string())?;
+        server.flush_shutdown().map_err(|e| format!("world save not confirmed: {e}"))?;
         println!("connection ended: {end}");
         return Ok(());
     }

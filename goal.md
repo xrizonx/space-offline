@@ -13,6 +13,7 @@ Never distribute client files, extracted data, credentials or saves.
 - [x] M1 source: stage only allowlisted distro crates from a trusted exported registry, verify digests before publication, refuse existing destinations, integrate into Windows build.
 - [x] M1 source: unique local build receipts with revision, clean-tree state, toolchain, binary hashes and requested-step results.
 - [x] M1 source: early native MSVC link-and-run probe and locked offline target dependency check before full compilation.
+- [x] M1 source: UTF-8 and portable licence order; normal-user Windows synthetic symlink-test handling; independent Python-only test entry point.
 - [ ] M1 validate actual MSVC release build and full tests using verified apt registry; confirm distro getrandom supports MSVC without changing dependencies.
 - [x] M2 source: native Windows extraction writer lease and failed bundle-publication rollback; synthetic regression tests.
 - [ ] M2 native extraction and complete pinned bundle check on Windows.

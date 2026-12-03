@@ -37,8 +37,9 @@ def notice_files(crate_dir):
     """The top-level licence and notice files of a crate directory, sorted."""
     if not pathlib.Path(crate_dir).is_dir():
         return []
-    return sorted(p for p in pathlib.Path(crate_dir).iterdir()
-                  if p.is_file() and p.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE")))
+    return sorted((p for p in pathlib.Path(crate_dir).iterdir()
+                   if p.is_file() and p.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE"))),
+                  key=lambda p: p.name)
 
 
 def render(rows, registry):
@@ -50,7 +51,7 @@ def render(rows, registry):
         d = pathlib.Path(registry) / f"{r['name']}-{r['version']}"
         out.append(f"{RULE}\n{r['name']} {r['version']}\nLicence: {r['licence']}\n{RULE}\n")
         for f in notice_files(d):
-            body = f.read_text(errors="replace").rstrip("\n")
+            body = f.read_text(encoding="utf-8", errors="replace").rstrip("\n")
             out.append(f"--- {f.name} ---\n{body}\n")
     return "\n".join(out)
 
@@ -60,7 +61,7 @@ def main(argv):
         print("usage: dep-notices.py --registry DIR", file=sys.stderr)
         return 2
     cd = _check_deps()
-    rows, problems = cd.parse_allow((cd.SERVER / "deps.allow").read_text())
+    rows, problems = cd.parse_allow((cd.SERVER / "deps.allow").read_text(encoding="utf-8"))
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1

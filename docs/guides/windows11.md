@@ -402,3 +402,21 @@ a control operation. The bot worker verifies its explicit Windows
 control link before starting any workers, in addition to its checks
 on reconnect. Start the server first. These paths still require native
 validation on a normal Windows profile.
+
+## First-build preflight and portable tests
+
+The dependency notice generator now decodes UTF-8 explicitly and sorts
+licence filenames lexically on all hosts. The checker uses portable
+slash-separated diagnostics. Windows accounts without symlink creation
+privileges skip only the synthetic symlink tests when Windows returns
+error 1314; the actual registry checks remain mandatory and the staging
+tool still rejects links and reparse points.
+
+Run the independent synthetic tooling tests without Rust, Cargo, a
+registry, or a game client:
+
+    py -3 -I tools/windows/build.py --python-only
+
+This is not a native build receipt. The native build still requires
+the approved registry and all requested native checks. Registry staging
+or missing-registry errors now mark the registry receipt step failed.

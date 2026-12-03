@@ -577,17 +577,34 @@ class RegistryMode(unittest.TestCase):
             '[package]\nname = "other"\nversion = "1.0.0"\nlicense = "MIT OR Apache-2.0"\nbuild = false\n')
         self.assertIn("names package 'other'", "\n".join(self.errors()))
 
+    def make_symlink(self, target, link, directory=False):
+        try:
+            os.symlink(target, link, target_is_directory=directory)
+        except OSError as exc:
+            if os.name == "nt" and getattr(exc, "winerror", None) == 1314:
+                self.skipTest("Windows account cannot create synthetic symlinks")
+            raise
+
     def test_a_symlink_inside_a_crate_fails(self):
-        os.symlink("/nonexistent/probe", self.reg / "zeta-1.0.0/src/link")
+        self.make_symlink("/nonexistent/probe", self.reg / "zeta-1.0.0/src/link")
         self.assertIn("holds a symlink: src/link", "\n".join(self.errors()))
 
     def test_a_symlinked_directory_inside_a_crate_fails(self):
-        os.symlink("/nonexistent/probe-dir", self.reg / "zeta-1.0.0/linked")
+        self.make_symlink("/nonexistent/probe-dir", self.reg / "zeta-1.0.0/linked", directory=True)
         self.assertIn("holds a symlink: linked", "\n".join(self.errors()))
 
     def test_a_registry_that_is_not_a_directory_fails(self):
         errs = check_deps.check(self.server, self.reg / "nope")[0]
         self.assertIn("is not a directory", "\n".join(errs))
+
+    def test_notices_use_utf8_and_portable_name_order(self):
+        crate = self.reg / "zeta-1.0.0"
+        (crate / "LICENSE-Z").write_bytes("synthetic \u03bb\n".encode("utf-8"))
+        (crate / "license-a").write_bytes(b"synthetic lower case\n")
+        mod = check_deps.load_notices()
+        text = mod.render(self.rows, self.reg)
+        self.assertIn("synthetic \u03bb", text)
+        self.assertLess(text.index("--- LICENSE-Z ---"), text.index("--- license-a ---"))
 
     def test_the_notices_carry_every_licence_file_verbatim(self):
         text = (self.server / "THIRD-PARTY.txt").read_text()

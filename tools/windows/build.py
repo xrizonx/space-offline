@@ -35,19 +35,37 @@ def check_toolchain(out, report):
         run([str(exe)])
 
 
+def python_tests():
+    for test in ("test_launcher.py", "test_smoke.py", "test_isolation.py",
+                 "test_registry.py", "test_build_receipt.py", "test_package.py"):
+        run([sys.executable, "-I", str(ROOT / "tools/windows" / test)])
+    for test in ("test_content.py", "test_check_deps.py"):
+        run([sys.executable, "-I", str(ROOT / "tools" / test)])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--registry", type=Path, default=ROOT / "out/windows-registry")
     parser.add_argument("--registry-source", type=Path, help="stage approved crates from an exported registry first")
     parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1))
     parser.add_argument("--test", action="store_true", help="also run the workspace tests")
+    parser.add_argument("--python-only", action="store_true", help="run synthetic tooling tests without a native toolchain")
     parser.add_argument("--smoke", action="store_true", help="run isolated server lifecycle smoke test")
     parser.add_argument("--smoke-controls", action="store_true", help="run private Windows controls smoke test")
     args = parser.parse_args()
-    if os.name != "nt":
-        parser.error("run on Windows with the MSVC Rust toolchain")
     if sys.version_info < (3, 11):
         parser.error("Python 3.11 or newer required")
+    if args.python_only:
+        if args.registry_source or args.test or args.smoke or args.smoke_controls:
+            parser.error("--python-only cannot be combined with build/test/smoke options")
+        try:
+            python_tests()
+            print("PASS: synthetic Python tests only (no native build receipt)")
+            return 0
+        except (OSError, subprocess.SubprocessError):
+            return 1
+    if os.name != "nt":
+        parser.error("run on Windows with the MSVC Rust toolchain")
     if args.jobs < 1:
         parser.error("--jobs must be positive")
     registry = args.registry.absolute()
@@ -60,13 +78,15 @@ def main():
     })
     print("Build receipt:", report.path, flush=True)
     try:
-        if args.registry_source is not None:
+        def registry_check():
+            if args.registry_source is not None:
+                run([sys.executable, "-I", str(ROOT / "tools/windows/prepare_registry.py"),
+                     "--source", str(args.registry_source), "--destination", str(registry)])
+            if not registry.is_dir():
+                raise RuntimeError("missing verified distro registry; see docs/guides/windows11.md")
             run([sys.executable, "-I", str(ROOT / "tools/windows/prepare_registry.py"),
-                 "--source", str(args.registry_source), "--destination", str(registry)])
-        if not registry.is_dir():
-            raise RuntimeError("missing verified distro registry; see docs/guides/windows11.md")
-        report.step("registry", lambda: run([sys.executable, "-I", str(ROOT / "tools/windows/prepare_registry.py"),
-                                             "--check", "--destination", str(registry)]))
+                 "--check", "--destination", str(registry)])
+        report.step("registry", registry_check)
         report.step("toolchain", lambda: check_toolchain(out, report))
         config = out / "registry.toml"
         config.write_text("[source.distro]\ndirectory = " +
@@ -94,12 +114,6 @@ def main():
         report.step("binary_hashes", binaries)
         print("Windows binaries:", binary)
         if args.test:
-            def python_tests():
-                for test in ("test_launcher.py", "test_smoke.py", "test_isolation.py",
-                             "test_registry.py", "test_build_receipt.py", "test_package.py"):
-                    run([sys.executable, "-I", str(ROOT / "tools/windows" / test)])
-                for test in ("test_content.py", "test_check_deps.py"):
-                    run([sys.executable, "-I", str(ROOT / "tools" / test)])
             report.step("python_tests", python_tests)
         if args.smoke:
             report.step("server_smoke", lambda: run([sys.executable, "-I", str(ROOT / "tools/windows/smoke.py"),
