@@ -20,6 +20,7 @@ def main():
     parser.add_argument("--registry", type=Path, default=ROOT / "out/windows-registry")
     parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1))
     parser.add_argument("--test", action="store_true", help="also run the workspace tests")
+    parser.add_argument("--smoke", action="store_true", help="run isolated server lifecycle smoke test")
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("run on Windows with the MSVC Rust toolchain")
@@ -54,6 +55,12 @@ def main():
         if missing:
             raise RuntimeError("missing binaries: " + ", ".join(missing))
         print("Windows binaries:", binary)
+        if args.test:
+            for test in ("test_launcher.py", "test_smoke.py"):
+                run([sys.executable, "-I", str(ROOT / "tools/windows" / test)])
+        if args.smoke:
+            run([sys.executable, "-I", str(ROOT / "tools/windows/smoke.py"),
+                 "--binary", str(binary / "eve-offline-server.exe")])
         return 0
     except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
         print("Windows build failed:", exc, file=sys.stderr)

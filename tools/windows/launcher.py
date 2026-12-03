@@ -113,6 +113,18 @@ def reachable():
         return False
 
 
+def probe_server():
+    """Use the server's VersionExchange probe, not just an open TCP port."""
+    try:
+        result = subprocess.run([str(BIN / "eve-offline-server.exe"),
+                                 "--probe", f"{HOST}:{PORT}"], cwd=ROOT,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                timeout=4, creationflags=subprocess.CREATE_NO_WINDOW)
+        return result.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def main():
     if os.name != "nt":
         sys.exit("This launcher is for Windows 11.")
@@ -139,6 +151,7 @@ def main():
     busy = False
     stopping = 0.0
     started = 0.0
+    next_probe = 0.0
     results = queue.Queue()
 
     ttk.Label(frame, text="Space Offline", font=("Segoe UI", 20, "bold")).grid(sticky="w")
@@ -180,7 +193,7 @@ def main():
         threading.Thread(target=worker, daemon=True).start()
 
     def start_done(_):
-        nonlocal server, stopfile, ready, started, stopping
+        nonlocal server, stopfile, ready, started, stopping, next_probe
         if reachable():
             raise ValueError("Local game port is already occupied.")
         WORLD.parent.mkdir(parents=True, exist_ok=True)
@@ -195,7 +208,8 @@ def main():
         ready = False
         stopping = 0.0
         started = time.monotonic()
-        status.set("Server starting; waiting for local listener...")
+        next_probe = started
+        status.set("Server starting; waiting for game protocol greeting...")
 
     def start():
         if busy or server is not None:
@@ -208,7 +222,7 @@ def main():
 
     def stop():
         nonlocal stopping
-        if server is None or stopping or client is not None or busy:
+        if server is None or not ready or stopping or client is not None or busy:
             return
         try:
             stopfile.touch(exist_ok=False)
@@ -243,7 +257,7 @@ def main():
             except OSError:
                 # Never display a command line containing credentials.
                 raise ValueError("Client could not start.") from None
-            status.set("Client started. TCP readiness does not prove login or gameplay.")
+            status.set("Client started. Protocol greeting does not prove login or gameplay.")
         status.set("Verifying offline client and resources...")
         work(lambda: prepare_launch(selected), launch_done)
 
@@ -254,8 +268,14 @@ def main():
         widget.pack(side="left", padx=(0, 8))
     ttk.Label(frame, textvariable=status, wraplength=610).grid(sticky="ew")
 
+    def probe_done(ok):
+        nonlocal ready
+        if server is not None and server.poll() is None and not stopping and ok:
+            ready = True
+            status.set("Local server returned the expected game protocol greeting.")
+
     def refresh():
-        nonlocal server, client, ready, busy, stopping, stopfile
+        nonlocal server, client, ready, busy, stopping, stopfile, next_probe
         if client is not None and client.poll() is not None:
             client = None
             status.set("Client exited.")
@@ -271,11 +291,11 @@ def main():
             elif stopping and time.monotonic() - stopping > 30:
                 status.set("Server still saving/stopping. No forced termination performed.")
             elif not stopping and not ready:
-                ready = reachable()
-                if ready:
-                    status.set("Local server port is accepting connections.")
-                elif time.monotonic() - started > 120:
-                    status.set("Server still starting. Check logs/windows.")
+                if time.monotonic() - started > 120:
+                    status.set("Server greeting not received. Check logs/windows; no force-stop performed.")
+                if not busy and time.monotonic() >= next_probe:
+                    next_probe = time.monotonic() + 2
+                    work(probe_server, probe_done)
         try:
             done, value, error = results.get_nowait()
         except queue.Empty:
@@ -290,7 +310,7 @@ def main():
                 status.set("Operation failed.")
                 messagebox.showerror("Space Offline", str(exc))
         start_button.configure(state="normal" if server is None and not busy and client is None else "disabled")
-        stop_button.configure(state="normal" if server is not None and not stopping and not busy and client is None else "disabled")
+        stop_button.configure(state="normal" if server is not None and ready and not stopping and not busy and client is None else "disabled")
         play_button.configure(state="normal" if ready and not stopping and not busy and client is None else "disabled")
         window.after(500, refresh)
 

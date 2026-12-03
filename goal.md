@@ -14,10 +14,12 @@ Never distribute client files, extracted data, credentials or saves.
 - [ ] M2 native extraction and complete pinned bundle check on Windows.
 - [x] M2 initial Rust audit: world kernel locking, snapshot replacement, Linux scheduler, bot/admin token file portability.
 - [x] M2 fix Unix-only token imports; disable disk-backed bot/admin control on non-Unix until private ACL support exists; add bounded Windows save retry and regression coverage (source only).
+- [x] M2 manual smoke runner: real greeting, concurrent world edit refusal, graceful stop and restart of a disposable world (source only).
 - [ ] M2 complete full workspace platform audit and run native persistence / lock tests.
 - [ ] M2 implement private Windows ACL-backed control tokens and verify them before enabling dashboard and bots.
 - [x] M3 experimental GUI launcher, account input, loopback server lifecycle and client launch parameters (source only).
-- [ ] M3 run synthetic launcher tests and Windows end-to-end lifecycle validation.
+- [x] M3 launcher readiness now uses the existing protocol greeting probe in a background worker; no stop-file request before readiness.
+- [ ] M3 run synthetic launcher and smoke tests and Windows end-to-end lifecycle validation.
 - [ ] M3 verify Windows client isolation (including helpers, DNS, IPv6 and no egress).
 - [ ] M3 human test on a personally installed, separately prepared pinned client.
 - [ ] M4 bot controls, second client and LAN (only after isolation and security validation).

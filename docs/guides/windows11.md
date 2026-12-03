@@ -125,3 +125,26 @@ also still needs Linux /proc privilege checks; it is not a Windows jail.
 The new Windows-specific regression covers a locked snapshot destination,
 preservation of the old world, and a subsequent successful replacement.
 Native tests remain to be run. No new crates, unsafe code, or CI workflows.
+
+## Manual lifecycle smoke test
+
+After the native build, run:
+
+    py -3 -I tools/windows/smoke.py
+
+Or build, test and smoke in one manual command:
+
+    py -3 -I tools/windows/build.py --jobs 4 --test --smoke
+
+The test creates a unique disposable world and logs under out/windows-smoke,
+uses loopback and an ephemeral port, requires a successful --probe greeting,
+checks the world lock by attempting an offline edit, requests a clean stop,
+checks shutdown and save evidence, and starts/stops the same test world a
+second time. No live world, client or account is used. For a prepared,
+verified content bundle, add --content out/content to smoke.py. Keep the
+run directory for failure diagnosis. This is not a gameplay or isolation test.
+
+The launcher now uses the protocol greeting probe rather than TCP acceptance
+as its readiness gate. It cannot stop via the stop file before readiness,
+because the server clears stale stop files at startup. If startup never
+finishes, inspect the server log; the GUI will not force-kill a real world.
