@@ -1234,6 +1234,7 @@ mod tests {
 
     use super::*;
     use crate::model::SandboxConfig;
+    #[cfg(unix)]
     use std::io::Read;
 
     /// An invented peer: connects with the token, answers each command with

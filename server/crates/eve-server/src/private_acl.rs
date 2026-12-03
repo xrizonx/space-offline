@@ -175,6 +175,27 @@ mod tests {
     }
 
     #[test]
+    fn legacy_accounts_require_verified_private_file() {
+        use crate::accounts::{Accounts, hex, sha256};
+        let dir = Scratch::new();
+        let path = dir.0.join("accounts.tsv");
+        let record = format!("{}\t1\tgm\tFixture\n", hex(&sha256(b"synthetic-fixture")));
+        write_private(&path, &record).unwrap();
+        assert_eq!(Accounts::load(&path).unwrap().list().len(), 1);
+        let icacls = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+            .join("System32/icacls.exe");
+        let status = Command::new(icacls)
+            .arg(&path)
+            .args(["/grant", "*S-1-1-0:(W)"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "grant deliberately broad write access to synthetic file");
+        assert!(Accounts::load(&path).unwrap_err().contains("private Windows ACL check failed"));
+    }
+
+    #[test]
     fn expanded_file_acl_is_refused_before_any_secret_write() {
         let dir = Scratch::new();
         let path = dir.0.join("admin.token");

@@ -14,7 +14,7 @@ try {
     $path = [IO.Path]::GetFullPath($path).TrimEnd('\')
     if ($op -eq 'file') {
         $dir = [IO.Path]::GetDirectoryName($path)
-        if ([IO.Path]::GetFileName($path) -notmatch '^(bot-control\.(addr|token)|admin\.token|bots\.tsv|control\.lock)$') {
+        if ([IO.Path]::GetFileName($path) -notmatch '^(bot-control\.(addr|token)|admin\.token|bots\.tsv|accounts\.tsv|control\.lock)$') {
             throw 'Unexpected file name'
         }
     } else {

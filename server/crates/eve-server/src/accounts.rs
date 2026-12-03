@@ -267,6 +267,8 @@ impl Accounts {
     /// falsified by a checkout whose `.git` lives elsewhere], when it is
     /// group- or world-writable (whoever can write it can make a GM), and
     /// whenever [`Accounts::parse`] refuses it.
+    /// Windows requires a verified private NTFS accounts.tsv directly in a
+    /// dedicated SpaceOffline-Control directory under LocalApplicationData.
     pub fn load(path: &Path) -> Result<Accounts, String> {
         let shown = path.display();
         let abs = path
@@ -278,6 +280,19 @@ impl Accounts {
                  file outside every repo (~/.config/eve-offline/accounts.tsv)",
                 repo.display()
             ));
+        }
+        // Validate the original absolute path (not the extended-length
+        // canonical path returned by Windows) before opening the file.
+        // The ACL helper rejects links, untrusted parents and broad ACLs.
+        #[cfg(windows)]
+        {
+            let original = std::path::absolute(path)
+                .map_err(|e| format!("--accounts {shown}: {e}"))?;
+            if original.file_name().and_then(|n| n.to_str()) != Some("accounts.tsv") {
+                return Err(format!("--accounts {shown}: Windows requires a private accounts.tsv"));
+            }
+            crate::private_acl::verify_file(&original)
+                .map_err(|e| format!("--accounts {shown}: {e}"))?;
         }
         let mut file = std::fs::File::open(&abs).map_err(|e| format!("--accounts {shown}: {e}"))?;
         #[cfg(unix)]
@@ -1180,23 +1195,42 @@ mod tests {
     }
 
     #[test]
-    fn the_loader_refuses_a_file_inside_a_repo_or_writable_by_others() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("ip27a-{}", std::process::id()));
-        let repo = dir.join("repo");
-        std::fs::create_dir_all(repo.join(".git")).unwrap();
-        let inside = repo.join("accounts.tsv");
-        let outside = dir.join("accounts.tsv");
-        for p in [&inside, &outside] {
-            std::fs::write(p, line("t1", 1, "gm", "a")).unwrap();
-            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600)).unwrap();
-        }
-        let err = Accounts::load(&inside).unwrap_err();
+    fn the_loader_refuses_a_file_inside_a_repo() {
+        let dir = std::env::temp_dir().join(format!("ip27a-repo-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        let inside = dir.join("accounts.tsv");
+        std::fs::write(&inside, line("t1", 1, "gm", "a")).unwrap();
+        let result = Accounts::load(&inside);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let err = result.unwrap_err();
         assert!(err.contains("git"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_loader_refuses_a_file_writable_by_others() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ip27a-mode-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let outside = dir.join("accounts.tsv");
+        std::fs::write(&outside, line("t1", 1, "gm", "a")).unwrap();
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert!(Accounts::load(&outside).is_ok());
         std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o620)).unwrap();
         assert!(Accounts::load(&outside).is_err(), "group-writable accepted");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_loader_refuses_a_file_outside_verified_control_directory() {
+        let dir = std::env::temp_dir().join(format!("ip27a-unverified-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let outside = dir.join("accounts.tsv");
+        std::fs::write(&outside, line("t1", 1, "gm", "a")).unwrap();
+        let result = Accounts::load(&outside);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(result.unwrap_err().contains("private Windows ACL check failed"));
     }
 
     #[test]

@@ -82,3 +82,12 @@ query files, reject unverified non-Unix file logging, retain synthetic
 sink tests and platform refusal tests. Add workspace-wide all-targets
 cargo check as a required receipt step before release optimization.
 Native release, Rust tests and smoke/packaging still pending.
+
+CI run 4 (47188312635): registry, 154 Python tests, native crypto and DNS
+checking passed; workspace all-target check failed only on Unix permission
+APIs in accounts.rs tests. Split repository refusal (portable) from Unix
+mode-bit tests, add Windows unverified-directory refusal and native ACL
+positive/negative tests. Windows legacy accounts.tsv now requires the same
+private NTFS verifier as other control files; world-account sign-up is
+unchanged. Removed a Unix-only test import warning. Await native check,
+release, runtime tests and smoke evidence; no test gate bypassed.

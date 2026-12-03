@@ -534,3 +534,14 @@ Synthetic sink tests still exercise Windows writes and loopback sockets.
 The build now type-checks all workspace targets before optimized codegen;
 the receipt and package gate require that check as well. Native release
 and gameplay remain unverified. DNS compilation is not a Windows jail.
+
+### CI run 4: account file portability
+
+The all-target check found three compile errors in a legacy account file
+permission test. The repository refusal is now tested on every platform,
+Unix chmod coverage stays on Unix, and Windows tests cover private ACL
+acceptance and rejection. Windows legacy --accounts FILE is restricted to
+accounts.tsv in a verified dedicated SpaceOffline-Control directory under
+LocalApplicationData, using the same ACL verification as bot control.
+Unverified paths and broad access are refused; the world-account launcher
+path is unchanged. Native execution of these tests is still pending.

@@ -75,7 +75,9 @@ usage: eve-server [options]
                      must come from one of them (or carry a data_hash the
                      registry proved for one).
   --accounts FILE    accounts mode. FILE (outside every repo, not writable
-                     by group or others) holds one account per line:
+                     by group or others; Windows requires verified private
+                     accounts.tsv in a dedicated local control directory)
+                     holds one account per line:
                        sha256(token) user_id role name [start_character]
                      tab-separated, role player or gm. A login whose token
                      is in no line is refused; a session's role is the
