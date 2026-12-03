@@ -21,6 +21,9 @@ STEPS = ("registry", "toolchain", "target_dependency_check", "release_build", "w
 SPEC = importlib.util.spec_from_file_location("build_receipt", Path(__file__).with_name("build_receipt.py"))
 receipt = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(receipt)
+LEASE_SPEC = importlib.util.spec_from_file_location("windows_build_lease", Path(__file__).with_name("build_lease.py"))
+lease = importlib.util.module_from_spec(LEASE_SPEC)
+LEASE_SPEC.loader.exec_module(lease)
 
 
 def validate_report(report, state, binary_dir):
@@ -139,11 +142,12 @@ def main():
     parser.add_argument("--destination", type=Path, default=ROOT / "out/windows-dist")
     args = parser.parse_args()
     try:
-        path = package(args.receipt.resolve(), args.destination.resolve())
+        with lease.hold(ROOT / "out/windows-build"):
+            path = package(args.receipt.resolve(), args.destination.resolve())
         print("Validated preview ZIP:", path)
         print("SHA-256:", receipt.hash_binary(path)["sha256"])
         return 0
-    except (OSError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
         print("Packaging refused:", exc, file=sys.stderr)
         return 1
 

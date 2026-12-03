@@ -14,6 +14,7 @@ Never distribute client files, extracted data, credentials or saves.
 - [x] M1 source: unique local build receipts with revision, clean-tree state, toolchain, binary hashes and requested-step results.
 - [x] M1 source: early native MSVC link-and-run probe and locked offline target dependency check before full compilation.
 - [x] M1 source: UTF-8 and portable licence order; normal-user Windows synthetic symlink-test handling; independent Python-only test entry point.
+- [x] M1 source: exclusive native build/package lease and First-Build.cmd full validation entry point.
 - [ ] M1 validate actual MSVC release build and full tests using verified apt registry; confirm distro getrandom supports MSVC without changing dependencies.
 - [x] M2 source: native Windows extraction writer lease and failed bundle-publication rollback; synthetic regression tests.
 - [x] M2 source: operator-only full pinned content preparation/check entry point, authored input and selected client source provenance, safe manifest paths and backup recovery refusal.
@@ -30,7 +31,8 @@ Never distribute client files, extracted data, credentials or saves.
 - [ ] M2 execute native ACL tests and dashboard/bot worker integration before considering controls supported.
 - [x] M3 experimental GUI launcher, account input, loopback server lifecycle and client launch parameters (source only).
 - [x] M3 launcher readiness now uses the existing protocol greeting probe in a background worker; no stop-file request before readiness.
-- [ ] M3 run synthetic launcher and smoke tests and Windows end-to-end lifecycle validation.
+- [x] M3 source: verify Windows game/admin listener ownership against the launched server PID before ready; recheck game ownership before Play.
+- [ ] M3 run full synthetic launcher and smoke tests and Windows end-to-end lifecycle validation.
 - [x] M3 source: read-only Windows disconnected-host network inventory and fail-closed IPv4/IPv6 adapter, interface and route checks; synthetic tests.
 - [x] M3 source: launcher checks fresh network inventory before Play, periodically rechecks while playing and latches refusal/terminates only the owned client on a detected failure.
 - [ ] M3 run Windows preflight and launcher tests; verify an isolated Windows host/VM and its helper processes, DNS, IPv6 and absence of egress.
@@ -45,3 +47,15 @@ Never distribute client files, extracted data, credentials or saves.
 A source change is not a successful build or verified gameplay. Do not mark
 those checks complete without actual evidence. No assumptions about the live
 client build: use tools/builds.tsv and the existing manifest checks.
+
+## First-build evidence (Phase 7)
+
+Executed on Linux/Python 3.13.5 using source copies checked byte-for-byte
+by Git blob hash against the branch: 2 build receipt tests, 7 network
+inventory/encoding tests, 3 bundle provenance tests (12 passed, 0 failed).
+This is not a native run, a complete Python suite, an MSVC compilation,
+an ACL test or gameplay validation. The local environment lacks Rust,
+Cargo, Docker and GitHub DNS access; the audited apt registry has not
+been supplied to a Windows build host. The first native build is now
+the next validation milestone; avoid feature churn until its receipt
+and logs reveal actual failures.

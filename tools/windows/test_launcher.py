@@ -85,6 +85,15 @@ class LauncherTests(unittest.TestCase):
                     launcher.verified_launch("test")
                 check.assert_not_called()
 
+    def test_verified_launch_refuses_foreign_listener(self):
+        with mock.patch.object(launcher, "prepare_launch", return_value=(Path("test"), {})), \
+                mock.patch.object(launcher, "verify_bundle_sources"), \
+                mock.patch.object(launcher.listener, "owned", return_value=False):
+            with mock.patch.object(launcher.isolation, "check") as check:
+                with self.assertRaises(ValueError):
+                    launcher.verified_launch("test", 123)
+                check.assert_not_called()
+
     def test_verified_launch_timestamps_successful_check(self):
         with mock.patch.object(launcher, "prepare_launch", return_value=(Path("test"), {})), \
                 mock.patch.object(launcher, "verify_bundle_sources"):

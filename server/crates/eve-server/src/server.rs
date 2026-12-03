@@ -599,7 +599,7 @@ impl Server {
             return Err(io::Error::other("world already flushed"));
         }
         self.world_flushed = true;
-        crate::dispatch::flush_world(&self.world, &*self.store)
+        crate::dispatch::try_flush_world(&self.world, &*self.store)
     }
 
     pub fn bind(mut config: Config) -> io::Result<Self> {

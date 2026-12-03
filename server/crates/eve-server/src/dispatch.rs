@@ -2809,7 +2809,14 @@ impl GpsSession {
 /// the world tainted, as a turn does (IP9), so the save goes to
 /// `<file>.tainted` and never over the good file. A kill skips this, and
 /// then the disk is at most `SAVE_EVERY` behind.
-pub fn flush_world(world: &RwLock<Registry>, store: &dyn crate::store::Store) -> std::io::Result<()> {
+pub fn flush_world(world: &RwLock<Registry>, store: &dyn crate::store::Store) {
+    if let Err(e) = try_flush_world(world, store) {
+        crate::errln!("[world] shutdown save failed: {e}");
+    }
+}
+
+/// Checked variant for the explicit CLI shutdown path.
+pub fn try_flush_world(world: &RwLock<Registry>, store: &dyn crate::store::Store) -> std::io::Result<()> {
     let mut result = Ok(());
     {
         let asked = Instant::now();
@@ -3152,7 +3159,7 @@ mod tests {
     fn shutdown_flushes_the_last_snapshot_and_closes() {
         let (world, minted) = dirty_world();
         let store = Counted::default();
-        flush_world(&world, &store).unwrap();
+        try_flush_world(&world, &store).unwrap();
         {
             let saves = store.saves.lock().expect("saves");
             assert_eq!(saves.len(), 1);
@@ -3160,7 +3167,7 @@ mod tests {
         }
         assert!(store.closed.load(Ordering::Relaxed));
         let again = Counted::default();
-        flush_world(&world, &again).unwrap();
+        try_flush_world(&world, &again).unwrap();
         assert!(again.saves.lock().expect("saves").is_empty(), "clean");
         assert!(again.closed.load(Ordering::Relaxed));
     }
@@ -3177,7 +3184,7 @@ mod tests {
             .expect("spawns");
         let (world, minted) = dirty_world();
         assert!(crate::account_book::lock_world(&path).is_err(), "held");
-        flush_world(&world, &saver).unwrap();
+        try_flush_world(&world, &saver).unwrap();
         let back = crate::store::FileStore::new(&path)
             .load()
             .expect("loads")

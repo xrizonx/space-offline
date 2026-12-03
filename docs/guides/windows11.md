@@ -440,3 +440,33 @@ and compares the selected client's resource index before Play. If an
 interrupted publication leaves only a backup, new publication is refused
 until the operator recovers the old bundle. Native extraction remains
 unverified.
+
+## First native build checklist (Phase 7)
+
+Use a local non-elevated Windows 11 x64 account. Install Python 3.11+
+with Tkinter, Git, Rust 1.93+ with x86_64-pc-windows-msvc, MSVC build
+tools and Windows SDK yourself. Obtain the trusted existing build-image
+registry (see Manual build), stage it with prepare_registry.py, and then
+from the checkout run:
+
+    tools\windows\First-Build.cmd --jobs 4
+
+If the registry has not yet been staged, pass --registry-source followed
+by its exported directory to the same command. The wrapper runs the
+Python fixture suite first, then registry checks, the MSVC probe, locked
+target dependency check, full release build, workspace tests and both
+disposable smoke tests. It returns nonzero on failure and does not run
+the client. The build and package tools hold one reusable kernel lease
+at out/windows-build/build.lock; do not delete it while tools are active.
+Inspect the build receipt and console output after completion. Do not
+package or launch on a failed build. The GUI additionally verifies that
+its own server PID owns the loopback game listener (and dashboard
+listener in dev mode), rather than accepting another process's greeting.
+The game-port ownership is rechecked immediately before Play, alongside
+the content and offline snapshot checks. These checks are not an
+isolation boundary. No LAN or connected-host client mode is enabled.
+
+First-build evidence available without a native environment: 12 selected
+synthetic Python tests passed on Linux using Git-blob-verified source
+copies. The full Python suite and native workspace, ACL, extraction and
+end-to-end tests remain to be run. No claim of a compiled release.

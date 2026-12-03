@@ -35,6 +35,10 @@ _bundle_spec = importlib.util.spec_from_file_location(
     "space_offline_bundle_validation", Path(__file__).with_name("bundle_validation.py"))
 bundle_validation = importlib.util.module_from_spec(_bundle_spec)
 _bundle_spec.loader.exec_module(bundle_validation)
+_listener_spec = importlib.util.spec_from_file_location(
+    "space_offline_listener", Path(__file__).with_name("listener.py"))
+listener = importlib.util.module_from_spec(_listener_spec)
+_listener_spec.loader.exec_module(listener)
 
 
 def pinned_build(root=ROOT):
@@ -186,10 +190,12 @@ def prepare_launch(path):
     return client, block
 
 
-def verified_launch(path):
-    """Read-only client verification, then a fresh disconnected-host check."""
+def verified_launch(path, server_pid=None):
+    """Read-only client verification, then ownership and fresh offline checks."""
     client, block = prepare_launch(path)
     verify_bundle_sources(client)
+    if server_pid is not None and not listener.owned(PORT, server_pid):
+        raise ValueError("Game port no longer belongs to the launched server.")
     isolation.check()
     return client, block, time.monotonic()
 
@@ -223,14 +229,15 @@ def reachable(port=PORT):
         return False
 
 
-def probe_server():
-    """Use the server's VersionExchange probe, not just an open TCP port."""
+def probe_server(server_pid, admin=False):
+    """Require protocol greeting and the owned loopback listener(s)."""
     try:
         result = subprocess.run([str(BIN / "eve-offline-server.exe"),
                                  "--probe", f"{HOST}:{PORT}"], cwd=ROOT,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 timeout=4, creationflags=subprocess.CREATE_NO_WINDOW)
-        return result.returncode == 0
+        return (result.returncode == 0 and listener.owned(PORT, server_pid)
+                and (not admin or listener.owned(ADMIN_PORT, server_pid)))
     except (OSError, subprocess.TimeoutExpired):
         return False
 
@@ -424,8 +431,9 @@ def main():
                 raise ValueError("Client could not start.") from None
             next_network_check = time.monotonic() + NETWORK_CHECK_INTERVAL
             status.set("Client started on the disconnected host. Keep networking disconnected.")
+        server_pid = server.pid
         status.set("Verifying offline client, resources and Windows networking...")
-        work(lambda: verified_launch(selected), launch_done)
+        work(lambda: verified_launch(selected, server_pid), launch_done)
 
     def start_bots():
         nonlocal bot, bot_stopfile, bot_stopping
@@ -508,7 +516,7 @@ def main():
         nonlocal ready
         if server is not None and server.poll() is None and not stopping and ok:
             ready = True
-            status.set("Local server returned the expected game protocol greeting.")
+            status.set("Owned loopback server returned the expected game protocol greeting.")
 
     def network_fault():
         nonlocal isolation_fault
@@ -569,6 +577,9 @@ def main():
                 if bot is not None:
                     stop_bots()
                 status.set(f"Server exited ({code}). Logs: logs/windows")
+                if code != 0:
+                    messagebox.showerror("Server exited with an error",
+                                         "Inspect logs/windows before restarting; a final save may not be confirmed.")
             elif stopping and time.monotonic() - stopping > 30:
                 status.set("Server still saving/stopping. No forced termination performed.")
             elif not stopping and not ready:
@@ -576,7 +587,8 @@ def main():
                     status.set("Server greeting not received. Check logs/windows; no force-stop performed.")
                 if not busy and time.monotonic() >= next_probe:
                     next_probe = time.monotonic() + 2
-                    work(probe_server, probe_done)
+                    pid, dev_run = server.pid, active_dev
+                    work(lambda: probe_server(pid, dev_run), probe_done)
         try:
             done, value, error = results.get_nowait()
         except queue.Empty:

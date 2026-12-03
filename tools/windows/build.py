@@ -14,6 +14,9 @@ TARGET = "x86_64-pc-windows-msvc"
 SPEC = importlib.util.spec_from_file_location("windows_build_receipt", Path(__file__).with_name("build_receipt.py"))
 receipt = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(receipt)
+LEASE_SPEC = importlib.util.spec_from_file_location("windows_build_lease", Path(__file__).with_name("build_lease.py"))
+lease = importlib.util.module_from_spec(LEASE_SPEC)
+LEASE_SPEC.loader.exec_module(lease)
 
 
 def run(args, cwd=ROOT):
@@ -37,7 +40,7 @@ def check_toolchain(out, report):
 
 def python_tests():
     for test in ("test_launcher.py", "test_smoke.py", "test_isolation.py",
-                 "test_registry.py", "test_build_receipt.py", "test_package.py", "test_bundle_validation.py"):
+                 "test_registry.py", "test_build_receipt.py", "test_package.py", "test_bundle_validation.py", "test_listener.py"):
         run([sys.executable, "-I", str(ROOT / "tools/windows" / test)])
     for test in ("test_content.py", "test_check_deps.py"):
         run([sys.executable, "-I", str(ROOT / "tools" / test)])
@@ -68,8 +71,17 @@ def main():
         parser.error("run on Windows with the MSVC Rust toolchain")
     if args.jobs < 1:
         parser.error("--jobs must be positive")
-    registry = args.registry.absolute()
     out = ROOT / "out/windows-build"
+    try:
+        with lease.hold(out):
+            return native_build(args, out)
+    except (OSError, RuntimeError) as exc:
+        print("Windows build refused:", exc, file=sys.stderr)
+        return 1
+
+
+def native_build(args, out):
+    registry = args.registry.absolute()
     report = receipt.Receipt(out / "reports", ROOT, TARGET, {
         "registry": True, "toolchain": True, "target_dependency_check": True, "release_build": True,
         "workspace_tests": args.test, "python_tests": args.test,
