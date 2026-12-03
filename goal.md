@@ -52,7 +52,8 @@ client build: use tools/builds.tsv and the existing manifest checks.
 
 Executed on Linux/Python 3.13.5 using source copies checked byte-for-byte
 by Git blob hash against the branch: 2 build receipt tests, 7 network
-inventory/encoding tests, 3 bundle provenance tests (12 passed, 0 failed).
+inventory/encoding tests, 3 bundle provenance tests and 2 listener ownership
+parser tests (14 passed, 0 failed).
 This is not a native run, a complete Python suite, an MSVC compilation,
 an ACL test or gameplay validation. The local environment lacks Rust,
 Cargo, Docker and GitHub DNS access; the audited apt registry has not

@@ -449,7 +449,7 @@ tools and Windows SDK yourself. Obtain the trusted existing build-image
 registry (see Manual build), stage it with prepare_registry.py, and then
 from the checkout run:
 
-    tools\windows\First-Build.cmd --jobs 4
+    .\tools\windows\First-Build.cmd --jobs 4
 
 If the registry has not yet been staged, pass --registry-source followed
 by its exported directory to the same command. The wrapper runs the
@@ -466,7 +466,7 @@ The game-port ownership is rechecked immediately before Play, alongside
 the content and offline snapshot checks. These checks are not an
 isolation boundary. No LAN or connected-host client mode is enabled.
 
-First-build evidence available without a native environment: 12 selected
+First-build evidence available without a native environment: 14 selected
 synthetic Python tests passed on Linux using Git-blob-verified source
 copies. The full Python suite and native workspace, ACL, extraction and
 end-to-end tests remain to be run. No claim of a compiled release.
