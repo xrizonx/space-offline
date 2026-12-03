@@ -80,7 +80,8 @@ Do not patch the live installation. Prepare the copy and extract content with
 external networking disconnected. The GUI does not patch or copy client data.
 It currently requires the exact pinned client build, a verified full bundle,
 and human confirmation that all external networking is disconnected before
-Play. This confirmation is not a technical isolation check; no Windows jail
+Play, followed by a fresh operating-system network inventory check. The
+launcher rechecks while the directly launched client runs. No Windows jail
 has been implemented. Do not reconnect until the client and its helpers exit.
 Use a trusted server only. The upstream server can execute client code.
 
@@ -92,8 +93,8 @@ ready. Close the client before Stop server, which uses the native server stop
 file and waits without force-killing. The GUI refuses to close while its
 processes remain active. Passwords are not written by the GUI; the existing
 client protocol requires the token in its process arguments, visible to local
-process inspection. Use a unique offline-only password. TCP readiness is not
-proof of client login.
+process inspection. Use a unique offline-only password. Protocol greeting
+readiness is not proof of client login.
 
 Source-level tests (invented data only):
 
@@ -223,3 +224,27 @@ network reattachment, unknown OS channel, or helper process outside the
 client directory. Keep the machine physically disconnected until all
 client-related processes exit. A connected-host Windows jail remains
 unimplemented and must not be inferred from this check.
+
+### Launcher enforcement and remaining limits
+
+Play requires both the operator's physical-disconnection confirmation and
+a successful inventory completed within three seconds of launching. The
+GUI queries the inventory in a background worker every ten seconds while
+the launched client runs (the PowerShell query has a 15-second timeout).
+If a check fails, or the operator clears the confirmation, the launcher
+requests termination of only its own direct client process and refuses
+further Play for that GUI session. It does not kill the server, any other
+client by executable name, or external helpers. This is fault detection,
+not containment: there is a window between checks and helpers can outlive
+the direct client. Keep the PC physically disconnected, or run server and
+client inside a dedicated VM with no attached virtual NIC. Do not attach
+networking until the whole client environment has been shut down. A VM
+with host integration, redirected devices or other proxy channels requires
+separate review. A physically disconnected host is an operator prerequisite,
+not a property established by checking a box.
+
+No firewall rule changes or admin actions are performed by this tool.
+A future connected-host Windows solution needs an independently verified
+default-deny boundary covering all client/helper processes, DNS and both
+IP families. Merely adding per-executable Windows Firewall rules or a dead
+HTTP proxy is insufficient. No LAN or connected-host option is enabled.

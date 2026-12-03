@@ -23,7 +23,9 @@ Never distribute client files, extracted data, credentials or saves.
 - [x] M3 launcher readiness now uses the existing protocol greeting probe in a background worker; no stop-file request before readiness.
 - [ ] M3 run synthetic launcher and smoke tests and Windows end-to-end lifecycle validation.
 - [x] M3 source: read-only Windows disconnected-host network inventory and fail-closed IPv4/IPv6 adapter, interface and route checks; synthetic tests.
-- [ ] M3 integrate and exercise the disconnected-host launcher guard; verify Windows client isolation (including helpers, DNS, IPv6 and no egress).
+- [x] M3 source: launcher checks fresh network inventory before Play, periodically rechecks while playing and latches refusal/terminates only the owned client on a detected failure.
+- [ ] M3 run Windows preflight and launcher tests; verify an isolated Windows host/VM and its helper processes, DNS, IPv6 and absence of egress.
+- [ ] M3 design a genuine connected-host Windows network boundary before any connected-host or LAN client support.
 - [ ] M3 human test on a personally installed, separately prepared pinned client.
 - [ ] M4 bot controls, second client and LAN (only after isolation and security validation).
 - [ ] M4 portable distribution, documented manual smoke tests and release validation.
