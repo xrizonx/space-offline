@@ -1,8 +1,15 @@
 # Only synthetic files; no profile ACL changes, credentials, or elevation.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+$PSNativeCommandUseErrorActionPreference = $false
 $scriptPath = Join-Path $PSScriptRoot '../../server/crates/eve-server/src/private_acl.ps1'
-$encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes([IO.File]::ReadAllText($scriptPath)))
+$source = [IO.File]::ReadAllText($scriptPath)
+$tokens = $null
+$parseErrors = $null
+[void][System.Management.Automation.Language.Parser]::ParseInput($source, [ref]$tokens, [ref]$parseErrors)
+if ($parseErrors.Count) { throw 'Embedded ACL helper has PowerShell syntax errors' }
+$encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($source))
+if ($encoded.Length -gt 30000) { throw 'Embedded ACL helper exceeds Windows command-line budget' }
 $shell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
 function Invoke-PrivateHelper([string]$op, [string]$path) {
     $env:EVE_PRIVATE_ACL_OPERATION = $op

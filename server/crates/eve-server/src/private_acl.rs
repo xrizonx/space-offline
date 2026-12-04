@@ -37,9 +37,13 @@ fn check(operation: &str, path: &Path) -> io::Result<()> {
         .filter(|p| p.is_absolute())
         .ok_or_else(|| io::Error::other("Windows SystemRoot missing"))?;
     let shell = root.join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    let encoded = encoded_command(SCRIPT);
+    if encoded.len() > 30_000 {
+        return Err(io::Error::other("private ACL helper exceeds Windows command-line budget"));
+    }
     let mut child = Command::new(shell)
         .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand"])
-        .arg(encoded_command(SCRIPT))
+        .arg(encoded)
         .env("EVE_PRIVATE_ACL_OPERATION", operation)
         .env("EVE_PRIVATE_ACL_PATH", path)
         .stdin(Stdio::null())
