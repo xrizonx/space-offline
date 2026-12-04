@@ -192,9 +192,9 @@ class ClientSetupTests(unittest.TestCase):
                 mock.patch.object(setup.launcher, "content_prepare_command", return_value=["content"]), \
                 mock.patch.object(setup.subprocess, "run") as run:
             setup.run_action(str(client), "prepare", True, True)
-            self.assertEqual([c.args[0][3] for c in run.call_args_list[:3]],
-                             ["plan", "apply", "verify"])
-            self.assertEqual(run.call_args_list[3].args[0], ["content"])
+            self.assertEqual([c.args[0][3] for c in run.call_args_list[:2]],
+                             ["plan", "apply"])
+            self.assertEqual(run.call_args_list[2].args[0], ["content"])
             run.reset_mock()
             run.side_effect = setup.subprocess.CalledProcessError(2, "fixture")
             with self.assertRaises(setup.subprocess.CalledProcessError):

@@ -170,6 +170,60 @@ class LauncherTests(unittest.TestCase):
                          ["/server:127.0.0.1", "/ssoToken=Test Pilot:example123",
                           "/noCrashReportUpload"])
 
+    def test_integrated_setup_commands_require_explicit_consent(self):
+        with mock.patch.object(launcher, "client_copy", return_value=Path("fixture/tq-offline")):
+            for action in ("prepare", "restore"):
+                with self.assertRaises(ValueError):
+                    launcher.setup_command("fixture", action, True)
+                cmd = launcher.setup_command("fixture", action, True, True, True)
+                self.assertIn("--confirm-copy-write", cmd)
+                self.assertIn("--confirm-cache-write", cmd)
+                self.assertIn(action, cmd)
+            for action in ("plan", "verify"):
+                cmd = launcher.setup_command("fixture", action, True, True, True)
+                self.assertNotIn("--confirm-copy-write", cmd)
+                self.assertNotIn("--confirm-cache-write", cmd)
+            with self.assertRaises(ValueError):
+                launcher.setup_command("fixture", "prepare", False, True, True)
+
+    def test_integrated_setup_logs_failure_and_success(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "setup.log"
+            with mock.patch.object(launcher, "setup_command", return_value=["fixture"]), \
+                    mock.patch.object(launcher.subprocess, "run", return_value=mock.Mock(returncode=1)):
+                with self.assertRaisesRegex(ValueError, "setup.log"):
+                    launcher.run_setup_action("fixture", "verify", path)
+            self.assertTrue(path.is_file())
+            with mock.patch.object(launcher, "setup_command", return_value=["fixture"]), \
+                    mock.patch.object(launcher.subprocess, "run", return_value=mock.Mock(returncode=0)):
+                self.assertEqual(launcher.run_setup_action("fixture", "verify", path.with_name("ok.log")),
+                                 path.with_name("ok.log"))
+
+    def test_bounded_log_tail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "large.log"
+            path.write_bytes(b"a" * 100000 + b"latest")
+            self.assertEqual(launcher.tail_log(path, 6), "latest")
+            self.assertEqual(len(launcher.tail_log(path)), 12000)
+
+    def test_server_preflight_refuses_occupied_ports_and_stale_content(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "eve-offline-server.exe"
+            binary.touch()
+            with mock.patch.object(launcher, "BIN", Path(tmp)), \
+                    mock.patch.object(launcher, "reachable", return_value=True), \
+                    mock.patch.object(launcher, "verify_bundle") as verify:
+                with self.assertRaisesRegex(ValueError, "occupied"):
+                    launcher.server_preflight("fixture")
+                verify.assert_not_called()
+            with mock.patch.object(launcher, "BIN", Path(tmp)), \
+                    mock.patch.object(launcher, "reachable", return_value=False), \
+                    mock.patch.object(launcher, "client_copy", return_value=Path("fixture")), \
+                    mock.patch.object(launcher, "verify_bundle"), \
+                    mock.patch.object(launcher, "verify_bundle_sources", side_effect=ValueError("stale")):
+                with self.assertRaisesRegex(ValueError, "stale"):
+                    launcher.server_preflight("fixture")
+
 
 if __name__ == "__main__":
     unittest.main()

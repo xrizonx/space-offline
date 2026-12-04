@@ -155,3 +155,11 @@ add diagnostic context and synthetic coverage. Report pinned start.ini state and
 verify the exact prepared hash after the existing backup-aware tool. Do not
 accept a build-number-only file rewrite. Actual inventory and local client
 preparation still require operator verification. Targeted CI only.
+
+## Integrated Windows launcher modernization
+
+- [x] Build 18 (47352921016) native preview CI, packaging and fresh-package setup checks passed; real code.ccp extraction retest pending.
+- [x] Source: integrated explicit-consent client setup, repair/plan/verify/restore, setup-and-start, local port and content preflight, bounded live logs and state display. Avoid duplicate resource verification during Prepare.
+- [ ] Verify integrated launcher manually on Windows with the pinned client, full content extraction, account creation, login and gameplay.
+- [ ] Full Windows workspace qualification and sustained real-client save/reload testing.
+- [ ] Standalone graphical launcher packaging and in-place upgrade UX; never overwrite existing worlds or client backups.

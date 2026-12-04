@@ -111,8 +111,9 @@ def run_action(selected, action, confirmed, write_confirmed=False, cache_confirm
         run(patch_command(client, "plan"))
         print("Setup stage: native Windows resource cache", flush=True)
         cachefolder.configure(client, cache_confirmed)
+        # apply already runs full do_verify, even when no writes are required.
+        # Avoid scanning the entire resource cache a second time.
         run(patch_command(client, "apply"))
-        run(patch_command(client, "verify"))
         inspect_start_ini(client, prepared=True)
         run(launcher.content_prepare_command(str(client), True))
         print("PASS: client and local content verified. Open Launch.cmd.")

@@ -62,3 +62,7 @@ No client data, extracted data, personal logs, saves or tokens should be shared
 or committed. See LICENSE.md, LICENSE-additions.md and NOTICE.
 
 If bytecode extraction reports duplicate archive entries, the Windows tool selects the final entry as the original extractor does on Windows. Unsafe or linked members still stop preparation with their exact names. No client files or saves are changed by extraction.
+
+## Integrated launcher (recommended)
+
+Run Launch.cmd directly from a validated extracted preview. Browse to the separate tq-offline folder, enable new local accounts for the first login, and select **Setup & start server**. Approve the client-copy and shared resource-cache changes separately. The launcher shows bounded live setup/server logs and starts the server only after preparation and content validation pass. Enter a local account and password, then select Play client when the server is ready. For subsequent sessions use Start server; use Prepare / repair client, Plan, Verify, Restore or Rebuild content only for maintenance. The command-line tools remain supported. The package is a development preview, not a fully qualified release.

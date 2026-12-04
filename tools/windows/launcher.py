@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Experimental Windows local-play launcher. No patching or stored credentials."""
+"""Windows local-play launcher with explicit, backup-aware client setup actions."""
 import importlib.util
 import hashlib
 import json
@@ -209,6 +209,59 @@ def prepare_local_content(selected, confirmed):
     return logpath
 
 
+def setup_command(selected, action, confirmed, write_confirmed=False, cache_confirmed=False):
+    """Construct only the supported setup commands; no credentials or shell."""
+    if action not in ("plan", "prepare", "verify", "restore"):
+        raise ValueError("Unknown client setup action.")
+    if not confirmed:
+        raise ValueError("Close all client, helper and server processes first.")
+    if action in ("prepare", "restore") and not write_confirmed:
+        raise ValueError("Explicit client write permission is required.")
+    client = client_copy(selected)
+    cmd = [sys.executable, "-u", "-I", str(ROOT / "tools/windows/client_setup.py"),
+           action, "--client", str(client), "--confirm-closed"]
+    if write_confirmed and action in ("prepare", "restore"):
+        cmd.append("--confirm-copy-write")
+        if cache_confirmed:
+            cmd.append("--confirm-cache-write")
+    return cmd
+
+
+def run_setup_action(selected, action, logpath, write_confirmed=False, cache_confirmed=False):
+    command = setup_command(selected, action, True, write_confirmed, cache_confirmed)
+    logpath = Path(logpath)
+    logpath.parent.mkdir(parents=True, exist_ok=True)
+    with logpath.open("xb") as log:
+        result = subprocess.run(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if result.returncode:
+        raise ValueError(f"{action.capitalize()} failed (exit {result.returncode}). "
+                         f"See setup log: {logpath}")
+    return logpath
+
+
+def tail_log(path, limit=12000):
+    """Read a bounded log tail even for very large extraction/server logs."""
+    with Path(path).open("rb") as stream:
+        stream.seek(0, os.SEEK_END)
+        size = stream.tell()
+        stream.seek(max(0, size - limit))
+        return stream.read(limit).decode("utf-8", errors="replace")
+
+
+def server_preflight(selected, dev=False):
+    """Validate the local server and selected client without modifying saves."""
+    if not (BIN / "eve-offline-server.exe").is_file():
+        raise ValueError("Native server executable missing; extract a complete Windows preview.")
+    ports = (PORT, 5222, 8443, ADMIN_PORT) if dev else (PORT, 5222, 8443)
+    if any(reachable(port) for port in ports):
+        raise ValueError("A required local server port is occupied. Stop the existing server.")
+    client = client_copy(selected)
+    verify_bundle()
+    verify_bundle_sources(client)
+    return client
+
+
 def verify_bundle_sources(client, *, allow_preparing=False):
     require_manifest(allow_preparing=allow_preparing)
     content = content_module()
@@ -324,8 +377,8 @@ def diagnostics(selected):
         try:
             fn()
             checks.append(f"PASS  {label}")
-        except Exception:
-            checks.append(f"FAIL  {label}")
+        except Exception as exc:
+            checks.append(f"FAIL  {label}: {exc}")
     def require_binary(name):
         if not (BIN / name).is_file():
             raise ValueError("missing")
@@ -335,6 +388,7 @@ def diagnostics(selected):
     check("Separate pinned client folder", lambda: client_copy(selected))
     if selected:
         check("Client patch and launch manifest (read-only)", lambda: prepare_launch(selected))
+        check("Content matches selected client", lambda: verify_bundle_sources(client_copy(selected)))
     for port in (PORT, 5222, 8443, ADMIN_PORT):
         checks.append(("BUSY  " if reachable(port) else "FREE  ") + f"Loopback TCP {port}")
     return "\n".join(checks)
@@ -348,17 +402,21 @@ def main():
 
     window = tk.Tk()
     window.title("Space Offline | xrizonx Windows preview (2026-12-04)")
-    window.geometry("860x660")
-    window.minsize(780, 620)
+    window.geometry("940x790")
+    window.minsize(850, 720)
     frame = ttk.Frame(window, padding=18)
     frame.pack(fill="both", expand=True)
     frame.columnconfigure(0, weight=1)
+    frame.rowconfigure(10, weight=1)
     path = tk.StringVar(value=load_settings())
     user = tk.StringVar()
     password = tk.StringVar()
     signup = tk.BooleanVar(value=False)
     dev = tk.BooleanVar(value=False)
-    status = tk.StringVar(value="Server stopped. Select your client and click Prepare content if this is the first run.")
+    status = tk.StringVar(value="First run: select your offline client, then choose Setup & start server.")
+    state_text = tk.StringVar(value="Server: stopped | Client: closed")
+    live_log = None
+    shown_log = ""
     server = None
     client = None
     bot = None
@@ -382,19 +440,22 @@ def main():
     paths = ttk.Frame(frame)
     paths.grid(sticky="ew")
     paths.columnconfigure(0, weight=1)
-    ttk.Entry(paths, textvariable=path).grid(row=0, column=0, sticky="ew")
+    path_entry = ttk.Entry(paths, textvariable=path)
+    path_entry.grid(row=0, column=0, sticky="ew")
     def browse():
         selected = filedialog.askdirectory()
         if selected:
             path.set(selected)
-    ttk.Button(paths, text="Browse", command=browse).grid(row=0, column=1, padx=(6, 0))
+    browse_button = ttk.Button(paths, text="Browse", command=browse)
+    browse_button.grid(row=0, column=1, padx=(6, 0))
     def remember():
         try:
             save_settings(path.get())
             status.set("Client folder preference saved; no credentials saved.")
         except (OSError, ValueError):
             messagebox.showerror("Settings", "Could not save folder preference.")
-    ttk.Button(paths, text="Remember folder", command=remember).grid(row=0, column=2, padx=(6, 0))
+    remember_button = ttk.Button(paths, text="Remember folder", command=remember)
+    remember_button.grid(row=0, column=2, padx=(6, 0))
     fields = ttk.Frame(frame)
     fields.grid(sticky="ew", pady=8)
     fields.columnconfigure((0, 1), weight=1)
@@ -423,7 +484,7 @@ def main():
         threading.Thread(target=worker, daemon=True).start()
 
     def start_done(options):
-        nonlocal server, stopfile, ready, started, stopping, next_probe, active_dev, control
+        nonlocal server, stopfile, ready, started, stopping, next_probe, active_dev, control, live_log, listener_fault
         requested_dev, requested_signup = options
         ports = (PORT, 5222, 8443, ADMIN_PORT) if requested_dev else (PORT, 5222, 8443)
         if any(reachable(port) for port in ports):
@@ -435,16 +496,67 @@ def main():
         logdir.mkdir(parents=True, exist_ok=True)
         runid = uuid.uuid4().hex
         stopfile = world.parent / ("launcher-" + runid + ".stop")
-        with (logdir / ("server-" + runid + ".log")).open("xb") as log:
+        live_log = logdir / ("server-" + runid + ".log")
+        with live_log.open("xb") as log:
             server = subprocess.Popen(server_args(stopfile, requested_signup, requested_dev, selected_control),
                                       cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
                                       creationflags=subprocess.CREATE_NO_WINDOW)
         active_dev, control = requested_dev, selected_control
+        listener_fault = False
         ready = False
         stopping = 0.0
         started = time.monotonic()
         next_probe = started
         status.set("Server starting; waiting for game protocol greeting...")
+
+    def guided_setup(action="prepare", start_after=False):
+        nonlocal live_log
+        if busy or server is not None or client is not None or bot is not None:
+            return
+        selected = path.get()
+        try:
+            selected = str(client_copy(selected))
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Client folder", str(exc))
+            return
+        if start_after and not (BIN / "eve-offline-server.exe").is_file():
+            messagebox.showerror("Server package", "Extract a complete native Windows preview first.")
+            return
+        if not messagebox.askyesno("Client setup",
+                "Confirm all other game clients, helpers and servers are closed. Continue?"):
+            return
+        writes = action in ("prepare", "restore")
+        if writes and not messagebox.askyesno("Client copy permission",
+                f"{action.capitalize()} only this separate client copy?\n\n{selected}\n\n"
+                "Existing saves and original client backups will be retained."):
+            return
+        cache_ok = False
+        if writes:
+            cache_ok = messagebox.askyesno("Shared resource cache",
+                "Allow configuring/restoring the current Windows user's EVE CACHEFOLDER? "
+                "Other EVE installations for this user share the setting. "
+                "The previous value is backed up. No network settings change.")
+        options = (dev.get(), signup.get())
+        live_log = ROOT / "logs/windows" / ("setup-" + uuid.uuid4().hex + ".log")
+        selected_log = live_log
+        status.set(f"{action.capitalize()} running; progress is shown below.")
+        def setup_worker():
+            result = run_setup_action(selected, action, selected_log, writes, cache_ok)
+            if start_after:
+                server_preflight(selected, options[0])
+            return result
+        def finished(logpath):
+            if action in ("prepare", "verify"):
+                try:
+                    save_settings(selected)
+                except (OSError, ValueError):
+                    messagebox.showwarning("Settings", "Setup passed, but the folder preference could not be saved.")
+            if start_after:
+                start_done(options)
+            else:
+                status.set(f"{action.capitalize()} completed. Log: {logpath.name}")
+                messagebox.showinfo("Client setup", f"{action.capitalize()} completed.\nLog: {logpath}")
+        work(setup_worker, finished)
 
     def prepare_content():
         if busy or server is not None or bot is not None or client is not None:
@@ -473,13 +585,12 @@ def main():
             require_manifest()
         except ValueError as exc:
             messagebox.showinfo("First-run content required", str(exc))
-            status.set("Select your client and use Prepare content before starting.")
+            status.set("Select your client and use Setup & start server, or Prepare / repair client.")
             return
         options = (dev.get(), signup.get())
         selected = path.get()
         def prepare_server():
-            verify_bundle()
-            verify_bundle_sources(client_copy(selected))
+            server_preflight(selected, options[0])
             return options
         status.set("Verifying content bundle...")
         work(prepare_server, start_done)
@@ -503,7 +614,6 @@ def main():
         except ValueError as exc:
             messagebox.showerror("Account", str(exc))
             return
-        password.set("")
         selected = path.get()
         def launch_done(result):
             nonlocal client, next_listener_check
@@ -521,6 +631,7 @@ def main():
             except OSError:
                 # Never display a command line containing credentials.
                 raise ValueError("Client could not start.") from None
+            password.set("")
             next_listener_check = time.monotonic() + LISTENER_CHECK_INTERVAL
             status.set("Client started against the local server.")
         server_pid = server.pid
@@ -588,11 +699,12 @@ def main():
             messagebox.showinfo("Local readiness (not gameplay proof)", report)
         work(lambda: diagnostics(selected), done)
 
-    prepare_button = ttk.Button(buttons, text="Prepare content", command=prepare_content)
+    wizard_button = ttk.Button(buttons, text="Setup & start server", command=lambda: guided_setup("prepare", True))
+    prepare_button = ttk.Button(buttons, text="Prepare / repair client", command=guided_setup)
     start_button = ttk.Button(buttons, text="Start server", command=start)
     stop_button = ttk.Button(buttons, text="Stop server", command=stop)
     play_button = ttk.Button(buttons, text="Play client", command=play)
-    for widget in (prepare_button, start_button, stop_button, play_button):
+    for widget in (wizard_button, prepare_button, start_button, stop_button, play_button):
         widget.pack(side="left", padx=(0, 8))
     extras = ttk.Frame(frame)
     extras.grid(sticky="ew", pady=(0, 10))
@@ -603,7 +715,37 @@ def main():
     diag_button = ttk.Button(extras, text="Diagnostics", command=run_diagnostics)
     for widget in (bots_start_button, bots_stop_button, admin_button, control_button, diag_button):
         widget.pack(side="left", padx=(0, 6))
-    ttk.Label(frame, textvariable=status, wraplength=730).grid(sticky="ew")
+    maintenance = ttk.Frame(frame)
+    maintenance.grid(sticky="ew", pady=(0, 8))
+    plan_button = ttk.Button(maintenance, text="Plan client", command=lambda: guided_setup("plan"))
+    verify_button = ttk.Button(maintenance, text="Verify client", command=lambda: guided_setup("verify"))
+    restore_button = ttk.Button(maintenance, text="Restore client", command=lambda: guided_setup("restore"))
+    content_button = ttk.Button(maintenance, text="Rebuild content only", command=prepare_content)
+    for widget in (plan_button, verify_button, restore_button, content_button):
+        widget.pack(side="left", padx=(0, 6))
+    def open_logs():
+        try:
+            directory = ROOT / "logs/windows"
+            directory.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(directory))
+        except OSError as exc:
+            messagebox.showerror("Logs", str(exc))
+    ttk.Button(maintenance, text="Open logs", command=open_logs).pack(side="left")
+    ttk.Label(frame, textvariable=state_text, font=("Segoe UI", 10, "bold")).grid(sticky="ew")
+    ttk.Label(frame, textvariable=status, wraplength=820).grid(sticky="ew")
+    log_frame = ttk.Frame(frame)
+    log_frame.grid(sticky="nsew", pady=(8, 0))
+    frame.rowconfigure(log_frame.grid_info()["row"], weight=1)
+    log_frame.columnconfigure(0, weight=1)
+    log_frame.rowconfigure(0, weight=1)
+    log_view = tk.Text(log_frame, height=10, wrap="word", state="disabled",
+                       font=("Consolas", 9))
+    log_view.grid(row=0, column=0, sticky="nsew")
+    scrollbar = ttk.Scrollbar(log_frame, command=log_view.yview)
+    scrollbar.grid(row=0, column=1, sticky="ns")
+    log_view.configure(yscrollcommand=scrollbar.set)
+    progress = ttk.Progressbar(frame, mode="indeterminate")
+    progress.grid(sticky="ew", pady=(6, 0))
 
     def probe_done(ok):
         nonlocal ready
@@ -633,7 +775,7 @@ def main():
             local_listener_fault()
 
     def refresh():
-        nonlocal server, client, bot, bot_stopfile, bot_stopping, ready, busy, stopping, stopfile, next_probe, next_listener_check
+        nonlocal server, client, bot, bot_stopfile, bot_stopping, ready, busy, stopping, stopfile, next_probe, next_listener_check, shown_log
         if bot is not None and bot.poll() is not None:
             code = bot.returncode
             bot = None
@@ -652,7 +794,8 @@ def main():
             if server is None or server.poll() is not None:
                 local_listener_fault()
             elif not busy and time.monotonic() >= next_listener_check:
-                next_listener_check = time.monotonic() + LISTENER_CHECK_INTERVAL
+                password.set("")
+            next_listener_check = time.monotonic() + LISTENER_CHECK_INTERVAL
                 pid = server.pid
                 work(lambda: monitor_local_listener(pid), local_listener_done)
         if server is not None:
@@ -695,7 +838,9 @@ def main():
                 status.set("Operation failed.")
                 messagebox.showerror("Space Offline", str(exc))
         idle = server is None and not busy and client is None and bot is None
-        prepare_button.configure(state="normal" if idle else "disabled")
+        for widget in (wizard_button, prepare_button, plan_button, verify_button, restore_button,
+                       content_button, browse_button, remember_button, path_entry):
+            widget.configure(state="normal" if idle else "disabled")
         start_button.configure(state="normal" if idle else "disabled")
         diag_button.configure(state="normal" if idle else "disabled")
         signup_check.configure(state="normal" if idle else "disabled")
@@ -707,6 +852,25 @@ def main():
         control_button.configure(state="normal" if controls_ready else "disabled")
         stop_button.configure(state="normal" if server is not None and ready and not stopping and not busy and client is None and bot is None else "disabled")
         play_button.configure(state="normal" if ready and not listener_fault and not stopping and not busy and client is None else "disabled")
+        state_text.set("Server: " + ("stopped" if server is None else "saving" if stopping else "ready" if ready else "starting")
+                       + " | Client: " + ("running" if client is not None else "closed")
+                       + " | Bots: " + ("running" if bot is not None else "stopped"))
+        if busy or (server is not None and not ready and not stopping):
+            progress.step(8)
+        else:
+            progress["value"] = 0
+        if live_log is not None:
+            try:
+                new_log = tail_log(live_log)
+            except OSError:
+                new_log = ""
+            if new_log != shown_log:
+                shown_log = new_log
+                log_view.configure(state="normal")
+                log_view.delete("1.0", "end")
+                log_view.insert("end", new_log)
+                log_view.see("end")
+                log_view.configure(state="disabled")
         window.after(500, refresh)
 
     def close():
