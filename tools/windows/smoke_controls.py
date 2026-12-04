@@ -59,10 +59,12 @@ def list_bots(address, token):
         conn.close()
 
 
-def exercise_worker(binary, game, admin, token, control, run, timeout, content=None):
+def exercise_worker(binary, game, admin, token, control, run, timeout, content=None, production=False):
     marker = run / "worker.stop"
     cmd = [str(binary), "--connect", game, "--control", str(control),
            "--stop-file", str(marker)]
+    if production:
+        cmd += ["--closed", "--login-rate", "1", "--max-online", "20"]
     if content is not None:
         cmd += ["--content", str(content)]
     with (run / "worker.log").open("xb") as log:
@@ -176,9 +178,8 @@ def main():
                     conn.close()
                 require(not Path(str(world) + ".dev").exists(), "Production must not create dev marker")
                 print("PASS: normal world dashboard and developer bot command refusal")
-            else:
-                exercise_worker(worker_binary, game, admin, token, control, run, args.timeout,
-                                bundle if args.content else None)
+            exercise_worker(worker_binary, game, admin, token, control, run, args.timeout,
+                            bundle if args.content else None, production=args.production)
             second_addr = smoke.local_address()
             while second_addr in (game, admin):
                 second_addr = smoke.local_address()

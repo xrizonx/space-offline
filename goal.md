@@ -239,3 +239,5 @@ preparation still require operator verification. Targeted CI only.
 - [x] Agency investigation: GetAgents already implements required Rowset and bound replay methods. Add pool/located count log and station-system closure check. Exact cause of empty Agency not confirmed; inspect client exceptions and server method logs when opened. Content extractor changed; regenerate verified bundle if hash differs.
 
 - [x] Source: bounded production dashboard relay accepts spawn GROUP (one neutral miner), list, pause/resume/despawn; player-only accounts, closed worker without dev setup, 20 persistent identity cap, no destructive despawn. Preview does not restore/reuse identities or recover failed relays; account may remain after failure. CI and actual spawn test pending.
+
+- [x] Added native production worker authentication/list/cooperative-stop smoke to CI (no actual bot spawn in synthetic world; real content test pending). Latest CI must pass before use.
