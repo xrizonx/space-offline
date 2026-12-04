@@ -70,3 +70,7 @@ Run Launch.cmd directly from a validated extracted preview. Browse to the separa
 ## Native Python content dependencies
 
 The current preview bundles SHA-256-pinned pefile 2024.8.26 and capstone 5.0.9 Windows x64 wheels. Setup.cmd probes the real native DLL and content reader imports. Preparation uses an isolated temporary wheel tree and needs neither pip nor Internet access on the player PC. Use 64-bit Python 3.11+ with Tkinter; CI currently validates Python 3.13. Source-only maintainers can explicitly run `py -3 -I tools/windows/content_dependencies.py --download` to fetch the pinned wheels. No packages are installed globally. If a previous extraction failed, retry preparation and keep all original client backups and existing saves.
+
+### First login / account not found
+
+Local account creation is enabled by default in the launcher for the current loopback-only run. Keep **Allow new local accounts** checked when creating an account; uncheck it before starting the server to restrict logins to existing accounts. If an older build logs `no such account, and this listener does not sign up`, stop the server and enable the checkbox before restarting. No content re-extraction is necessary. Use the same local credentials on later sessions, and preserve var/windows.

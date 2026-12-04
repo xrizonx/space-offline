@@ -680,3 +680,7 @@ The native extractor uses pinned pefile 2024.8.26 and capstone 5.0.9 (Windows x6
 ### Canonical TSV verification on Windows
 
 Core standalone reference generators write UTF-8 with explicit LF, matching the full bundle writer. Final verification remains byte-for-byte, including manifest hashes. An older preview may generate valid LF bundle files but fail the final check because its reference outputs used CRLF. Update the preview and run full content preparation again; the extractor source hash changes and the old bundle must be regenerated, not manually edited. Keep the original client backups and saves.
+
+### First local login and readiness
+
+The real client setup passed all 90 bundle files and client-backed checks, but a first login was refused with signup disabled. The local launcher now defaults to enabling signup for its loopback listener only, visibly shows the active registration mode and reports client exit codes. Operators may still disable signup before startup. Readiness probes check listener ownership before connecting, report specific failure reasons and retry at a lower rate. They retain the protocol greeting and post-probe ownership checks. A TCP probe can end before authentication; an AwaitVersion reset alone is not proof of a client login failure. No credentials or registration choices are saved by the launcher.

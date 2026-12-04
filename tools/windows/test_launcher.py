@@ -225,5 +225,32 @@ class LauncherTests(unittest.TestCase):
                     launcher.server_preflight("fixture")
 
 
+    def test_local_signup_on_keeps_loopback_and_world_accounts(self):
+        args = launcher.server_args(Path("fixture.stop"), True)
+        self.assertEqual(args[args.index("--bind") + 1], "127.0.0.1:26000,signup=on")
+        self.assertIn("--world-accounts", args)
+
+    def test_probe_waits_for_ownership_before_opening_socket(self):
+        with mock.patch.object(launcher.listener, "owned", return_value=False), \
+                mock.patch.object(launcher.subprocess, "run") as run:
+            ok, reason = launcher.probe_server(123)
+            self.assertFalse(ok)
+            self.assertIn("owned game listener", reason)
+            run.assert_not_called()
+
+    def test_probe_preserves_greeting_and_post_probe_ownership_checks(self):
+        with mock.patch.object(launcher.listener, "owned", side_effect=[True, False]), \
+                mock.patch.object(launcher.subprocess, "run", return_value=mock.Mock(returncode=0)):
+            ok, reason = launcher.probe_server(123)
+            self.assertFalse(ok)
+            self.assertIn("ownership changed", reason)
+        with mock.patch.object(launcher.listener, "owned", return_value=True), \
+                mock.patch.object(launcher.subprocess, "run", return_value=mock.Mock(returncode=1)):
+            self.assertFalse(launcher.probe_server(123)[0])
+        with mock.patch.object(launcher.listener, "owned", return_value=True), \
+                mock.patch.object(launcher.subprocess, "run", return_value=mock.Mock(returncode=0)):
+            self.assertTrue(launcher.probe_server(123)[0])
+
+
 if __name__ == "__main__":
     unittest.main()

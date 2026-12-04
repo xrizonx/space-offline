@@ -358,16 +358,25 @@ def reachable(port=PORT):
 
 
 def probe_server(server_pid, admin=False):
-    """Require protocol greeting and the owned loopback listener(s)."""
+    """Require ownership before opening a protocol probe; retain a reason for UI."""
     try:
+        if not listener.owned(PORT, server_pid):
+            return False, "Waiting for owned game listener (127.0.0.1:26000)."
+        if admin and not listener.owned(ADMIN_PORT, server_pid):
+            return False, "Waiting for owned local dashboard listener."
         result = subprocess.run([str(BIN / "eve-offline-server.exe"),
                                  "--probe", f"{HOST}:{PORT}"], cwd=ROOT,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                timeout=4, creationflags=subprocess.CREATE_NO_WINDOW)
-        return (result.returncode == 0 and listener.owned(PORT, server_pid)
-                and (not admin or listener.owned(ADMIN_PORT, server_pid)))
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+                                timeout=4, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if result.returncode:
+            return False, f"Game greeting probe failed (exit {result.returncode})."
+        if not listener.owned(PORT, server_pid):
+            return False, "Game listener ownership changed during the probe."
+        return True, "Owned loopback server returned the expected game protocol greeting."
+    except subprocess.TimeoutExpired:
+        return False, "Game greeting probe timed out."
+    except (OSError, RuntimeError) as exc:
+        return False, f"Local readiness check failed: {exc}"
 
 
 def diagnostics(selected):
@@ -411,7 +420,9 @@ def main():
     path = tk.StringVar(value=load_settings())
     user = tk.StringVar()
     password = tk.StringVar()
-    signup = tk.BooleanVar(value=False)
+    # Local-only listener: first-time players can create accounts without a restart.
+    # The operator may explicitly disable registration; the setting is not stored.
+    signup = tk.BooleanVar(value=True)
     dev = tk.BooleanVar(value=False)
     status = tk.StringVar(value="First run: select your offline client, then choose Setup & start server.")
     state_text = tk.StringVar(value="Server: stopped | Client: closed")
@@ -424,6 +435,7 @@ def main():
     bot_stopping = False
     control = None
     active_dev = False
+    active_signup = False
     stopfile = None
     ready = False
     busy = False
@@ -463,7 +475,7 @@ def main():
     ttk.Label(fields, text="Password (not saved)").grid(row=0, column=1, sticky="w")
     ttk.Entry(fields, textvariable=user).grid(row=1, column=0, sticky="ew", padx=(0, 5))
     ttk.Entry(fields, textvariable=password, show="*").grid(row=1, column=1, sticky="ew")
-    signup_check = ttk.Checkbutton(frame, text="Allow new local accounts for this server run", variable=signup)
+    signup_check = ttk.Checkbutton(frame, text="Allow new local accounts (required for first login; local only)", variable=signup)
     signup_check.grid(sticky="w")
     dev_check = ttk.Checkbutton(frame, text="Experimental dev world, local dashboard and bot controls (separate save)", variable=dev)
     dev_check.grid(sticky="w")
@@ -484,7 +496,7 @@ def main():
         threading.Thread(target=worker, daemon=True).start()
 
     def start_done(options):
-        nonlocal server, stopfile, ready, started, stopping, next_probe, active_dev, control, live_log, listener_fault
+        nonlocal server, stopfile, ready, started, stopping, next_probe, active_dev, active_signup, control, live_log, listener_fault
         requested_dev, requested_signup = options
         ports = (PORT, 5222, 8443, ADMIN_PORT) if requested_dev else (PORT, 5222, 8443)
         if any(reachable(port) for port in ports):
@@ -501,7 +513,7 @@ def main():
             server = subprocess.Popen(server_args(stopfile, requested_signup, requested_dev, selected_control),
                                       cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
                                       creationflags=subprocess.CREATE_NO_WINDOW)
-        active_dev, control = requested_dev, selected_control
+        active_dev, active_signup, control = requested_dev, requested_signup, selected_control
         listener_fault = False
         ready = False
         stopping = 0.0
@@ -747,11 +759,16 @@ def main():
     progress = ttk.Progressbar(frame, mode="indeterminate")
     progress.grid(sticky="ew", pady=(6, 0))
 
-    def probe_done(ok):
+    def probe_done(result):
         nonlocal ready
-        if server is not None and server.poll() is None and not stopping and ok:
-            ready = True
-            status.set("Owned loopback server returned the expected game protocol greeting.")
+        ok, reason = result
+        if server is not None and server.poll() is None and not stopping:
+            if ok:
+                ready = True
+                status.set("Server ready. " + ("New local accounts allowed." if active_signup
+                           else "Existing accounts only; enable registration on restart for a new account."))
+            else:
+                status.set(reason + " Retrying; see server log below.")
 
     def local_listener_fault():
         nonlocal listener_fault
@@ -787,9 +804,12 @@ def main():
                     pass
             status.set(f"Bot worker exited ({code}). Logs: logs/windows")
         if client is not None and client.poll() is not None:
+            code = client.returncode
             client = None
             if not listener_fault:
-                status.set("Client exited. Close any remaining client helpers.")
+                hint = (" For a new account, stop and restart with local account creation enabled."
+                        if not active_signup else " Use the server log below to diagnose login failures.")
+                status.set(f"Client exited ({code}). Close any remaining client helpers." + hint)
         if client is not None and not listener_fault:
             if server is None or server.poll() is not None:
                 local_listener_fault()
@@ -820,7 +840,7 @@ def main():
                 if time.monotonic() - started > 120:
                     status.set("Server greeting not received. Check logs/windows; no force-stop performed.")
                 if not busy and time.monotonic() >= next_probe:
-                    next_probe = time.monotonic() + 2
+                    next_probe = time.monotonic() + 5
                     pid, dev_run = server.pid, active_dev
                     work(lambda: probe_server(pid, dev_run), probe_done)
         try:
@@ -853,7 +873,8 @@ def main():
         play_button.configure(state="normal" if ready and not listener_fault and not stopping and not busy and client is None else "disabled")
         state_text.set("Server: " + ("stopped" if server is None else "saving" if stopping else "ready" if ready else "starting")
                        + " | Client: " + ("running" if client is not None else "closed")
-                       + " | Bots: " + ("running" if bot is not None else "stopped"))
+                       + " | Bots: " + ("running" if bot is not None else "stopped")
+                       + (" | Accounts: " + ("new allowed" if active_signup else "existing only") if server is not None else ""))
         if busy or (server is not None and not ready and not stopping):
             progress.step(8)
         else:
