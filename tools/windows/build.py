@@ -147,7 +147,7 @@ def native_build(args, out):
                     "private_acl::tests::powershell_encoding_is_utf16le_base64",
                     "private_acl::tests::private_files_and_exclusive_directory_lease",
                     "private_acl::tests::private_git_guard_is_required_and_control_repo_is_refused",
-                    "skill_queue::tests::saved_queue_notifies_client_and_selection_reports_training",
+                    "skill_queue::skill_training_tests::saved_queue_notifies_client_and_selection_reports_training",
                     "clock_probe::tests::a_cancel_scan_is_counted_and_the_sweep_reads_its_delta",
                     "content::tests::the_flat_root_is_the_fallback_and_a_note_names_the_expected_file",
                     "game_clock::clock::tests::every_time_source_is_sanctioned",
