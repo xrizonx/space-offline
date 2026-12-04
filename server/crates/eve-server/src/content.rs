@@ -1040,7 +1040,7 @@ mod tests {
         let (dir, note) = Bundle::resolve_dir(&t.0, &[REF]);
         assert_eq!(dir, t.0);
         let note = note.expect("a numeric subdirectory exists");
-        assert!(note.contains(&format!("{REF}/MANIFEST.tsv")), "{note}");
+        assert!(note.contains(&t.0.join(REF.to_string()).join("MANIFEST.tsv").display().to_string()), "{note}");
         // The reference directory without a manifest: the note says so.
         std::fs::create_dir_all(t.0.join(REF.to_string())).unwrap();
         let (dir, note) = Bundle::resolve_dir(&t.0, &[REF]);

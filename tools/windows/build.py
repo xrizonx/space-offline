@@ -52,14 +52,17 @@ def main():
     parser.add_argument("--registry-source", type=Path, help="stage approved crates from an exported registry first")
     parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1))
     parser.add_argument("--test", action="store_true", help="also run the workspace tests")
+    parser.add_argument("--targeted", action="store_true", help="short Windows regression cycle; no release or full suite")
     parser.add_argument("--python-only", action="store_true", help="run synthetic tooling tests without a native toolchain")
     parser.add_argument("--smoke", action="store_true", help="run isolated server lifecycle smoke test")
     parser.add_argument("--smoke-controls", action="store_true", help="run private Windows controls smoke test")
     args = parser.parse_args()
     if sys.version_info < (3, 11):
         parser.error("Python 3.11 or newer required")
+    if args.targeted and (args.test or args.smoke or args.smoke_controls):
+        parser.error("--targeted cannot be combined with full tests or release smokes")
     if args.python_only:
-        if args.registry_source or args.test or args.smoke or args.smoke_controls:
+        if args.registry_source or args.test or args.targeted or args.smoke or args.smoke_controls:
             parser.error("--python-only cannot be combined with build/test/smoke options")
         try:
             python_tests()
@@ -83,15 +86,16 @@ def main():
 def native_build(args, out):
     registry = args.registry.absolute()
     report = receipt.Receipt(out / "reports", ROOT, TARGET, {
-        "registry": True, "toolchain": True, "target_dependency_check": True, "workspace_check": True, "release_build": True,
+        "registry": True, "toolchain": True, "target_dependency_check": True, "workspace_check": True, "release_build": not args.targeted,
         "private_acl_tests": args.test, "bot_control_tests": args.test,
-        "workspace_tests": args.test, "python_tests": args.test,
+        "targeted_tests": args.targeted,
+        "workspace_tests": args.test, "python_tests": args.test or args.targeted,
         "server_smoke": args.smoke, "controls_smoke": args.smoke_controls,
-        "binary_hashes": True,
+        "binary_hashes": not args.targeted,
     })
     print("Build receipt:", report.path, flush=True)
     try:
-        if args.test:
+        if args.test or args.targeted:
             report.step("python_tests", python_tests)
         def registry_check():
             if args.registry_source is not None:
@@ -118,6 +122,39 @@ def native_build(args, out):
         # Type-check binaries, libraries, examples and test targets before spending
         # minutes on optimized codegen. Keep the release and test gates too.
         report.step("workspace_check", lambda: run(common + ["check", "--all-targets"] + flags, ROOT / "server"))
+        if args.targeted:
+            def targeted_tests():
+                focused = [flag for flag in flags if flag != "--workspace"]
+                failed = []
+                # Run all twelve reported failures, plus the previously
+                # failing private ACL suite, without repeating 47 minutes
+                # of successful bot scenarios.
+                filters = (
+                    "private_acl::tests",
+                    "clock_probe::tests::a_cancel_scan_is_counted",
+                    "content::tests::the_flat_root",
+                    "game_clock::clock::tests::every_time_source",
+                    "gateway::tests::a_zero_window",
+                    "population::tests::the_fixture_world_digest",
+                    "push::coalesce_tests::a_partial_write_of_a_merged",
+                    "push::tests::a_partial_write_resumes",
+                    "push::tests::a_stalled_peer",
+                )
+                for name in filters:
+                    try:
+                        run(common + ["test", "-p", "eve-server", "--lib"] + focused + [name], ROOT / "server")
+                    except subprocess.CalledProcessError:
+                        failed.append(name)
+                try:
+                    run(common + ["test", "-p", "eve-server", "--test", "loopback"] + focused, ROOT / "server")
+                except subprocess.CalledProcessError:
+                    failed.append("loopback")
+                if failed:
+                    raise RuntimeError("Targeted failures: " + ", ".join(failed))
+            report.step("targeted_tests", targeted_tests)
+            report.finish(ROOT, True)
+            print("PASS: targeted checks only; not a qualified release", flush=True)
+            return 0
         if args.test:
             # Run the platform-specific security and previously failing
             # integration tests before the long release/full test sequence.

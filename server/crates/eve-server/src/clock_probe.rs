@@ -235,6 +235,10 @@ static SWEEP: Mutex<SweepMax> = Mutex::new(SweepMax {
 /// (not of one tick, so a column can come from different ticks).
 pub(crate) fn note_sweep(s: &SweepStats, took: Duration) {
     let mut m = SWEEP.lock().unwrap_or_else(|e| e.into_inner());
+    record_sweep(&mut m, s, took);
+}
+
+fn record_sweep(m: &mut SweepMax, s: &SweepStats, took: Duration) {
     m.ticks += 1;
     m.dropped = m.dropped.max(s.dropped);
     m.pairs = m.pairs.max(s.pairs);
@@ -248,6 +252,10 @@ pub(crate) fn note_sweep(s: &SweepStats, took: Duration) {
 /// The `[world] sweep:` line for the window, reset.
 pub(crate) fn take_sweep_line() -> String {
     let m = std::mem::take(&mut *SWEEP.lock().unwrap_or_else(|e| e.into_inner()));
+    format_sweep(&m)
+}
+
+fn format_sweep(m: &SweepMax) -> String {
     format!(
         "[world] sweep: ticks {} max sweep {:.2} ms, dropped {} pairs {} scheduled_at_start {}, \
 cancel scans {} scanned {} cancel {:.2} ms",
@@ -391,8 +399,11 @@ mod tests {
         assert_eq!((s.cancel_scans, s.cancel_scanned), (2, 14));
         assert_eq!(s.cancel_ns, 7_000);
         assert_eq!(cancel_ns_here() - tl0, 7_000);
-        note_sweep(&s, Duration::from_millis(3));
-        let line = take_sweep_line();
+        // Other server fixtures run tickers in this process. Exercise the
+        // same reducer/formatter on a private window, not shared counters.
+        let mut window = SweepMax::default();
+        record_sweep(&mut window, &s, Duration::from_millis(3));
+        let line = format_sweep(&window);
         assert!(line.starts_with("[world] sweep: ticks 1"), "{line}");
         assert!(line.contains("cancel scans 2 scanned 14"), "{line}");
     }

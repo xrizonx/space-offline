@@ -691,6 +691,7 @@ fn shards_keep_each_clients_order_with_parts_in_the_queue() {
 fn a_partial_write_of_a_merged_frame_resumes_byte_identical() {
     let writers = Writers::default();
     let (wire, mut peer) = registered(&writers, 5);
+    wire.lock().expect("wire").test_write_limit = Some(64 * 1024);
     let now = Instant::now();
     // Entries carry noise so the merged frames are big and do not deflate
     // away; two stamps and a raw frame between give three frames.

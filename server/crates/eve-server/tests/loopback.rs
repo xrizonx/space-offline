@@ -321,8 +321,10 @@ fn a_client_completes_the_handshake_over_tcp() {
     assert!(dict_get(&h10, "access_token").is_some());
     assert!(dict_get(&h10, "computer_hash").is_some());
 
-    client.stream.shutdown(Shutdown::Both).expect("shutdown");
-    assert!(matches!(handle.join().expect("join"), ConnEnd::PeerClosed));
+    client.stream.shutdown(Shutdown::Write).expect("orderly FIN");
+    read_to_close(&mut client);
+    let end = handle.join().expect("join");
+    assert!(matches!(end, ConnEnd::PeerClosed), "{end:?}");
 }
 
 #[test]
@@ -340,10 +342,12 @@ fn an_unreadable_packet_after_authentication_does_not_kill_the_connection() {
     // And a second one, to prove the connection is still being read.
     client.send_raw_payload(&[0x7E, 0, 0, 0, 0, 0x22, 0x00]);
 
-    client.stream.shutdown(Shutdown::Both).expect("shutdown");
+    client.stream.shutdown(Shutdown::Write).expect("orderly FIN");
+    read_to_close(&mut client);
+    let end = handle.join().expect("join");
     assert!(
-        matches!(handle.join().expect("join"), ConnEnd::PeerClosed),
-        "the connection should have survived both unreadable packets"
+        matches!(end, ConnEnd::PeerClosed),
+        "the connection should have survived both unreadable packets: {end:?}"
     );
 }
 

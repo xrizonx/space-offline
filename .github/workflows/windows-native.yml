@@ -4,6 +4,11 @@ on:
   push:
     branches: [windows11-port]
   workflow_dispatch:
+    inputs:
+      qualification:
+        description: 'Run full release qualification (may hit hard budget cap)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,7 +21,7 @@ jobs:
   registry:
     if: github.ref == 'refs/heads/windows11-port'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -37,7 +42,7 @@ jobs:
   windows:
     needs: registry
     runs-on: windows-2025
-    timeout-minutes: 180
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.qualification && 50 || 25 }}
     env:
       RUST_TEST_THREADS: '2'
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
@@ -74,12 +79,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -I tools/windows/prepare_registry.py --source out/ci-input/windows-registry
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Native build and all tests
+      - name: Budgeted targeted checks
+        if: github.event_name != 'workflow_dispatch' || !inputs.qualification
         shell: pwsh
+        timeout-minutes: 22
+        run: |
+          python -I tools/windows/build.py --jobs 2 --targeted
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Explicit full release qualification
+        if: github.event_name == 'workflow_dispatch' && inputs.qualification
+        shell: pwsh
+        timeout-minutes: 47
         run: |
           python -I tools/windows/build.py --jobs 2 --test --smoke --smoke-controls
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package only after all required steps pass
+        if: github.event_name == 'workflow_dispatch' && inputs.qualification
         shell: pwsh
         run: |
           $receipts = @(Get-ChildItem -LiteralPath out/windows-build/reports -Filter 'build-*.json' -File)
@@ -87,6 +102,7 @@ jobs:
           python -I tools/windows/package.py --receipt $receipts[0].FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload validated native preview
+        if: github.event_name == 'workflow_dispatch' && inputs.qualification
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: space-offline-windows-x64-preview

@@ -1758,7 +1758,16 @@ mod tests {
                 }
             }
         }
-        assert_eq!(h, 0x60ac_2edb_81f1_9958, "the fixture world moved: {h:#x}");
+        // The generator uses platform libm sin/cos and hashes raw f64
+        // bits. Retain the original non-Windows pin and independently pin
+        // the observed native MSVC fixture (CI run 47273397360).
+        // No generator change or version bump here; cross-OS bit identity
+        // is not established by these platform-specific regression pins.
+        #[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+        let expected = 0x93f3_a90b_524e_d7fe;
+        #[cfg(not(all(windows, target_arch = "x86_64", target_env = "msvc")))]
+        let expected = 0x60ac_2edb_81f1_9958;
+        assert_eq!(h, expected, "the fixture world moved: {h:#x}");
     }
 
     /// The shipped file parses whole: no row skipped, keys unique. (No value

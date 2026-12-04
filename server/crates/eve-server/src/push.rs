@@ -594,6 +594,10 @@ pub struct Wire {
     /// produced.
     pending: Vec<u8>,
     pending_off: usize,
+    // Deterministic per-pass write allowance for synthetic regression tests.
+    // None uses the real socket with no artificial restriction.
+    #[cfg(test)]
+    test_write_limit: Option<usize>,
     /// Since when the socket has taken no byte of `pending`; `None` while it
     /// drains. Past [`STALL_LIMIT`] the connection is hung up.
     stalled_since: Option<Instant>,
@@ -624,6 +628,8 @@ impl Wire {
             outbox: Arc::new(Mutex::new(outbox)),
             pending: Vec::new(),
             pending_off: 0,
+            #[cfg(test)]
+            test_write_limit: None,
             stalled_since: None,
             closed: false,
         }
@@ -838,7 +844,13 @@ impl Wire {
         let start = Instant::now();
         let mut progressed = false;
         let mut failed = None;
+        #[cfg(test)]
+        let mut allowance = self.test_write_limit.unwrap_or(usize::MAX);
         while self.pending_off < self.pending.len() {
+            #[cfg(test)]
+            if allowance == 0 {
+                break;
+            }
             let left = budget.saturating_sub(start.elapsed());
             if left.is_zero() {
                 break;
@@ -847,7 +859,10 @@ impl Wire {
                 .stream
                 .set_write_timeout(Some(left.max(Duration::from_millis(1))));
             let writing = Instant::now();
-            let wrote = self.stream.write(&self.pending[self.pending_off..]);
+            let bytes = &self.pending[self.pending_off..];
+            #[cfg(test)]
+            let bytes = &bytes[..bytes.len().min(allowance)];
+            let wrote = self.stream.write(bytes);
             crate::live_status::prof::add(
                 crate::live_status::prof::Sec::WriteAll,
                 writing.elapsed(),
@@ -859,6 +874,8 @@ impl Wire {
                 }
                 Ok(n) => {
                     self.pending_off += n;
+                    #[cfg(test)]
+                    { allowance = allowance.saturating_sub(n); }
                     progressed = true;
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
@@ -3389,6 +3406,7 @@ mod tests {
     fn a_stalled_peer_does_not_hold_up_its_neighbours() {
         let writers = Writers::default();
         let (stalled, _never_read) = registered(&writers, 1);
+        stalled.lock().expect("wire").test_write_limit = Some(0);
         let (healthy, peer) = registered(&writers, 2);
         // Both in one shard (of = 1): the worst case.
         let big = noise(256 * 1024, 3);
@@ -3421,6 +3439,7 @@ mod tests {
     fn a_partial_write_resumes_byte_identical() {
         let writers = Writers::default();
         let (wire, mut peer) = registered(&writers, 5);
+        wire.lock().expect("wire").test_write_limit = Some(64 * 1024);
         let frames: Vec<Vec<u8>> = (0..200u64).map(|i| noise(40 * 1024, i)).collect();
         let mut expect = Vec::new();
         for f in &frames {
@@ -3466,6 +3485,7 @@ mod tests {
     fn a_stalled_peer_is_hung_up_and_overflow_still_disconnects() {
         let writers = Writers::default();
         let (wire, _never_read) = registered(&writers, 9);
+        wire.lock().expect("wire").test_write_limit = Some(0);
         let big = noise(256 * 1024, 4);
         let t0 = Instant::now();
         for _ in 0..56 {

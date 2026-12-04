@@ -8,7 +8,7 @@ use std::io::{self, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const SCRIPT: &str = include_str!("private_acl.ps1");
 
@@ -51,11 +51,11 @@ fn check(operation: &str, path: &Path) -> io::Result<()> {
         .stderr(Stdio::null())
         .creation_flags(0x0800_0000)
         .spawn()?;
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = crate::clock::wall() + Duration::from_secs(15);
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
+            Ok(None) if crate::clock::wall() < deadline => crate::clock::wall_sleep(Duration::from_millis(25)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();

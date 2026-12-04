@@ -306,6 +306,11 @@ pub fn serve_with(
                     .max(Duration::from_millis(1))
             }
         };
+        // On Windows shutdown on a cloned socket need not promptly wake
+        // an already blocked read. Poll at a bounded interval while keeping
+        // the original handshake/idle/keepalive deadlines.
+        #[cfg(windows)]
+        let wait = wait.min(Duration::from_secs(1));
         let _ = stream.set_read_timeout(Some(wait));
 
         match stream.read(&mut chunk) {
@@ -337,6 +342,17 @@ pub fn serve_with(
                     io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                 ) =>
             {
+                #[cfg(windows)]
+                {
+                    match guard(wire) {
+                        Ok(w) if w.is_closed() => return ConnEnd::DispatchClosed,
+                        Err(end) => return end,
+                        _ => {}
+                    }
+                    if leash.is_some_and(|limit| crate::clock::wall_since(last_inbound) < limit) {
+                        continue;
+                    }
+                }
                 if leash.is_some() || last_inbound.elapsed() >= IDLE_TIMEOUT {
                     return ConnEnd::Idle;
                 }

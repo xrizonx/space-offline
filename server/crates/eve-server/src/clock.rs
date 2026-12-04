@@ -319,6 +319,11 @@ pub fn wall_since(earlier: Instant) -> Duration {
     GLOBAL.wall_since(earlier)
 }
 
+/// Wait on the real OS clock, not scaled game time (I/O retries and helpers).
+pub fn wall_sleep(duration: Duration) {
+    std::thread::sleep(duration);
+}
+
 /// Real-time `SystemTime::now()`, for seeds and ids.
 pub fn wall_system() -> SystemTime {
     GLOBAL.wall_system()

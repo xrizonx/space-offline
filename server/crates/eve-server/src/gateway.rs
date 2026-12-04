@@ -3314,8 +3314,11 @@ mod tests {
 
     /// Read frames until the server is quiet for 300 ms.
     fn drain_frames(s: &mut TcpStream) -> Vec<(u8, u8, u32, Vec<u8>)> {
-        s.set_read_timeout(Some(Duration::from_millis(300)))
-            .unwrap();
+        drain_frames_with_timeout(s, Duration::from_millis(300))
+    }
+
+    fn drain_frames_with_timeout(s: &mut TcpStream, timeout: Duration) -> Vec<(u8, u8, u32, Vec<u8>)> {
+        s.set_read_timeout(Some(timeout)).unwrap();
         let mut v = Vec::new();
         loop {
             let mut h = [0u8; 9];
@@ -3478,7 +3481,9 @@ mod tests {
             out.extend(plan_get(&body, id));
         }
         s.write_all(&out).unwrap();
-        let f = drain_frames(&mut s);
+        // Several large plans are serialized on the server; a 300 ms
+        // quiet interval is not proof it has finished on a slow CI host.
+        let f = drain_frames_with_timeout(&mut s, Duration::from_secs(3));
         assert!(
             f.iter()
                 .any(|x| x.0 == RST_STREAM && x.3 == ENHANCE_YOUR_CALM.to_be_bytes()),

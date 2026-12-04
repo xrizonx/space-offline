@@ -114,3 +114,18 @@ inheritance. Hosted preflight runs the real helper before any Rust build;
 selects only a successfully verified root for fixtures, launcher and smoke.
 No profile ACL changes, no permission bypass, no test skipped. Precise
 underlying parent refusal and successful native runtime remain unconfirmed.
+
+CI run 8 (47273397360): ACL preflight, four ACL tests, bot controls,
+release compilation, server lifecycle and real worker smoke passed.
+Full bot integration: 267 passed, 1 ignored; server lib 7167 passed,
+9 failed, 32 ignored; loopback 50 passed, 3 failed. Routine CI now runs
+only the targeted regressions, Python tests and all-target check; hard
+job budgets Linux 5 min and Windows 25 min. Explicit manual full run
+Windows 50 min, no automatic release qualification. A full suite may
+exceed that cap; run locally with --test --smoke --smoke-controls if so.
+No packaging from targeted receipts. Fix platform path assertion, clock
+seam and shared sweep test, gateway wait, deterministic per-pass partial
+writes, orderly client FIN and bounded Windows read polling. Keep original
+population pin and add independently observed MSVC exact-bit baseline;
+cross-platform generated coordinate equivalence not demonstrated. Native
+validation of these changes is pending.

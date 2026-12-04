@@ -576,3 +576,19 @@ passes, and never modifies the profile ACL. New control files are created
 with explicit owner and protected DACL, including on elevated hosts.
 The existing ACL/worker/complete workspace tests remain required. The
 native preflight and subsequent tests must confirm the correction.
+
+### Budgeted CI after run 8
+
+Routine pushes run --targeted (Python, audited registry, compiler check,
+focused server regressions and loopback tests only). Linux job capped at
+5 minutes, Windows job 25 minutes; no release ZIP or full qualification
+is claimed. Manual Actions workflow_dispatch with qualification=true
+runs the existing full gates, capped at 50 Windows minutes. If the full
+suite cannot fit the cap, run build.py --test --smoke --smoke-controls
+locally with the audited registry; package.py still requires all gates.
+Job caps limit runner time, not billing multipliers or queue time.
+Run 8 proved ACL and both native smokes and all active bot integration
+cases. The remaining 12 failures led to clock, path, gateway, socket
+fixture and shutdown changes; new Windows raw floating-point digest
+baseline records the observed MSVC result without changing the generator
+or Linux pin. Cross-platform world equality is not established.
