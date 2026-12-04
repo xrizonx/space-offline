@@ -45,7 +45,7 @@ def main():
         print("Run Prepare-Client.cmd to plan, prepare and verify your own offline copy, or use the launcher's Prepare content button for data only.")
         if not (ROOT / "out/content/MANIFEST.tsv").is_file():
             print("FIRST RUN: content manifest missing (expected for a fresh download).")
-        print("Use a disconnected host or VM; then run Launch.cmd.")
+        print("Network adapters may remain connected. Run Launch.cmd for local play; no client egress guarantee.")
         return 0
     except (OSError, ImportError, ValueError, KeyError, TypeError) as exc:
         print("Setup refused:", exc, file=sys.stderr)

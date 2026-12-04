@@ -158,7 +158,7 @@ def package(report_file, destination, development_preview=False):
                              "Native build receipt: out/windows-build/validated-build.json\n"
                              "Requires Python 3.11+ with tkinter; no client or extracted data included.\n"
                              "Read docs/guides/windows11.md before launching.\n"
-                             "Only use a trusted, physically disconnected Windows host/VM.\n"
+                             "Use a trusted Windows host/VM; network adapters may remain connected.\n"
                              "Passing build and smoke checks does not establish gameplay or isolation.\n"
                              "Noncommercial license and required notices: LICENSE.md, LICENSE-additions.md, NOTICE.\n")
         if receipt.source_state(ROOT) != state:

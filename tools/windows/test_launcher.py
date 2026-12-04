@@ -45,16 +45,20 @@ class LauncherTests(unittest.TestCase):
                     copy.assert_not_called()
         with mock.patch.object(launcher, "client_copy", return_value=Path("example path/tq-offline")):
             command = launcher.content_prepare_command("example path/tq-offline", True)
-        self.assertEqual(command[-3:], ["--client", str(Path("example path/tq-offline")), "--confirm-disconnected"])
+        self.assertEqual(command[-3:], ["--client", str(Path("example path/tq-offline")), "--confirm-closed"])
         self.assertIn("prepare_content.py", command[2])
 
-    def test_prepare_refuses_connected_host_before_extraction(self):
-        with mock.patch.object(launcher, "content_prepare_command", return_value=["fixture"]), \
-                mock.patch.object(launcher.isolation, "check", side_effect=launcher.isolation.IsolationError("connected")), \
-                mock.patch.object(launcher.subprocess, "run") as run:
-            with self.assertRaises(launcher.isolation.IsolationError):
+    def test_prepare_ignores_host_network_before_extraction(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with mock.patch.object(launcher, "ROOT", Path(temp)), \
+                    mock.patch.object(launcher, "content_prepare_command", return_value=["fixture"]), \
+                    mock.patch.object(launcher.isolation, "check", side_effect=AssertionError("network inventory")) as check, \
+                    mock.patch.object(launcher, "reachable", return_value=False), \
+                    mock.patch.object(launcher, "require_manifest"), \
+                    mock.patch.object(launcher.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
                 launcher.prepare_local_content("fixture", True)
-            run.assert_not_called()
+                check.assert_not_called()
+                run.assert_called_once()
 
     def test_credentials(self):
         self.assertEqual(launcher.login_token("Test Pilot", "example123"),
@@ -114,12 +118,13 @@ class LauncherTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 launcher.client_copy(root, root)
 
-    def test_verified_launch_refuses_failed_network_check(self):
+    def test_verified_launch_ignores_host_network_inventory(self):
         with mock.patch.object(launcher, "prepare_launch", return_value=(Path("test"), {})), \
-                mock.patch.object(launcher, "verify_bundle_sources"):
-            with mock.patch.object(launcher.isolation, "check", side_effect=launcher.isolation.IsolationError("offline required")):
-                with self.assertRaises(launcher.isolation.IsolationError):
-                    launcher.verified_launch("test")
+                mock.patch.object(launcher, "verify_bundle_sources"), \
+                mock.patch.object(launcher.listener, "owned", return_value=True), \
+                mock.patch.object(launcher.isolation, "check", side_effect=AssertionError("network inventory")) as check:
+            launcher.verified_launch("test", 123)
+            check.assert_not_called()
 
     def test_verified_launch_refuses_stale_client_resource_index(self):
         with mock.patch.object(launcher, "prepare_launch", return_value=(Path("test"), {})), \
@@ -144,15 +149,19 @@ class LauncherTests(unittest.TestCase):
             with mock.patch.object(launcher.isolation, "check", return_value=True) as check:
                 with mock.patch.object(launcher.time, "monotonic", return_value=123.0):
                     self.assertEqual(launcher.verified_launch("test"), (Path("test"), {}, 123.0))
-                check.assert_called_once_with()
+                check.assert_not_called()
         self.assertTrue(launcher.snapshot_fresh(123.0, 125.0))
         self.assertFalse(launcher.snapshot_fresh(123.0, 127.0))
         self.assertFalse(launcher.snapshot_fresh(123.0, 122.0))
 
     def test_monitor_fails_closed(self):
-        for exc in (launcher.isolation.IsolationError("connected"), OSError("query failed")):
-            with mock.patch.object(launcher.isolation, "check", side_effect=exc):
-                self.assertFalse(launcher.monitor_network())
+        for exc in (OSError("query failed"), RuntimeError("listener unavailable")):
+            with mock.patch.object(launcher.listener, "owned", side_effect=exc):
+                self.assertFalse(launcher.monitor_local_listener(123))
+        for owned in (True, False):
+            with mock.patch.object(launcher.listener, "owned", return_value=owned) as check:
+                self.assertEqual(launcher.monitor_local_listener(123), owned)
+                check.assert_called_once_with(launcher.PORT, 123)
 
     def test_client_args_preserve_spaces(self):
         args = launcher.client_args(Path("test folder"), {"args": ["/noCrashReportUpload"]},

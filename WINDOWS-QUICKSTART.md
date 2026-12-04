@@ -23,9 +23,10 @@ Never use the live tq folder, a junction, or a hard-linked writable copy.
 Do not change the build number to make an unsupported client pass. The official
 launcher may not provide this older build. The preview contains no client.
 
-Close all clients, helpers and servers. Disconnect external networking physically
-or use a disconnected VM. This project is local-only; it has no Windows network
-jail. Do not reconnect until the client and every helper have closed.
+Close all clients, helpers and servers. Preparation does not require any network
+adapter, Internet connection or loopback inventory. LAN/WAN connections may remain
+active. The project is local-only, not a Windows network jail; connected-host play
+does not guarantee that proprietary client helpers cannot contact external services.
 
 Run Prepare-Client.cmd. Select Plan first, then Prepare and verify with explicit
 permission to modify only your separate copy. Keep the original backups. The
@@ -36,8 +37,8 @@ automatic network setup, automatic download or registry edits are intended.
 
 ## 3. Play
 Run Launch.cmd; select the same tq-offline copy. For a first account enable
-signup. Tick offline confirmation and Start server, then Play client after
-the protocol greeting. Use a unique offline-only password. The local client
+signup. Start server, then Play client after
+the protocol greeting. Play requires working local TCP at 127.0.0.1, but does not require WAN or IPv6. Use a unique offline-only password. The local client
 process arguments may expose that password to local process inspection.
 Close client, stop bots if running, stop server gracefully before closing.
 

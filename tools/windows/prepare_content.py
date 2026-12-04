@@ -21,15 +21,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client", type=Path, required=True)
     parser.add_argument("--check-only", action="store_true")
-    parser.add_argument("--confirm-disconnected", action="store_true",
-                        help="confirm all external networking is physically disconnected and all clients/helpers/servers are closed")
+    parser.add_argument("--confirm-closed", "--confirm-disconnected", dest="confirm_closed", action="store_true",
+                        help="confirm all client, helper and server processes are closed (legacy flag accepted)")
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("this entry point is for Windows")
-    if not args.confirm_disconnected:
-        parser.error("disconnect external networking and close all server/client processes first")
+    if not args.confirm_closed:
+        parser.error("close all server/client/helper processes first")
     try:
-        launcher.isolation.check()
         client = launcher.client_copy(args.client)
         launcher.refuse_linked_path(client / "resfileindex.txt")
         if not (client / "resfileindex.txt").is_file():
@@ -69,7 +68,6 @@ def main():
                     count = bytecode.unpack_archive(archive, stage)
                     if launcher.bundle_validation.digest(archive, "sha256") != before:
                         raise ValueError("Client archive changed while extracting; close the client and retry")
-                    launcher.isolation.check()
                     content.publish_bundle(str(stage), str(dest))
                 with tempfile.NamedTemporaryFile(mode="w", encoding="ascii", dir=out,
                                                  prefix=".pyc-source-", delete=False) as stream:
@@ -86,7 +84,6 @@ def main():
             launcher.verify_bundle(allow_preparing=True)
             launcher.verify_bundle_sources(client, allow_preparing=True)
             subprocess.run(command + ["--check"], cwd=launcher.ROOT, check=True)
-            launcher.isolation.check()
             pending.unlink(missing_ok=True)
         print("PASS: pinned local bundle and client-backed content checks")
         return 0

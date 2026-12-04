@@ -23,8 +23,8 @@ SETTINGS = ROOT / "var/windows/launcher-settings.json"
 ADMIN_PORT = 8090
 HOST = "127.0.0.1"
 PORT = 26000
-NETWORK_CHECK_INTERVAL = 10.0
-NETWORK_SNAPSHOT_MAX_AGE = 3.0
+LISTENER_CHECK_INTERVAL = 10.0
+LISTENER_SNAPSHOT_MAX_AGE = 3.0
 
 # -I removes the script directory from sys.path. Load this specific sibling.
 _guard_spec = importlib.util.spec_from_file_location(
@@ -175,7 +175,7 @@ def require_manifest(*, allow_preparing=False):
     manifest = BUNDLE / "MANIFEST.tsv"
     if not manifest.is_file():
         raise ValueError("Content has not been prepared. Select your separate tq-offline client, "
-                         "disconnect external networking, close all client/server processes, "
+                         "close all client/server processes, "
                          "and click Prepare content. The manifest is generated locally.")
     refuse_linked_path(manifest)
     return manifest
@@ -184,17 +184,16 @@ def require_manifest(*, allow_preparing=False):
 def content_prepare_command(selected, confirmed):
     """Build an operator-requested command, never patch or launch a client."""
     if not confirmed:
-        raise ValueError("Disconnect all external networking before preparing content.")
+        raise ValueError("Close all client, helper and server processes before preparing content.")
     if not selected.strip():
         raise ValueError("Select your separate tq-offline client folder first.")
     client = client_copy(selected)
     return [sys.executable, "-I", str(ROOT / "tools/windows/prepare_content.py"),
-            "--client", str(client), "--confirm-disconnected"]
+            "--client", str(client), "--confirm-closed"]
 
 
 def prepare_local_content(selected, confirmed):
     command = content_prepare_command(selected, confirmed)
-    isolation.check()
     if any(reachable(port) for port in (PORT, 5222, 8443, ADMIN_PORT)):
         raise ValueError("Stop all local server processes before preparing content.")
     logdir = ROOT / "logs/windows"
@@ -269,26 +268,24 @@ def prepare_launch(path):
 
 
 def verified_launch(path, server_pid=None):
-    """Read-only client verification, then ownership and fresh offline checks."""
+    """Read-only client verification and local listener ownership checks."""
     client, block = prepare_launch(path)
     verify_bundle_sources(client)
     if server_pid is not None and not listener.owned(PORT, server_pid):
         raise ValueError("Game port no longer belongs to the launched server.")
-    isolation.check()
     return client, block, time.monotonic()
 
 
 def snapshot_fresh(checked, now=None):
     if now is None:
         now = time.monotonic()
-    return 0 <= now - checked <= NETWORK_SNAPSHOT_MAX_AGE
+    return 0 <= now - checked <= LISTENER_SNAPSHOT_MAX_AGE
 
 
-def monitor_network():
-    """A failure (including any unexpected inventory error) is not a pass."""
+def monitor_local_listener(server_pid):
+    """Check only the owned local game listener, not host connectivity."""
     try:
-        isolation.check()
-        return True
+        return listener.owned(PORT, server_pid)
     except Exception:
         return False
 
@@ -338,7 +335,6 @@ def diagnostics(selected):
     check("Separate pinned client folder", lambda: client_copy(selected))
     if selected:
         check("Client patch and launch manifest (read-only)", lambda: prepare_launch(selected))
-    check("Disconnected IPv4/IPv6 host snapshot", isolation.check)
     for port in (PORT, 5222, 8443, ADMIN_PORT):
         checks.append(("BUSY  " if reachable(port) else "FREE  ") + f"Loopback TCP {port}")
     return "\n".join(checks)
@@ -362,7 +358,6 @@ def main():
     password = tk.StringVar()
     signup = tk.BooleanVar(value=False)
     dev = tk.BooleanVar(value=False)
-    isolated = tk.BooleanVar(value=False)
     status = tk.StringVar(value="Server stopped. Select your client and click Prepare content if this is the first run.")
     server = None
     client = None
@@ -377,8 +372,8 @@ def main():
     stopping = 0.0
     started = 0.0
     next_probe = 0.0
-    next_network_check = 0.0
-    isolation_fault = False
+    next_listener_check = 0.0
+    listener_fault = False
     results = queue.Queue()
 
     ttk.Label(frame, text="Space Offline", font=("Segoe UI", 20, "bold")).grid(sticky="w")
@@ -411,12 +406,9 @@ def main():
     signup_check.grid(sticky="w")
     dev_check = ttk.Checkbutton(frame, text="Experimental dev world, local dashboard and bot controls (separate save)", variable=dev)
     dev_check.grid(sticky="w")
-    ttk.Checkbutton(frame, text="This PC/VM is physically offline; all external networking is disconnected.",
-                    variable=isolated).grid(sticky="w", pady=(6, 0))
-    ttk.Label(frame, text="Network configuration is checked before and during play. "
-                         "This is not a network jail. Keep all networking disconnected until "
-                         "the client and every helper have exited.",
-              wraplength=650).grid(sticky="w")
+    ttk.Label(frame, text="LAN/WAN adapters may remain connected. Only the local game listener is checked. "
+                         "This is not a network jail; use separate client files and local-only credentials.",
+              wraplength=650).grid(sticky="w", pady=(6, 0))
     buttons = ttk.Frame(frame)
     buttons.grid(sticky="ew", pady=12)
 
@@ -458,21 +450,17 @@ def main():
         if busy or server is not None or bot is not None or client is not None:
             return
         selected = path.get()
-        if not isolated.get():
-            messagebox.showerror("Isolation required", "Disconnect external networking and tick the offline confirmation first.")
-            return
         if not selected.strip():
             messagebox.showerror("Client required", "Select your separate tq-offline client first.")
             return
         if not messagebox.askyesno("Prepare local content",
                 "Confirm every client, helper and server is closed. Extract and verify a full bundle "
-                "from your own pinned offline copy? Existing saves will not be changed. "
-                "Keep external networking disconnected throughout."):
+                "from your own pinned offline copy? Existing saves will not be changed."):
             return
         def prepared(logpath):
             status.set("Content prepared and verified. Start server when ready.")
             messagebox.showinfo("Content ready", "The local bundle passed verification.\nLog: " + str(logpath.relative_to(ROOT)))
-        status.set("Extracting and verifying content. Keep the machine disconnected; see logs/windows.")
+        status.set("Extracting and verifying local content; see logs/windows.")
         work(lambda: prepare_local_content(selected, True), prepared)
 
     def start():
@@ -508,10 +496,7 @@ def main():
             messagebox.showerror("Stop failed", "Could not write the stop file. Server left running.")
 
     def play():
-        if busy or not ready or server is None or client is not None or stopping or isolation_fault:
-            return
-        if not isolated.get():
-            messagebox.showerror("Isolation required", "Disconnect external networking before launching.")
+        if busy or not ready or server is None or client is not None or stopping or listener_fault:
             return
         try:
             token = login_token(user.get(), password.get())
@@ -521,13 +506,13 @@ def main():
         password.set("")
         selected = path.get()
         def launch_done(result):
-            nonlocal client, next_network_check
-            if (not isolated.get() or not ready or server is None or server.poll() is not None
-                    or stopping or isolation_fault):
-                raise ValueError("Server or isolation confirmation changed; launch cancelled.")
+            nonlocal client, next_listener_check
+            if (not ready or server is None or server.poll() is not None
+                    or stopping or listener_fault):
+                raise ValueError("Local server state changed; launch cancelled.")
             clientdir, block, checked = result
             if not snapshot_fresh(checked):
-                raise ValueError("Network preflight is stale; press Play again.")
+                raise ValueError("Local listener verification is stale; press Play again.")
             env = os.environ.copy()
             env.update(block["env"])
             try:
@@ -536,10 +521,10 @@ def main():
             except OSError:
                 # Never display a command line containing credentials.
                 raise ValueError("Client could not start.") from None
-            next_network_check = time.monotonic() + NETWORK_CHECK_INTERVAL
-            status.set("Client started on the disconnected host. Keep networking disconnected.")
+            next_listener_check = time.monotonic() + LISTENER_CHECK_INTERVAL
+            status.set("Client started against the local server.")
         server_pid = server.pid
-        status.set("Verifying offline client, resources and Windows networking...")
+        status.set("Verifying offline client, resources and local server ownership...")
         work(lambda: verified_launch(selected, server_pid), launch_done)
 
     def start_bots():
@@ -626,12 +611,11 @@ def main():
             ready = True
             status.set("Owned loopback server returned the expected game protocol greeting.")
 
-    def network_fault():
-        nonlocal isolation_fault
-        if isolation_fault:
+    def local_listener_fault():
+        nonlocal listener_fault
+        if listener_fault:
             return
-        isolation_fault = True
-        isolated.set(False)
+        listener_fault = True
         # This is only the directly launched process; never kill by name
         # or touch a live EVE install, other users' processes, or the server.
         if client is not None and client.poll() is None:
@@ -639,18 +623,17 @@ def main():
                 client.terminate()
             except OSError:
                 pass
-        status.set("Isolation check failed. Client launch locked for this session.")
-        messagebox.showerror("Isolation lost",
-                             "Keep this machine disconnected. The launcher requested termination "
-                             "of its own client only. Close any remaining client helpers manually. "
-                             "Do not reconnect while they are running. Stop the server normally.")
+        status.set("Local game listener ownership lost. Client launch locked for this session.")
+        messagebox.showerror("Local server unavailable",
+                             "The launcher requested termination of its own client only. "
+                             "Close remaining client helpers and stop the server normally.")
 
-    def network_done(ok):
-        if not ok or not isolated.get():
-            network_fault()
+    def local_listener_done(ok):
+        if not ok:
+            local_listener_fault()
 
     def refresh():
-        nonlocal server, client, bot, bot_stopfile, bot_stopping, ready, busy, stopping, stopfile, next_probe, next_network_check
+        nonlocal server, client, bot, bot_stopfile, bot_stopping, ready, busy, stopping, stopfile, next_probe, next_listener_check
         if bot is not None and bot.poll() is not None:
             code = bot.returncode
             bot = None
@@ -663,14 +646,15 @@ def main():
             status.set(f"Bot worker exited ({code}). Logs: logs/windows")
         if client is not None and client.poll() is not None:
             client = None
-            if not isolation_fault:
-                status.set("Client exited. Keep networking disconnected until all helpers exit.")
-        if client is not None and not isolation_fault:
-            if not isolated.get():
-                network_fault()
-            elif not busy and time.monotonic() >= next_network_check:
-                next_network_check = time.monotonic() + NETWORK_CHECK_INTERVAL
-                work(monitor_network, network_done)
+            if not listener_fault:
+                status.set("Client exited. Close any remaining client helpers.")
+        if client is not None and not listener_fault:
+            if server is None or server.poll() is not None:
+                local_listener_fault()
+            elif not busy and time.monotonic() >= next_listener_check:
+                next_listener_check = time.monotonic() + LISTENER_CHECK_INTERVAL
+                pid = server.pid
+                work(lambda: monitor_local_listener(pid), local_listener_done)
         if server is not None:
             code = server.poll()
             if code is not None:
@@ -722,15 +706,15 @@ def main():
         admin_button.configure(state="normal" if controls_ready else "disabled")
         control_button.configure(state="normal" if controls_ready else "disabled")
         stop_button.configure(state="normal" if server is not None and ready and not stopping and not busy and client is None and bot is None else "disabled")
-        play_button.configure(state="normal" if ready and isolated.get() and not isolation_fault and not stopping and not busy and client is None else "disabled")
+        play_button.configure(state="normal" if ready and not listener_fault and not stopping and not busy and client is None else "disabled")
         window.after(500, refresh)
 
     def close():
         if busy or client is not None or server is not None or bot is not None:
             messagebox.showinfo("Close", "Close the client, stop bots, stop the server cleanly, then close the launcher.")
         else:
-            if isolation_fault:
-                messagebox.showwarning("Isolation", "Keep networking disconnected until every client helper has exited.")
+            if listener_fault:
+                messagebox.showwarning("Local server", "Close any remaining client helpers before restarting.")
             window.destroy()
     window.protocol("WM_DELETE_WINDOW", close)
     refresh()

@@ -15,7 +15,7 @@ SPEC.loader.exec_module(launcher)
 
 def preflight(selected, confirmed):
     if not confirmed:
-        raise ValueError("Close all client/helpers/servers and disconnect external networking first")
+        raise ValueError("Close all client/helpers/servers before preparing")
     if not selected.strip():
         raise ValueError("Select your separate tq-offline client folder")
     client = launcher.client_copy(selected)
@@ -24,8 +24,7 @@ def preflight(selected, confirmed):
     for name in ("code.ccp", "resfileindex.txt"):
         if not (client / name).is_file():
             raise ValueError("Missing local client file: " + name)
-    print("Preflight: checking disconnected Windows network inventory", flush=True)
-    launcher.isolation.check()
+    print("Preflight: validating local client files and checking local server ports", flush=True)
     if any(launcher.reachable(port) for port in (26000, 5222, 8443, 8090)):
         raise ValueError("Stop every local game server before preparation")
     return client
@@ -88,7 +87,6 @@ def run_action(selected, action, confirmed, write_confirmed=False):
         verify_writable_copy(client)
 
     def run(command):
-        launcher.isolation.check()
         stage = command[3] if len(command) > 3 else "content"
         print("Setup stage:", stage, flush=True)
         try:
@@ -107,7 +105,6 @@ def run_action(selected, action, confirmed, write_confirmed=False):
         run(patch_command(client, "verify"))
         inspect_start_ini(client, prepared=True)
         run(launcher.content_prepare_command(str(client), True))
-        launcher.isolation.check()
         print("PASS: client and local content verified. Open Launch.cmd.")
     elif action == "verify":
         run(patch_command(client, "verify"))
@@ -116,14 +113,14 @@ def run_action(selected, action, confirmed, write_confirmed=False):
     else:
         run(patch_command(client, "revert"))
         print("Client restore finished. Prepare again before offline play.")
-    launcher.isolation.check()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", nargs="?", choices=("plan", "prepare", "verify", "restore"))
     parser.add_argument("--client")
-    parser.add_argument("--confirm-disconnected", action="store_true")
+    parser.add_argument("--confirm-closed", "--confirm-disconnected", dest="confirm_closed", action="store_true",
+                        help="confirm all client, helper and server processes are closed (legacy flag accepted)")
     parser.add_argument("--confirm-copy-write", action="store_true")
     args = parser.parse_args()
     if os.name != "nt":
@@ -134,7 +131,7 @@ def main():
             print("Use your own complete pinned client copy named tq-offline with sibling ResFiles.")
             print("Never select your live installation. Close all clients/helpers and servers.")
             client = input("Full tq-offline folder: ").strip().strip('"')
-            confirmed = input("External networking physically disconnected and processes closed? Type YES: ") == "YES"
+            confirmed = input("All client, helper and server processes closed? Type YES: ") == "YES"
             print("1 Plan (read-only) | 2 Prepare and verify | 3 Verify | 4 Restore")
             action = {"1": "plan", "2": "prepare", "3": "verify", "4": "restore"}.get(input("Action: ").strip())
             if action is None:
@@ -144,7 +141,7 @@ def main():
                 write_confirmed = input("Modify only this separate client copy using the existing backup-aware tool? Type YES: ") == "YES"
         else:
             client, action = args.client or "", args.action
-            confirmed, write_confirmed = args.confirm_disconnected, args.confirm_copy_write
+            confirmed, write_confirmed = args.confirm_closed, args.confirm_copy_write
         run_action(client, action, confirmed, write_confirmed)
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, EOFError) as exc:

@@ -98,6 +98,21 @@ class ClientSetupTests(unittest.TestCase):
                     setup.inspect_start_ini(client)
                 self.assertEqual(path.read_bytes(), stock + b"unknown=1\n")
 
+    def test_preflight_ignores_host_network_inventory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            client = Path(temp) / "tq-offline"
+            client.mkdir()
+            for name in ("code.ccp", "resfileindex.txt"):
+                (client / name).touch()
+            for state in ("connected WAN", "connected LAN", "no loopback", "inventory unavailable"):
+                with self.subTest(state=state), \
+                        mock.patch.object(setup.launcher, "client_copy", return_value=client), \
+                        mock.patch.object(setup.launcher, "reachable", return_value=False), \
+                        mock.patch.object(setup.launcher.isolation, "check",
+                                          side_effect=setup.launcher.isolation.IsolationError(state)) as check:
+                    self.assertEqual(setup.preflight(str(client), True), client)
+                    check.assert_not_called()
+
     def test_write_requires_explicit_confirmation(self):
         for action in ("prepare", "restore"):
             with mock.patch.object(setup, "preflight") as pre:
@@ -110,7 +125,7 @@ class ClientSetupTests(unittest.TestCase):
         with mock.patch.object(setup, "preflight", return_value=client), \
                 mock.patch.object(setup, "verify_writable_copy"), \
                 mock.patch.object(setup, "inspect_start_ini"), \
-                mock.patch.object(setup.launcher.isolation, "check"), \
+                mock.patch.object(setup.launcher.isolation, "check", side_effect=AssertionError("network inventory must not run")) as network_check, \
                 mock.patch.object(setup.launcher, "content_prepare_command", return_value=["content"]), \
                 mock.patch.object(setup.subprocess, "run") as run:
             setup.run_action(str(client), "prepare", True, True)
@@ -122,6 +137,7 @@ class ClientSetupTests(unittest.TestCase):
             with self.assertRaises(setup.subprocess.CalledProcessError):
                 setup.run_action(str(client), "prepare", True, True)
             self.assertEqual(run.call_count, 1)
+            network_check.assert_not_called()
 
 
 if __name__ == "__main__":

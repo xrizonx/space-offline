@@ -40,8 +40,7 @@ build and complete sibling ResFiles. The pinned build is currently 3720952
 (see tools/builds.tsv; check the table before preparing a client).
 No client files, extracted bundle or login credentials go into Git.
 
-Native extraction is experimental. With a fully disconnected machine and
-the client closed, the operator may run:
+Native extraction is experimental. With the client closed, regardless of adapter state, the operator may run:
 
     py -3 -I tools/content.py --client 'D:\EVE-offline\tq-offline' --resfiles 'D:\EVE-offline\ResFiles' --out out/content
     py -3 -I tools/content.py --client 'D:\EVE-offline\tq-offline' --resfiles 'D:\EVE-offline\ResFiles' --out out/content --check
@@ -76,13 +75,11 @@ play pass the server address to both patch commands:
     py -3 -I tools/eve_patch.py apply --client 'D:\EVE-offline\tq-offline' --server 127.0.0.1
     py -3 -I tools/eve_patch.py verify --client 'D:\EVE-offline\tq-offline' --server 127.0.0.1
 
-Do not patch the live installation. Prepare the copy and extract content with
-external networking disconnected. The GUI does not patch or copy client data.
-It currently requires the exact pinned client build, a verified full bundle,
-and human confirmation that all external networking is disconnected before
-Play, followed by a fresh operating-system network inventory check. The
-launcher rechecks while the directly launched client runs. No Windows jail
-has been implemented. Do not reconnect until the client and its helpers exit.
+Do not patch the live installation. The GUI does not patch or copy client data.
+Preparation is independent of host adapters and WAN availability. Play requires
+the exact pinned client, verified full bundle and ownership of the local game
+listener. The launcher rechecks that listener while its client runs. No Windows
+jail has been implemented; connected-host play is not egress containment.
 Use a trusted server only. The upstream server can execute client code.
 
 Start server checks the manifest and starts a loopback-only account world at
@@ -204,9 +201,9 @@ or after building:
 Only run these on a normal non-elevated Windows account with a protected
 local NTFS profile. Failure is a blocker; do not weaken ACLs to get a pass.
 
-## Disconnected Windows host preflight
+## Optional disconnected Windows host diagnostic
 
-The new read-only check uses built-in Windows PowerShell 5.1 networking
+This optional read-only diagnostic is not invoked by preparation or Play. It uses built-in Windows PowerShell 5.1 networking
 cmdlets, not Internet probes. Run on a physically disconnected PC or a
 dedicated Windows VM with no network adapter attached:
 
@@ -227,27 +224,14 @@ unimplemented and must not be inferred from this check.
 
 ### Launcher enforcement and remaining limits
 
-Play requires both the operator's physical-disconnection confirmation and
-a successful inventory completed within three seconds of launching. The
-GUI queries the inventory in a background worker every ten seconds while
-the launched client runs (the PowerShell query has a 15-second timeout).
-If a check fails, or the operator clears the confirmation, the launcher
-requests termination of only its own direct client process and refuses
-further Play for that GUI session. It does not kill the server, any other
-client by executable name, or external helpers. This is fault detection,
-not containment: there is a window between checks and helpers can outlive
-the direct client. Keep the PC physically disconnected, or run server and
-client inside a dedicated VM with no attached virtual NIC. Do not attach
-networking until the whole client environment has been shut down. A VM
-with host integration, redirected devices or other proxy channels requires
-separate review. A physically disconnected host is an operator prerequisite,
-not a property established by checking a box.
+Play checks the owned IPv4 local game listener before launching and periodically
+while its client runs. Host adapter state, routes, IPv6 availability and WAN
+connectivity are not prerequisites. An unavailable or foreign game listener
+still blocks Play. If ownership is lost, the launcher requests termination only
+of its own direct client, not unrelated helpers or the server. This is local
+endpoint validation, not containment. No guarantee is made about external
+traffic from the proprietary client or helpers.
 
-No firewall rule changes or admin actions are performed by this tool.
-A future connected-host Windows solution needs an independently verified
-default-deny boundary covering all client/helper processes, DNS and both
-IP families. Merely adding per-executable Windows Firewall rules or a dead
-HTTP proxy is insufficient. No LAN or connected-host option is enabled.
 
 ## Simplified audited dependency preparation
 
@@ -332,7 +316,7 @@ The GUI remembers the separate client folder only when Remember folder is
 pressed. The JSON under var/windows never stores account names, passwords,
 tokens, signup choices, dev mode or network confirmation. Diagnostics checks
 the binaries, core content sections and manifest, pinned client, patch
-verification, disconnected network snapshot and local TCP ports without
+verification and local TCP ports without
 launching a client. A free TCP port is not a readiness proof.
 
 The optional experimental dev checkbox selects var/windows/dev/world.dat
@@ -363,7 +347,7 @@ tokens, logs, client files, extracted data or dependency registry are
 included. The output is under out/windows-dist. Do not share modified builds
 without complete corresponding source and the original license and notices.
 Python with tkinter is still required for the launcher. The operator must
-prepare their own client and content on a disconnected host. The package
+prepare their own client and content; no network inventory is required. The package
 is a preview, not proof of gameplay or an equivalent of the Linux jail.
 
 ### Build and real worker validation
@@ -424,13 +408,13 @@ or missing-registry errors now mark the registry receipt step failed.
 ## First pinned-content preparation
 
 After building and manually preparing your own separate client copy,
-disconnect all networking and close all server/client/helper processes.
+close all server/client/helper processes. Network adapter state is irrelevant.
 Run the dedicated operator command:
 
-    py -3 -I tools/windows/prepare_content.py --client 'D:\EVE-offline\tq-offline' --confirm-disconnected
+    py -3 -I tools/windows/prepare_content.py --client 'D:\EVE-offline\tq-offline' --confirm-closed
 
 It uses the pinned build, full sections and sibling ResFiles, checks
-network configuration before and after, validates manifest paths,
+manifest paths,
 authored input hashes, recorded resource-index MD5s and the existing
 full client-backed content --check. Use --check-only to verify an existing
 bundle without extracting. It does not patch or launch anything. The
@@ -463,8 +447,8 @@ package or launch on a failed build. The GUI additionally verifies that
 its own server PID owns the loopback game listener (and dashboard
 listener in dev mode), rather than accepting another process's greeting.
 The game-port ownership is rechecked immediately before Play, alongside
-the content and offline snapshot checks. These checks are not an
-isolation boundary. No LAN or connected-host client mode is enabled.
+the content checks. These checks are not an isolation boundary. Connected-host
+local play is enabled, but the server still binds only to 127.0.0.1.
 
 First-build evidence available without a native environment: 14 selected
 synthetic Python tests passed on Linux using Git-blob-verified source
@@ -611,7 +595,7 @@ Build #10 passed 154 Python, 13 focused Rust and 53 loopback tests. Explicit --p
 
 A fresh preview intentionally has no out/content/MANIFEST.tsv. Select your own
 separate pinned tq-offline folder with sibling ResFiles, close every client,
-helper and server, disconnect external networking and tick the confirmation.
+helper and server, then confirm they are closed.
 Click Prepare content; the launcher invokes prepare_content.py in a background
 worker, writes a local logs/windows/content-*.log and reports success only after
 full extraction and verification. Start server remains blocked on missing or
@@ -627,9 +611,8 @@ build 3720952 (V24.02) lawfully yourself with the complete resource cache. Make 
 separate ordinary copy named tq-offline, outside the project (not a symlink,
 junction or hard-linked install). Keep ResFiles alongside it. The official
 launcher may have a newer unsupported build; do not alter start.ini to fake the
-pin. Use a normal Windows user, close all game clients/helpers and servers, and
-physically disconnect external networking. The Windows port is local-only, not
-an egress jail. Never reconnect while the offline client or helpers run.
+pin. Use a normal Windows user, close all game clients/helpers and servers, before preparing. The Windows port is local-only, not an egress jail.
+Host adapters may remain connected.
 
 From the extracted preview root run Prepare-Client.cmd. Select Plan first to
 inspect the existing build-specific tool's checks. Prepare and verify requires
@@ -645,9 +628,9 @@ Windows launcher does not set CACHEFOLDER. See patcher.md for details.
 
 Command-line alternative (PowerShell, from project root):
 
-    .\Prepare-Client.cmd plan --client 'F:\EVE-offline\tq-offline' --confirm-disconnected
-    .\Prepare-Client.cmd prepare --client 'F:\EVE-offline\tq-offline' --confirm-disconnected --confirm-copy-write
-    .\Prepare-Client.cmd verify --client 'F:\EVE-offline\tq-offline' --confirm-disconnected
+    .\Prepare-Client.cmd plan --client 'F:\EVE-offline\tq-offline' --confirm-closed
+    .\Prepare-Client.cmd prepare --client 'F:\EVE-offline\tq-offline' --confirm-closed --confirm-copy-write
+    .\Prepare-Client.cmd verify --client 'F:\EVE-offline\tq-offline' --confirm-closed
 
 Use Launch.cmd after PASS. Select the same offline folder, enable signup for
 first login and start the server. Read the extractor error if preparation stops;
@@ -672,4 +655,8 @@ has applied the manifest's settings. For build 3720952 the setting is
 main.cryptoPack=Placebo. Do not rewrite arbitrary INI files based on their build
 number alone: both the original and prepared SHA-256 values must match. Keep
 start.ini.eveoffline-orig. If the input hash is unknown, obtain the exact stock
-file. No network safety check is disabled and no live client is modified.
+file. The strict inventory remains available as an optional diagnostic; no live client is modified.
+
+### Connectivity-independent local preparation and play
+
+The current preview no longer enforces disconnected-host inventory checks. Earlier build-history references to mandatory disconnection describe older releases. `--confirm-closed` is the process-closure confirmation; `--confirm-disconnected` remains a compatibility alias. Plan, Prepare, Verify and Restore retain pinned hashes, backup-aware writes and local port conflict checks. A functioning IPv4 loopback listener is necessary for actual play, not file preparation. No external services are contacted by the preparation tool, and no client egress or account-ban guarantee is implied.
