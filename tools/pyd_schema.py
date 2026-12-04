@@ -233,6 +233,9 @@ try:
     import capstone
     import pefile
 except ImportError:  # pragma: no cover
+    if os.name == "nt":
+        sys.exit("pyd_schema: needs pefile and capstone; use the native Windows "
+                 "tools/windows/content_dependencies.py runner or the updated preview Setup.cmd.")
     sys.exit(
         "pyd_schema: needs pefile and capstone; run it in the analysis image:\n"
         "  tools/analysis.sh python3 tools/pyd_schema.py ..."

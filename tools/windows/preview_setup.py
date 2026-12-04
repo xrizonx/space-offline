@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 BIN = ROOT / "out/windows-build/x86_64-pc-windows-msvc/release"
@@ -39,6 +40,8 @@ def main():
             if digest != entry["sha256"] or path.stat().st_size != entry["size_bytes"]:
                 raise ValueError("Binary receipt mismatch: " + path.name)
         print("PASS: four executable hashes match the bundled receipt")
+        subprocess.run([sys.executable, "-I", str(ROOT / "tools/windows/content_dependencies.py"), "--probe"],
+                       cwd=ROOT, check=True)
         print("Build mode:", report.get("build_mode", "unknown"))
         print("Source:", report["source_before"]["revision"])
         print("Next: read WINDOWS-QUICKSTART.md and docs/guides/windows11.md.")
@@ -47,7 +50,7 @@ def main():
             print("FIRST RUN: content manifest missing (expected for a fresh download).")
         print("Network adapters may remain connected. Run Launch.cmd for local play; no client egress guarantee.")
         return 0
-    except (OSError, ImportError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ImportError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         print("Setup refused:", exc, file=sys.stderr)
         return 1
 

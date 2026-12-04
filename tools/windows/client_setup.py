@@ -108,6 +108,9 @@ def run_action(selected, action, confirmed, write_confirmed=False, cache_confirm
         for line in lines:
             print(line, flush=True)
     elif action == "prepare":
+        print("Setup stage: checking bundled native content dependencies", flush=True)
+        subprocess.run([sys.executable, "-I", str(launcher.ROOT / "tools/windows/content_dependencies.py"), "--probe"],
+                       cwd=launcher.ROOT, check=True)
         run(patch_command(client, "plan"))
         print("Setup stage: native Windows resource cache", flush=True)
         cachefolder.configure(client, cache_confirmed)

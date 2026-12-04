@@ -35,7 +35,10 @@ def main():
             raise ValueError("Client resource index missing")
         if any(launcher.reachable(port) for port in (26000, 5222, 8443, 8090)):
             raise ValueError("Local server-related port occupied; close all server/client processes")
-        command = [sys.executable, "-I", str(launcher.ROOT / "tools/content.py"),
+        runner = str(launcher.ROOT / "tools/windows/content_dependencies.py")
+        print("Preflight: verifying native content dependencies", flush=True)
+        subprocess.run([sys.executable, "-I", runner, "--probe"], cwd=launcher.ROOT, check=True)
+        command = [sys.executable, "-I", runner,
                    "--client", str(client), "--resfiles", str(client.parent / "ResFiles"),
                    "--out", str(launcher.BUNDLE), "--build", launcher.pinned_build()]
         # Serialize the complete preparation (bytecode + content + checks).

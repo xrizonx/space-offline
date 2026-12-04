@@ -66,3 +66,7 @@ If bytecode extraction reports duplicate archive entries, the Windows tool selec
 ## Integrated launcher (recommended)
 
 Run Launch.cmd directly from a validated extracted preview. Browse to the separate tq-offline folder, enable new local accounts for the first login, and select **Setup & start server**. Approve the client-copy and shared resource-cache changes separately. The launcher shows bounded live setup/server logs and starts the server only after preparation and content validation pass. Enter a local account and password, then select Play client when the server is ready. For subsequent sessions use Start server; use Prepare / repair client, Plan, Verify, Restore or Rebuild content only for maintenance. The command-line tools remain supported. The package is a development preview, not a fully qualified release.
+
+## Native Python content dependencies
+
+The current preview bundles SHA-256-pinned pefile 2024.8.26 and capstone 5.0.9 Windows x64 wheels. Setup.cmd probes the real native DLL and content reader imports. Preparation uses an isolated temporary wheel tree and needs neither pip nor Internet access on the player PC. Use 64-bit Python 3.11+ with Tkinter; CI currently validates Python 3.13. Source-only maintainers can explicitly run `py -3 -I tools/windows/content_dependencies.py --download` to fetch the pinned wheels. No packages are installed globally. If a previous extraction failed, retry preparation and keep all original client backups and existing saves.

@@ -34,6 +34,9 @@ SPEC.loader.exec_module(receipt)
 LEASE_SPEC = importlib.util.spec_from_file_location("windows_build_lease", Path(__file__).with_name("build_lease.py"))
 lease = importlib.util.module_from_spec(LEASE_SPEC)
 LEASE_SPEC.loader.exec_module(lease)
+DEP_SPEC = importlib.util.spec_from_file_location("content_dependencies", Path(__file__).with_name("content_dependencies.py"))
+deps = importlib.util.module_from_spec(DEP_SPEC)
+DEP_SPEC.loader.exec_module(deps)
 
 
 def validate_report(report, state, binary_dir, development_preview=False):
@@ -74,7 +77,8 @@ def check_archive(archive, prefix, source_links=False):
     required = {prefix + name for name in ("LICENSE.md", "LICENSE-additions.md", "NOTICE",
                                           "goal.md", "tools/windows/Launch.cmd", "Launch.cmd", "Setup.cmd",
                                           "Prepare-Client.cmd", "tools/windows/client_setup.py", "tools/windows/cachefolder.py",
-                                          "tools/windows/prepare_bytecode.py",
+                                          "tools/windows/prepare_bytecode.py", "tools/windows/content_dependencies.py",
+                                          "tools/windows/content-requirements.txt",
                                           "tools/windows/prepare_content.py",
                                           "tools/windows/preview_setup.py",
                                           "tools/windows/launcher.py",
@@ -125,6 +129,7 @@ def package(report_file, destination, development_preview=False):
         staging = Path(temp) / "preview.zip"
         tracked = Path(temp) / "tracked.zip"
         source = Path(temp) / "complete-source.tar.gz"
+        wheels = deps.download_wheels(Path(temp) / "wheels")
         subprocess.run(["git", "archive", "--format=zip", "--prefix=" + prefix,
                         "--output=" + str(tracked), revision], cwd=ROOT, check=True)
         subprocess.run(["git", "archive", "--format=tar.gz", "--prefix=" + prefix,
@@ -146,6 +151,8 @@ def package(report_file, destination, development_preview=False):
             check_archive(archive, prefix)
             for name in REQUIRED:
                 archive.write(binary_dir / name, prefix + BIN_REL + "/" + name)
+            for wheel in wheels:
+                archive.write(wheel, prefix + "out/windows-deps/wheels/" + wheel.name)
             archive.writestr(prefix + "out/windows-build/validated-build.json",
                              json.dumps(report, indent=2, sort_keys=True) + "\n")
             archive.writestr(prefix + "WINDOWS-PREVIEW.txt",
@@ -156,7 +163,7 @@ def package(report_file, destination, development_preview=False):
                              "Run Setup.cmd, then follow docs/guides/windows11.md.\n"
                              "Source revision: " + revision + "\n"
                              "Native build receipt: out/windows-build/validated-build.json\n"
-                             "Requires Python 3.11+ with tkinter; no client or extracted data included.\n"
+                             "Requires 64-bit Python 3.11+ with tkinter; content dependencies bundled; no client data included.\n"
                              "Read docs/guides/windows11.md before launching.\n"
                              "Use a trusted Windows host/VM; network adapters may remain connected.\n"
                              "Passing build and smoke checks does not establish gameplay or isolation.\n"
@@ -167,6 +174,9 @@ def package(report_file, destination, development_preview=False):
         # Check archived bytes too, not merely the current files on disk.
         with zipfile.ZipFile(staging) as archive:
             import hashlib
+            for name, digest in deps.WHEELS.items():
+                if hashlib.sha256(archive.read(prefix + "out/windows-deps/wheels/" + name)).hexdigest() != digest:
+                    raise ValueError("Archived content dependency checksum mismatch: " + name)
             for entry in report["binaries"]:
                 h = hashlib.sha256()
                 with archive.open(prefix + BIN_REL + "/" + entry["name"]) as stream:

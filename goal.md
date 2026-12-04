@@ -163,3 +163,7 @@ preparation still require operator verification. Targeted CI only.
 - [ ] Verify integrated launcher manually on Windows with the pinned client, full content extraction, account creation, login and gameplay.
 - [ ] Full Windows workspace qualification and sustained real-client save/reload testing.
 - [ ] Standalone graphical launcher packaging and in-place upgrade UX; never overwrite existing worlds or client backups.
+
+- [x] Real Windows client validation: 126,919 resource rows passed; 13,150 unique bytecode members extracted, 21 duplicates handled. Stage 2 revealed missing native pefile/capstone.
+- [x] Source: hash-pinned native wheel bundle and isolated extractor, early dependency/reader smoke, extracted-package smoke, native diagnostic and synthetic regression tests.
+- [ ] Revalidate stage 2 and 3 with the actual client; verify Python 3.15 and live gameplay.
