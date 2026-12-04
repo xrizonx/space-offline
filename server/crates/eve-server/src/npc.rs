@@ -941,13 +941,18 @@ pub fn slim(n: &Npc) -> destiny::Slim {
         owner_id: n.kind.owner_corp_id,
         char_id: None,
         corp_id: Some(n.kind.owner_corp_id),
-        // Law ships are not generally hostile to neutral pilots. The law brain
-        // still selects its offender and applies crimewatch independently.
-        // Keep pirate thresholds unchanged and do not fake ownership.
-        response_thresholds: Some((
-            if n.law.is_some() { 0.0 } else { n.kind.hostile_threshold },
-            n.kind.friendly_threshold,
-        )),
+        // Client entitystandings uses standing <= hostile threshold (not <).
+        // A zero threshold therefore still marks a neutral pilot red. The
+        // ordinary standing range is -10..=10; use the out-of-range sentinels
+        // for law ships, and leave the client's threatAttackingMe override
+        // intact. The law brain and crimewatch still select the offender.
+        response_thresholds: Some(if n.law.is_some()
+            || n.kind.owner_corp_id == crate::concord::CONCORD_CORP
+        {
+            (-11.0, 11.0)
+        } else {
+            (n.kind.hostile_threshold, n.kind.friendly_threshold)
+        }),
     }
 }
 
@@ -2587,7 +2592,17 @@ mod tests {
         n.law = Some(Law { offender: ALICE });
         let s = slim(&n);
         assert_eq!(s.owner_id, n.kind.owner_corp_id);
-        assert_eq!(s.response_thresholds, Some((0.0, n.kind.friendly_threshold)));
+        assert_eq!(s.response_thresholds, Some((-11.0, 11.0)));
+        // Match the documented inclusive client comparison, including neutral
+        // standing and the extremes; actual attacks still set threatAttackingMe.
+        let (hostile, friendly) = s.response_thresholds.unwrap();
+        for standing in [-10.0, 0.0, 10.0] {
+            assert!(standing > hostile && standing < friendly);
+        }
+        let mut checkpoint = Npc::new(MIN_NPC_ID, &crate::concord::FIXTURE_OFFICER, SYSTEM);
+        assert_eq!(slim(&checkpoint).response_thresholds, Some((-11.0, 11.0)));
+        checkpoint.law = Some(crate::concord::STANDBY);
+        assert_eq!(slim(&checkpoint).response_thresholds, Some((-11.0, 11.0)));
         assert_eq!(n.law, Some(Law { offender: ALICE }));
         n.law = None;
         assert_eq!(slim(&n).response_thresholds, Some((RESPONSE_THRESHOLD, RESPONSE_THRESHOLD)));

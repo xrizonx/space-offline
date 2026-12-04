@@ -3048,6 +3048,7 @@ mod tests {
                     let n = reg.npcs().get(*id).expect("an npc");
                     assert_eq!(n.kind.owner_corp_id, CONCORD_CORP);
                     assert_eq!(n.law, Some(STANDBY));
+                    assert_eq!(crate::npc::slim(n).response_thresholds, Some((-11.0, 11.0)));
                     let at = reg.roster().get(*id).expect("placed").motion.position;
                     let d = crate::space_state::distance(at, [centre.expect("a gate"), 0.0, 0.0]);
                     let lo = GATE_RADIUS + CHECKPOINT_DISTANCE - CHECKPOINT_SPREAD;

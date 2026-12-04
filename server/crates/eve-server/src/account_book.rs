@@ -594,6 +594,40 @@ pub fn ensure_bot_accounts(
     Ok(made)
 }
 
+/// R1.0: provision one fresh normal-progression bot identity. Unlike the
+/// developer batch, never changes an existing account or grants GM rights,
+/// skills, ships, corporations, wealth or placement. The ordinary character
+/// creation path applies the configured starter rules. Not exposed to HTTP
+/// or the worker until production lifecycle and credentials are integrated.
+/// The returned random password is private: do not log or serialize it.
+pub fn provision_production_bot(reg: &mut Registry, name: &str) -> Result<(Row, String), String> {
+    if reg.config().dev {
+        return Err("production bot provisioning requires a normal world".to_owned());
+    }
+    check_name(name)?;
+    if find(reg.deltas_mut(), name).is_some()
+        || reg.config().characters.iter().any(|c| c.name.eq_ignore_ascii_case(name))
+    {
+        return Err("production bot name already exists".to_owned());
+    }
+    let next = rows(reg.deltas_mut())
+        .map(|r| r.user_id)
+        .max()
+        .unwrap_or(crate::accounts::FIRST_USER_ID - 1)
+        .checked_add(1)
+        .ok_or("account id space exhausted")?
+        .max(crate::accounts::FIRST_USER_ID);
+    let mut secret = [0u8; 16];
+    crate::accounts::urandom_fill(&mut secret).map_err(|e| e.to_string())?;
+    let password = hex(&secret);
+    let salt = urandom_salt().map_err(|e| e.to_string())?;
+    let mut row = Row::new(next, name, password.as_bytes(), BOT_ITERATIONS, salt);
+    row.bot = true;
+    reg.deltas_mut().put(KIND, row.key(), row.value());
+    reg.create_owned_character(row.user_id, name.to_owned());
+    Ok((row, password))
+}
+
 /// Whether `user_id` is a bot-marked account.
 pub fn is_bot_account(d: &Deltas, user_id: i64) -> bool {
     // A keyed lookup (the row key is the user id), not a parse of every row:
@@ -1118,6 +1152,34 @@ mod tests {
         assert!(matches!(err, Refused::SignupRefused(_)), "{err:?}");
         let b3 = Book::with_iterations(2).with_signup_limits(0, 0);
         try_login(&b3, &l, &w, "invsu-four", "pw-invented-5x").unwrap();
+    }
+
+    #[test]
+    fn production_bot_identity_is_player_only_and_never_reuses_accounts() {
+        let w = world();
+        let mut reg = w.write().unwrap();
+        let start = reg.config().rules.start_isk;
+        let (row, password) = provision_production_bot(&mut reg, "ProdFixtureOne").unwrap();
+        assert!(row.bot);
+        assert_eq!(row.role, Role::Player);
+        assert!(row.verify(password.as_bytes()));
+        assert_eq!(password.len(), 32);
+        let c = reg.config().characters.iter()
+            .find(|c| c.owner_user_id == Some(row.user_id)).unwrap();
+        assert!(c.is_bot);
+        assert_eq!(c.balance, start);
+        let id = c.character_id;
+        assert!(provision_production_bot(&mut reg, "prodfixtureone").is_err());
+        assert_eq!(find(reg.deltas_mut(), "ProdFixtureOne"), Some(row.clone()));
+        let snap = reg.to_snapshot();
+        let mut restored = Registry::new(crate::model::SandboxConfig::default());
+        restored.apply_snapshot(snap);
+        assert_eq!(find(restored.deltas_mut(), "ProdFixtureOne"), Some(row));
+        assert!(restored.character(id).unwrap().is_bot);
+        let mut dev = Registry::new(crate::model::SandboxConfig {
+            dev: true, ..Default::default()
+        });
+        assert!(provision_production_bot(&mut dev, "ProdFixtureTwo").is_err());
     }
 
     /// F2: bot accounts do not count toward the human cap.
