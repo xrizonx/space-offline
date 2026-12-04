@@ -197,6 +197,13 @@ def server_args(stopfile, signup, dev=False, control=None):
     return args
 
 
+def can_stop_server(server, stopfile, stopping, busy, client, bot):
+    # A failed or slow readiness probe must not trap a running server.
+    # The stop marker is honored once initialization reaches its stop loop.
+    return (server is not None and server.poll() is None and stopfile is not None
+            and not stopping and not busy and client is None and bot is None)
+
+
 def bot_args(control, stopfile):
     return [str(BIN / "eve-bots.exe"), "--connect", f"{HOST}:{PORT}",
             "--content", str(BUNDLE), "--control", str(control),
@@ -471,6 +478,8 @@ def main():
     status = tk.StringVar(value="First run: select your offline client, then choose Setup & start server.")
     state_text = tk.StringVar(value="Server: stopped | Client: closed")
     live_log = None
+    server_log = None
+    bot_log = None
     shown_log = ""
     server = None
     client = None
@@ -540,7 +549,7 @@ def main():
         threading.Thread(target=worker, daemon=True).start()
 
     def start_done(options):
-        nonlocal server, stopfile, ready, started, stopping, next_probe, active_dev, active_signup, control, live_log, listener_fault
+        nonlocal server, stopfile, ready, started, stopping, next_probe, active_dev, active_signup, control, live_log, server_log, listener_fault
         requested_dev, requested_signup, selected_control = options
         ports = (PORT, 5222, 8443, ADMIN_PORT) if requested_dev else (PORT, 5222, 8443)
         if any(reachable(port) for port in ports):
@@ -551,7 +560,7 @@ def main():
         logdir.mkdir(parents=True, exist_ok=True)
         runid = uuid.uuid4().hex
         stopfile = world.parent / ("launcher-" + runid + ".stop")
-        live_log = logdir / ("server-" + runid + ".log")
+        live_log = server_log = logdir / ("server-" + runid + ".log")
         with live_log.open("xb") as log:
             server = subprocess.Popen(server_args(stopfile, requested_signup, requested_dev, selected_control),
                                       cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
@@ -656,7 +665,7 @@ def main():
 
     def stop():
         nonlocal stopping
-        if server is None or not ready or stopping or client is not None or bot is not None or busy:
+        if not can_stop_server(server, stopfile, stopping, busy, client, bot):
             return
         try:
             stopfile.touch(exist_ok=False)
@@ -698,7 +707,7 @@ def main():
         work(lambda: verified_launch(selected, server_pid), launch_done)
 
     def start_bots():
-        nonlocal bot, bot_stopfile, bot_stopping
+        nonlocal bot, bot_stopfile, bot_stopping, bot_log, live_log
         if busy or not ready or stopping or not active_dev or control is None or bot is not None:
             return
         if not (BIN / "eve-bots.exe").is_file():
@@ -711,7 +720,8 @@ def main():
         runid = uuid.uuid4().hex
         bot_stopfile = DEV_WORLD.parent / ("bots-" + runid + ".stop")
         try:
-            with (ROOT / "logs/windows" / ("bots-" + runid + ".log")).open("xb") as log:
+            bot_log = ROOT / "logs/windows" / ("bots-" + runid + ".log")
+            with bot_log.open("xb") as log:
                 bot = subprocess.Popen(bot_args(control, bot_stopfile), cwd=ROOT,
                                        stdout=log, stderr=subprocess.STDOUT,
                                        creationflags=subprocess.CREATE_NO_WINDOW)
@@ -719,6 +729,7 @@ def main():
             messagebox.showerror("Bot worker", "Worker could not start.")
             return
         bot_stopping = False
+        live_log = bot_log
         status.set("Experimental bot worker started; use GM /bots or the dashboard to control it.")
 
     def stop_bots():
@@ -790,6 +801,15 @@ def main():
         except OSError as exc:
             messagebox.showerror("Logs", str(exc))
     ttk.Button(maintenance, text="Open logs", command=open_logs).pack(side="left")
+    log_switch = ttk.Frame(frame)
+    log_switch.grid(sticky="w")
+    def show_log(which):
+        nonlocal live_log
+        target = server_log if which == "server" else bot_log
+        if target is not None:
+            live_log = target
+    ttk.Button(log_switch, text="Server log", command=lambda: show_log("server")).pack(side="left", padx=(0, 6))
+    ttk.Button(log_switch, text="Bot worker log", command=lambda: show_log("bots")).pack(side="left")
     ttk.Label(frame, textvariable=state_text, font=("Segoe UI", 10, "bold")).grid(sticky="ew")
     ttk.Label(frame, textvariable=status, wraplength=820).grid(sticky="ew")
     log_frame = ttk.Frame(frame)
@@ -916,7 +936,7 @@ def main():
         bots_stop_button.configure(state="normal" if bot is not None and not bot_stopping else "disabled")
         admin_button.configure(state="normal" if controls_ready else "disabled")
         control_button.configure(state="normal" if controls_ready else "disabled")
-        stop_button.configure(state="normal" if server is not None and ready and not stopping and not busy and client is None and bot is None else "disabled")
+        stop_button.configure(state="normal" if can_stop_server(server, stopfile, stopping, busy, client, bot) else "disabled")
         play_button.configure(state="normal" if ready and not listener_fault and not stopping and not busy and client is None else "disabled")
         state_text.set("Server: " + ("stopped" if server is None else "saving" if stopping else "ready" if ready else "starting")
                        + " | Client: " + ("running" if client is not None else "closed")

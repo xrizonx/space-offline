@@ -277,5 +277,19 @@ class LauncherTests(unittest.TestCase):
                 self.assertEqual(run.call_count, 1)
 
 
+    def test_starting_server_can_be_stopped_without_readiness(self):
+        server = mock.Mock()
+        server.poll.return_value = None
+        stop = Path("fixture.stop")
+        self.assertTrue(launcher.can_stop_server(server, stop, False, False, None, None))
+        self.assertFalse(launcher.can_stop_server(server, stop, True, False, None, None))
+        self.assertFalse(launcher.can_stop_server(server, stop, False, True, None, None))
+        self.assertFalse(launcher.can_stop_server(server, stop, False, False, object(), None))
+        self.assertFalse(launcher.can_stop_server(server, stop, False, False, None, object()))
+        self.assertFalse(launcher.can_stop_server(server, None, False, False, None, None))
+        server.poll.return_value = 0
+        self.assertFalse(launcher.can_stop_server(server, stop, False, False, None, None))
+
+
 if __name__ == "__main__":
     unittest.main()
