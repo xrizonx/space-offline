@@ -633,8 +633,9 @@ def section_planets(ctx):
 
 def _same_bytes(ctx, relpath, tool, argv, keep=None):
     """Run an old tool's `main` into a temp file and compare it with the
-    bundle's file byte for byte. `keep(line)` filters the tool's data lines
-    for a `--systems` bundle."""
+    bundle's file byte for byte. Both paths must emit canonical UTF-8/LF on
+    every platform; do not normalize differences here. `keep(line)` filters
+    the tool's data lines for a `--systems` bundle."""
     with tempfile.TemporaryDirectory() as tmp:
         ref = os.path.join(tmp, "ref.tsv")
         rc = tool.main(argv + ctx.resolve_args() + ["--out", ref])

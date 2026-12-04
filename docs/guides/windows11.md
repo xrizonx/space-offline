@@ -676,3 +676,7 @@ The launcher now invokes the existing backup-aware client preparation subprocess
 ### Native content dependency bundle
 
 The native extractor uses pinned pefile 2024.8.26 and capstone 5.0.9 (Windows x64 wheel) rather than the Linux analysis image's capstone 5.0.1, avoiding its historical pkg_resources dependency. Packaging downloads hash-locked wheels from PyPI, checks their bytes inside the archive and includes the original wheel license metadata. Setup and Prepare run an isolated subprocess smoke that imports the readers, discovers content sections and tests native disassembly. Extraction runs through the same wheel runner, with no pip install or network requests on the player PC. The real client schema guard remains enabled. Python 3.15 and full client content extraction still require real-machine validation.
+
+### Canonical TSV verification on Windows
+
+Core standalone reference generators write UTF-8 with explicit LF, matching the full bundle writer. Final verification remains byte-for-byte, including manifest hashes. An older preview may generate valid LF bundle files but fail the final check because its reference outputs used CRLF. Update the preview and run full content preparation again; the extractor source hash changes and the old bundle must be regenerated, not manually edited. Keep the original client backups and saves.

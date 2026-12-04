@@ -276,7 +276,7 @@ def main(argv=None):
         d = os.path.dirname(os.path.abspath(a.out))
         if d and not os.path.isdir(d):
             os.makedirs(d)
-        with open(a.out, "w", encoding="utf-8") as fh:
+        with open(a.out, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
         sys.stderr.write("%d celestials in %d systems -> %s\n" % (n, len(sids), a.out))
     else:

@@ -475,7 +475,7 @@ def main(argv=None):
         for b in bad:
             print("typedata --check: " + b, file=sys.stderr)
         return 1 if bad else 0
-    with open(a.out, "w", encoding="utf-8") as f:
+    with open(a.out, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     print("typedata: %d ships, %d modules, %d charges, %d entities, %d skills, %d drones, "
           "%d commodities, %d asteroids, %d stations, %d materials, %d blueprints, "

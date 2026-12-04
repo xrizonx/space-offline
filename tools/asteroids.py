@@ -147,7 +147,7 @@ def main(argv=None):
         d = os.path.dirname(os.path.abspath(a.out))
         if d and not os.path.isdir(d):
             os.makedirs(d)
-        with open(a.out, "w", encoding="utf-8") as fh:
+        with open(a.out, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
         sys.stderr.write(
             "%d rocks in %d belts -> %s\n" % (sum(r[3] for r in rows), len(picked), a.out)

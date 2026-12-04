@@ -202,7 +202,7 @@ def main(argv=None):
     p.add_argument("--out", required=True)
     a = p.parse_args(argv)
     text, (pins, schematics, resources, items) = extract(a.client, a.resfiles)
-    with open(a.out, "w", encoding="utf-8") as f:
+    with open(a.out, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     print("pi_statics: %d pin types, %d schematics, %d planet types, %d item types -> %s"
           % (pins, schematics, resources, items, a.out), file=sys.stderr)

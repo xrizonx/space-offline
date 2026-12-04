@@ -528,6 +528,70 @@ class Encoding(unittest.TestCase):
         self.assertEqual(content.encode("a\tb\r\nc"), "a b  c")
 
 
+class CanonicalTsv(unittest.TestCase):
+    """Run the five real CLI writers with synthetic input, no client data."""
+    def test_core_writers_emit_identical_lf_on_every_os(self):
+        from pathlib import Path
+        text = "#id\tname\n1\tExample \u00e9\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, result in (
+                    ("typedata", (text, {}, 0)),
+                    ("skills", (text, 1)),
+                    ("pi_statics", (text, (1, 1, 1, 1)))):
+                with self.subTest(tool=name):
+                    tool = content._imp(name)
+                    out = root / (name + ".tsv")
+                    with mock.patch.object(tool, "extract", return_value=result):
+                        self.assertEqual(tool.main(["--out", str(out)]), 0)
+                    self.assertEqual(out.read_bytes(), text.encode("utf-8"))
+                    if name == "typedata":
+                        with mock.patch.object(tool, "extract", return_value=result), \
+                                mock.patch.object(tool, "problems", return_value=[]), \
+                                mock.patch.object(tool, "fighter_problems", return_value=[]), \
+                                mock.patch.object(tool, "usage_chance_problems", return_value=[]):
+                            self.assertEqual(tool.main(["--out", str(out), "--check"]), 0)
+
+            tool = content._imp("celestials")
+            out = root / "celestials.tsv"
+            client = mock.Mock()
+            client.load.return_value = {}
+            with mock.patch.object(tool.fsd, "Client", return_value=client), \
+                    mock.patch.object(tool, "type_radii", return_value={}), \
+                    mock.patch.object(tool, "gate_systems", return_value={}), \
+                    mock.patch.object(tool, "render", return_value=(text, 1)):
+                self.assertEqual(tool.main(["--all", "--out", str(out)]), 0)
+            self.assertEqual(out.read_bytes(), text.encode("utf-8"))
+
+            tool = content._imp("asteroids")
+            out = root / "asteroids.tsv"
+            with mock.patch.object(tool.fsd, "Client", return_value=client), \
+                    mock.patch.object(tool.dogma, "Dogma"), \
+                    mock.patch.object(tool, "radius_laws", return_value={}):
+                self.assertEqual(tool.main(["--all", "--out", str(out)]), 0)
+            self.assertEqual(out.read_bytes(),
+                             ("#" + "\t".join(tool.HEADER) + "\n").encode("utf-8"))
+
+    def test_verification_remains_byte_exact(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bundle.tsv"
+            path.write_bytes(b"#id\n1\n")
+            ctx = mock.Mock()
+            ctx.resolve_args.return_value = []
+            ctx.path.return_value = str(path)
+            def write_ref(data):
+                def main(argv):
+                    Path(argv[-1]).write_bytes(data)
+                    return 0
+                return types.SimpleNamespace(__name__="fixture", main=main)
+            self.assertEqual(content._same_bytes(ctx, "bundle.tsv", write_ref(b"#id\n1\n"), []), [])
+            for changed in (b"#id\n2\n", b"#id\r\n1\r\n"):
+                with self.subTest(changed=changed):
+                    self.assertIn("differs", content._same_bytes(
+                        ctx, "bundle.tsv", write_ref(changed), [])[0])
+
+
 class Rocks(unittest.TestCase):
     def test_rocks_sort_by_system_then_belt_keeping_in_belt_order(self):
         # (belt_id, ordinal, type_id, count, system); in-belt order deliberately

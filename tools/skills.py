@@ -124,7 +124,7 @@ def main(argv=None):
     p.add_argument("--out", required=True)
     a = p.parse_args(argv)
     text, n = extract(a.client, a.resfiles)
-    with open(a.out, "w", encoding="utf-8") as f:
+    with open(a.out, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     print("skills: %d skills -> %s" % (n, a.out), file=sys.stderr)
     return 0
