@@ -24,6 +24,23 @@ use super::*;
 pub(crate) const SERVICES: &[&str] = &["agentMgr", "epicArcStatus"];
 
 pub(crate) fn dispatch(reg: &mut Registry, req: &Request<'_>) -> Result<PyValue, ServiceError> {
+    let started = std::time::Instant::now();
+    let result = dispatch_agent(reg, req);
+    // Keep a bounded set of first-seen calls/results for diagnosing a
+    // spinning Agency without flooding the server with per-agent replies.
+    static SEEN: std::sync::Mutex<Vec<(String, String, bool)>> = std::sync::Mutex::new(Vec::new());
+    if let Ok(mut seen) = SEEN.lock() {
+        let ok = result.is_ok();
+        if seen.len() < 64 && !seen.iter().any(|(s, m, o)| s == req.service && m == req.method && *o == ok) {
+            seen.push((req.service.to_owned(), req.method.to_owned(), ok));
+            crate::outln!("[agents] {}.{} {} in {} ms", req.service, req.method,
+                if ok { "answered" } else { "unanswered" }, started.elapsed().as_millis());
+        }
+    }
+    result
+}
+
+fn dispatch_agent(reg: &mut Registry, req: &Request<'_>) -> Result<PyValue, ServiceError> {
     match req.service {
         // Epic-arc availability per agent, called once per agent in the
         // station from the lobby's Agents tab (`dockedUI/agents:295`) and
@@ -187,12 +204,15 @@ pub(crate) fn dispatch(reg: &mut Registry, req: &Request<'_>) -> Result<PyValue,
             "GetAgents" => {
                 let c = req.actor.and_then(|id| reg.character(id));
                 let pool = reg.content().try_get::<crate::mission_pool::Table>();
+                static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if !REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 if let Some(t) = pool {
                     let count = t.agents().count();
                     let located = t.agents().filter(|a| a.station.is_some() && a.system.is_some()).count();
                     crate::outln!("[agents] GetAgents: {count} pool rows, {located} with station and system");
                 } else {
                     crate::outln!("[agents] GetAgents: no mission pool installed");
+                }
                 }
                 Ok(agent_rowset(
                     pool,

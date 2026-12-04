@@ -241,3 +241,11 @@ preparation still require operator verification. Targeted CI only.
 - [x] Source: bounded production dashboard relay accepts spawn GROUP (one neutral miner), list, pause/resume/despawn; player-only accounts, closed worker without dev setup, 20 persistent identity cap, no destructive despawn. Preview does not restore/reuse identities or recover failed relays; account may remain after failure. CI and actual spawn test pending.
 
 - [x] Added native production worker authentication/list/cooperative-stop smoke to CI (no actual bot spawn in synthetic world; real content test pending). Latest CI must pass before use.
+
+### R1.0 follow-up after build #35 (47410319069)
+
+- [x] #35 CI passed; operator confirms first new human admin works. Agency Security Agents remains stuck on loading; reported dev spawn controls locked and production names not reusable.
+- [x] Source: summarize routine loopback close/reset/abort (10053/10054) at most once per minute, retain all protocol/timeout/remote errors. Focused tests.
+- [x] Source: separate developer and production spawn forms with explicit authenticated server mode; dev fields include skills, count, role, side, ship, system. Production restart is explicit after despawn/offline, reuses eligible bot identity and rotates random password; cap applies only to new identities. No automatic roster restore or guarantee of recovery if worker still holds group; no human or GM reuse.
+- [x] Source: bounded first-call/answer diagnostics for agentMgr and epicArcStatus, avoid repeated catalogue count logs. No confirmed Agency fix: need fresh server log around click including UNANSWERED and agent calls, plus client exception if available. Preserve known wire shapes; do not invent unsupported responses.
+- [ ] New CI and actual developer controls, restart and Agency retest; investigate other subsystems from real logs. R1.0 not complete.

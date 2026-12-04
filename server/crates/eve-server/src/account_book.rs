@@ -635,6 +635,37 @@ pub fn provision_production_bot(reg: &mut Registry, name: &str) -> Result<(Row, 
     Ok((row, password))
 }
 
+/// Reuse an explicitly selected stopped bot without recreating its pilot.
+/// Only a normal player bot with the generated-bot hash cost and exactly
+/// one matching owned bot character is eligible. No human or GM promotion,
+/// no asset changes, and no reuse while any session is still connected.
+pub fn reuse_production_bot(reg: &mut Registry, name: &str) -> Result<(Row, String), String> {
+    if reg.config().dev {
+        return Err("production bot reuse requires a normal world".to_owned());
+    }
+    let old = find(reg.deltas(), name).ok_or("no existing bot account")?;
+    if !old.bot || old.role != Role::Player || old.iterations != BOT_ITERATIONS {
+        return Err("existing account is not an eligible production bot".to_owned());
+    }
+    if !reg.sessions().of_user(old.user_id).is_empty() {
+        return Err("bot is still connected; despawn and wait before restarting".to_owned());
+    }
+    let owned: Vec<_> = reg.config().characters.iter()
+        .filter(|c| c.owner_user_id == Some(old.user_id)).collect();
+    if owned.len() != 1 || !owned[0].is_bot || !owned[0].name.eq_ignore_ascii_case(name) {
+        return Err("existing bot ownership does not match the requested group".to_owned());
+    }
+    let mut secret = [0u8; 16];
+    crate::accounts::urandom_fill(&mut secret).map_err(|e| e.to_string())?;
+    let password = hex(&secret);
+    let mut row = Row::new(old.user_id, &old.username, password.as_bytes(),
+        BOT_ITERATIONS, urandom_salt().map_err(|e| e.to_string())?);
+    row.created = old.created;
+    row.bot = true;
+    reg.deltas_mut().put(KIND, row.key(), row.value());
+    Ok((row, password))
+}
+
 /// Whether `user_id` is a bot-marked account.
 pub fn is_bot_account(d: &Deltas, user_id: i64) -> bool {
     // A keyed lookup (the row key is the user id), not a parse of every row:
@@ -1195,6 +1226,25 @@ mod tests {
             dev: true, ..Default::default()
         });
         assert!(provision_production_bot(&mut dev, "ProdFixtureTwo").is_err());
+    }
+
+    #[test]
+    fn reuse_production_bot_preserves_character_and_rotates_secret() {
+        let w = world();
+        let mut reg = w.write().unwrap();
+        let (row, old) = provision_production_bot(&mut reg, "ReuseFixture1").unwrap();
+        let c = reg.config().characters.iter().find(|c| c.owner_user_id == Some(row.user_id)).unwrap();
+        let id = c.character_id;
+        let balance = c.balance;
+        let (again, new) = reuse_production_bot(&mut reg, "ReuseFixture1").unwrap();
+        assert_eq!(again.user_id, row.user_id);
+        assert_eq!(again.created, row.created);
+        assert_ne!(new, old);
+        assert!(!again.verify(old.as_bytes()));
+        assert!(again.verify(new.as_bytes()));
+        assert_eq!(reg.character(id).unwrap().balance, balance);
+        assert_eq!(bot_accounts(reg.deltas()).len(), 1);
+        assert!(reuse_production_bot(&mut reg, "MissingFixture").is_err());
     }
 
     /// F2: bot accounts do not count toward the human cap.

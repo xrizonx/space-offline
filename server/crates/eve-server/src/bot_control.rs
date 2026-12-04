@@ -605,7 +605,7 @@ pub(crate) fn production_words(words: &[String]) -> bool {
         && s.bytes().all(|c| c.is_ascii_alphabetic());
     match words {
         [verb] if verb == "list" => true,
-        [verb, group] if matches!(verb.as_str(), "spawn" | "despawn" | "pause" | "resume") =>
+        [verb, group] if matches!(verb.as_str(), "spawn" | "restart" | "despawn" | "pause" | "resume") =>
             plain(group) && !group.eq_ignore_ascii_case("all"),
         _ => false,
     }
@@ -619,14 +619,18 @@ pub(crate) fn production_relay(reg: &mut Registry, words: &[String]) -> Result<D
     if !link.peer.try_lock().map(|p| p.is_some()).unwrap_or(false) {
         return Err("start the production bot worker first, or retry after its current action".to_owned());
     }
-    let wire = if words[0] == "spawn" {
-        if crate::account_book::bot_accounts(reg.deltas()).len() >= 20 {
+    let wire = if matches!(words[0].as_str(), "spawn" | "restart") {
+        if words[0] == "spawn" && crate::account_book::bot_accounts(reg.deltas()).len() >= 20 {
             return Err("production preview limit: 20 persistent bot accounts".to_owned());
         }
         let group = &words[1];
         let name = format!("{group}1");
-        let (_, password) = crate::account_book::provision_production_bot(reg, &name)?;
-        format!("spawn {group} neutral mine 1 role - {TOKENS_KEY}{name}:{password}")
+        let (row, password) = if words[0] == "restart" {
+            crate::account_book::reuse_production_bot(reg, &name)?
+        } else {
+            crate::account_book::provision_production_bot(reg, &name)?
+        };
+        format!("spawn {group} neutral mine 1 role - {TOKENS_KEY}{}:{password}", row.username)
     } else {
         words.join(" ")
     };

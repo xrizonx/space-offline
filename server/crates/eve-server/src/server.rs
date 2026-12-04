@@ -20,6 +20,53 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+/// Only routine local transport closures are summarized. Keep protocol,
+/// dispatch, timeout, truncated frame, and non-loopback errors visible.
+fn routine_local_end(peer: SocketAddr, end: &ConnEnd) -> bool {
+    peer.ip().is_loopback() && match end {
+        ConnEnd::PeerClosed | ConnEnd::ClosedAfterGreeting => true,
+        ConnEnd::Io(e) => matches!(e.kind(),
+            io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionReset)
+            || matches!(e.raw_os_error(), Some(10053 | 10054)),
+        _ => false,
+    }
+}
+
+fn log_connection_end(id: u64, peer: SocketAddr, end: &ConnEnd) {
+    if !routine_local_end(peer, end) {
+        println!("[conn {id}] {peer} ended: {end}");
+        return;
+    }
+    // No timer thread, no per-peer state or extra disk writes. Emit one
+    // sample immediately, then at most once per minute on the next close.
+    static ROUTINE: Mutex<(Option<Instant>, u64)> = Mutex::new((None, 0));
+    if let Ok(mut state) = ROUTINE.lock() {
+        state.1 = state.1.saturating_add(1);
+        let now = Instant::now();
+        if state.0.is_none_or(|last| now.duration_since(last) >= Duration::from_secs(60)) {
+            println!("[conn] routine local disconnects since last report: {}; latest: {end}", state.1);
+            *state = (Some(now), 0);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn routine_local_disconnect_filter_keeps_real_errors() {
+    let local = "127.0.0.1:1234".parse().unwrap();
+    let remote = "192.0.2.1:1234".parse().unwrap();
+    for code in [10053, 10054] {
+        let end = ConnEnd::Io(io::Error::from_raw_os_error(code));
+        assert!(routine_local_end(local, &end));
+        assert!(!routine_local_end(remote, &end));
+    }
+    assert!(routine_local_end(local, &ConnEnd::ClosedAfterGreeting));
+    assert!(!routine_local_end(local, &ConnEnd::Truncated { buffered: 8 }));
+    assert!(!routine_local_end(local, &ConnEnd::Idle));
+    assert!(!routine_local_end(local, &ConnEnd::Dispatch("bad packet".into())));
+    assert!(!routine_local_end(local, &ConnEnd::Io(io::Error::new(io::ErrorKind::PermissionDenied, "file"))));
+}
+
 /// The host side of the jail's veth pair: the one non-loopback address a
 /// listener may use before accounts exist. [V] `tools/up.sh:37` (`HOST_IP`,
 /// default `10.137.0.1`), `eve-dns/src/main.rs:5`. [A] that nobody overrides
@@ -1137,7 +1184,7 @@ impl Server {
                         let _slot = slot;
                         let end =
                             serve_one(stream, peer, id, &config, &spec, &writers, &world, &gate);
-                        println!("[conn {id}] {peer} ended: {end}");
+                        log_connection_end(id, peer, &end);
                     });
                 // The closure, its stream and its slot are dropped with the
                 // error: the peer sees a close and the cap is not leaked.

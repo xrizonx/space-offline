@@ -179,14 +179,18 @@
       e.preventDefault();
       const f = e.target;
       // /bots spawn <group> <side> <role> <count> <skills> <ship> [system]
-      if (status && status.dev_bot_controls === false) {
-        act('bots', { words: 'spawn ' + val(f, 'group') });
-        return;
-      }
+      if (!status || status.mode !== 'developer' || status.dev_bot_controls !== true) return;
       const words = ['spawn', val(f, 'group'), val(f, 'side'), val(f, 'role'), val(f, 'count'),
-        'role', val(f, 'ship')];
+        val(f, 'skills'), val(f, 'ship')];
       if (val(f, 'system')) words.push(val(f, 'system'));
       act('bots', { words: words.join(' ') });
+    });
+    $('f-production-spawn').addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!status || status.mode !== 'production' || status.dev_bot_controls !== false) return;
+      const verb = e.submitter && e.submitter.value === 'restart' ? 'restart' : 'spawn';
+      if (verb === 'restart' && !confirm('Despawn the old group and wait until the pilot is offline first. Restart with a new private login, preserving its character and assets?')) return;
+      act('bots', { words: verb + ' ' + val(e.target, 'group') });
     });
     $('f-despawn').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -208,11 +212,15 @@
   function showStatus() {
     const s = status;
     if (!s) return;
-    const dev = s.dev_bot_controls === true;
-    for (const field of $('f-spawn').querySelectorAll('input, select')) {
-      field.disabled = !dev && field.name !== 'group';
-    }
-    const parts = [dev ? 'Developer world' : 'Production preview (one miner per new group, 20 accounts max)', 'up ' + fmtUptime(s.uptime_s)];
+    const dev = s.mode === 'developer' && s.dev_bot_controls === true;
+    const prod = s.mode === 'production' && s.dev_bot_controls === false;
+    $('f-spawn').style.display = dev ? '' : 'none';
+    $('f-production-spawn').style.display = prod ? '' : 'none';
+    $('f-production-spawn').hidden = !prod;
+    $('bot-mode').textContent = dev ? 'Developer: choose role, side, count, skills, ship and system.'
+      : prod ? 'Production: one normal miner per group, 20 saved identities maximum. Restart only after despawn.'
+      : 'Server mode not recognized. Update the server and refresh this page.';
+    const parts = [dev ? 'Developer world' : prod ? 'Production preview' : 'Unknown server mode', 'up ' + fmtUptime(s.uptime_s)];
     if (s.snapshot_age_s === null) parts.push('no snapshot yet');
     else parts.push(s.humans + ' humans, ' + s.bots + ' bots (' + s.in_space + ' in space, '
       + s.docked + ' docked) in ' + s.systems + ' systems, ' + s.npcs + ' NPCs');
