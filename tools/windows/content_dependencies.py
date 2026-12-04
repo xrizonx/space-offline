@@ -79,20 +79,39 @@ def unpack_wheel(path, destination):
 # -I -S prevents global site-packages and .pth execution; only the verified
 # wheel tree is added explicitly. The game client itself is never imported.
 WORKER = r"""
-import sys, os, runpy, importlib.util
+import sys, os, runpy, importlib.util, importlib.metadata
 from pathlib import Path
 site, script, *args = sys.argv[1:]
 sys.path.append(site)
 os.environ.pop("LIBCAPSTONE_PATH", None)
+# The wheel filename/hash and its distribution metadata establish the package
+# release. In particular Capstone's generated binding version may differ.
+expected = {"pefile": "2024.8.26", "capstone": "5.0.9"}
+installed = {d.metadata["Name"].lower(): d.version
+             for d in importlib.metadata.distributions(path=[site])}
+if installed != expected:
+    raise RuntimeError(f"Unexpected verified wheel metadata: {installed!r}; expected {expected!r}")
 import pefile, capstone
-if pefile.__version__ != "2024.8.26" or capstone.__version__ != "5.0.9":
-    raise RuntimeError("Unexpected content dependency version")
 if not all(Path(m.__file__).resolve().is_relative_to(Path(site).resolve())
            for m in (pefile, capstone)):
     raise RuntimeError("Dependency loaded from outside the verified wheel tree")
+print(f"Dependencies: distribution versions {installed}; "
+      f"module versions pefile={getattr(pefile, '__version__', 'unknown')}, "
+      f"capstone={getattr(capstone, '__version__', 'unknown')}", flush=True)
 engine = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
-if not list(engine.disasm(b"\x90", 0)):
-    raise RuntimeError("Capstone native DLL smoke failed")
+engine.detail = True
+instructions = list(engine.disasm(b"\x48\x89\xd8", 0))
+if (len(instructions) != 1 or instructions[0].mnemonic != "mov"
+        or instructions[0].size != 3
+        or len(instructions[0].operands) != 2):
+    raise RuntimeError("Capstone native DLL x86-64 detail smoke failed")
+# PE parser must be available, not just an importable module.
+try:
+    pefile.PE(data=b"invalid PE fixture", fast_load=True)
+except pefile.PEFormatError:
+    pass
+else:
+    raise RuntimeError("pefile invalid PE fixture was unexpectedly accepted")
 if args == ["--probe"]:
     spec = importlib.util.spec_from_file_location("content", script)
     module = importlib.util.module_from_spec(spec)
@@ -102,7 +121,7 @@ if args == ["--probe"]:
     for reader in module.READERS:
         module._imp(reader)
     sections = module.discover()
-    print(f"PASS: pefile {pefile.__version__}, capstone {capstone.__version__}, native disassembly, {len(sections)} content sections discovered", flush=True)
+    print(f"PASS: pefile {installed['pefile']}, capstone {installed['capstone']}, native disassembly and PE parser, {len(sections)} content sections discovered", flush=True)
 else:
     sys.argv = [script, *args]
     runpy.run_path(script, run_name="__main__")

@@ -80,9 +80,12 @@ jobs:
       - name: Verify native content dependencies before expensive compilation
         shell: pwsh
         run: |
-          python -I tools/windows/content_dependencies.py --download
+          New-Item -ItemType Directory -Force out/ci-logs | Out-Null
+          python -u -I tools/windows/test_content_dependencies.py 2>&1 | Tee-Object -FilePath out/ci-logs/dependency-tests.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -I tools/windows/content_dependencies.py --probe
+          python -u -I tools/windows/content_dependencies.py --download 2>&1 | Tee-Object -FilePath out/ci-logs/dependency-download.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -u -I tools/windows/content_dependencies.py --probe 2>&1 | Tee-Object -FilePath out/ci-logs/dependency-probe.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Extract audited registry and verify on Windows
         shell: pwsh
