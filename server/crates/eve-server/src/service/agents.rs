@@ -186,8 +186,16 @@ pub(crate) fn dispatch(reg: &mut Registry, req: &Request<'_>) -> Result<PyValue,
             // but no agent row has crossed the wire to confirm them.
             "GetAgents" => {
                 let c = req.actor.and_then(|id| reg.character(id));
+                let pool = reg.content().try_get::<crate::mission_pool::Table>();
+                if let Some(t) = pool {
+                    let count = t.agents().count();
+                    let located = t.agents().filter(|a| a.station.is_some() && a.system.is_some()).count();
+                    crate::outln!("[agents] GetAgents: {count} pool rows, {located} with station and system");
+                } else {
+                    crate::outln!("[agents] GetAgents: no mission pool installed");
+                }
                 Ok(agent_rowset(
-                    reg.content().try_get::<crate::mission_pool::Table>(),
+                    pool,
                     c.and_then(|c| c.station_id),
                     c.and_then(|c| c.solar_system_id),
                 ))

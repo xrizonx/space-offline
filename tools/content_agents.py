@@ -438,16 +438,16 @@ def check(ctx):
 
     # Every agent's station exists in universe/ (CP2's star/planet/moon stations).
     if ctx.systems is None:
-        stations = set()
-        with open(ctx.path("universe/celestials.tsv"), encoding="utf-8") as fh:
-            for ln in fh:
-                f = ln.split("\t")
-                if f[0] == "station":
-                    stations.add(int(f[1]))
+        stations = _station_systems_of_bundle(ctx)
         missing = sorted(a for a, r in agents.items() if r[6] and int(r[6]) not in stations)
         if missing:
             bad.append("agents/agents.tsv: %d agents' stations are not in "
                        "universe/celestials.tsv (first %d)" % (len(missing), missing[0]))
+        wrong_system = sorted(a for a, r in agents.items() if r[6] and int(r[6]) in stations
+                              and (not r[7] or int(r[7]) != stations[int(r[6])]))
+        if wrong_system:
+            bad.append("agents/agents.tsv: %d agents have missing or incorrect station systems (first %d)"
+                       % (len(wrong_system), wrong_system[0]))
         no_station = sum(1 for r in agents.values() if not r[6])
         no_faction = sum(1 for r in agents.values() if not r[5])
         if no_faction:

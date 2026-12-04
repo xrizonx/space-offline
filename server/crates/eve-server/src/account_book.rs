@@ -184,6 +184,7 @@ pub struct Book {
     signups: Mutex<Signups>,
     signups_per_hour: u32,
     max_accounts: usize,
+    first_local_admin: bool,
 }
 
 impl Default for Book {
@@ -202,7 +203,13 @@ impl Book {
             signups: Mutex::default(),
             signups_per_hour: SIGNUPS_PER_HOUR,
             max_accounts: MAX_ACCOUNTS,
+            first_local_admin: false,
         }
+    }
+
+    pub fn with_first_local_admin(mut self, enabled: bool) -> Self {
+        self.first_local_admin = enabled;
+        self
     }
 
     /// This book with its sign-up limits set; `0` is unlimited.
@@ -753,7 +760,8 @@ pub fn login(
             row
         }
         None if !listener.signup => return fail(Refused::NoSuchUser),
-        None => match sign_up(book, name, password, world, listener.bot_names, source, now) {
+        None => match sign_up(book, name, password, world, listener.bot_names, source, now,
+            listener.addr.ip().is_loopback() && peer.is_some_and(is_loopback_ip)) {
             Ok(row) => row,
             Err(why) => return fail(why),
         },
@@ -781,6 +789,7 @@ fn sign_up(
     bot_names: bool,
     source: Option<&str>,
     now: Instant,
+    local_peer: bool,
 ) -> Result<Row, Refused> {
     check_name(name).map_err(Refused::SignupRefused)?;
     check_password(name, password).map_err(Refused::SignupRefused)?;
@@ -824,6 +833,12 @@ fn sign_up(
         .max()
         .unwrap_or(crate::accounts::FIRST_USER_ID)
         .max(crate::accounts::FIRST_USER_ID);
+    // Under the write lock: simultaneous signups cannot both win.
+    if book.first_local_admin && local_peer && !bot_names && !w.config().dev
+        && !rows(w.deltas()).any(|r| !r.bot)
+    {
+        row.role = Role::Gm;
+    }
     w.deltas_mut().put(KIND, row.key(), row.value());
     // `botnames=on` (NAMES): a bot signs up as `hulka3` and its character is
     // a pool name; the account name stays the key every tool uses.
@@ -837,8 +852,8 @@ fn sign_up(
         book.record_signup(source, now);
     }
     crate::outln!(
-        "[accounts] signed up {name:?}: user {} (player), character {character_id} {character_name:?}",
-        row.user_id
+        "[accounts] signed up {name:?}: user {} ({}), character {character_id} {character_name:?}",
+        row.user_id, row.role.name()
     );
     Ok(row)
 }
@@ -1319,6 +1334,24 @@ mod tests {
     }
 
     #[test]
+    fn first_local_admin_is_opt_in_and_only_first_human() {
+        let w = world();
+        let b = Book::with_iterations(2).with_first_local_admin(true);
+        let l = listener(true, Ceiling::Gm);
+        let peer = Some("127.0.0.1".parse().unwrap());
+        let first = login(&b, &l, peer, Some(&token("First Owner", "fixture-pass-123")), &w).unwrap();
+        assert_eq!(first.role, Role::Gm);
+        let second = login(&b, &l, peer, Some(&token("Second Pilot", "fixture-pass-456")), &w).unwrap();
+        assert_eq!(second.role, Role::Player);
+        let remote_world = world();
+        let remote = login(&b, &l, Some("192.0.2.2".parse().unwrap()),
+            Some(&token("Remote Pilot", "fixture-pass-789")), &remote_world).unwrap();
+        assert_eq!(remote.role, Role::Player);
+        let later = login(&b, &l, peer, Some(&token("Later Owner", "fixture-pass-012")), &remote_world).unwrap();
+        assert_eq!(later.role, Role::Player);
+    }
+
+    #[test]
     fn signup_creates_a_player_with_one_character() {
         let (b, w) = (book(), world());
         let r = try_login(&b, &listener(true, Ceiling::Gm), &w, ANN, ANN_PW).unwrap();
@@ -1701,6 +1734,7 @@ mod tests {
             false,
             None,
             Instant::now(),
+            false,
         )
         .expect("sign-up");
         assert!(row.iterations > BOT_SPAWN_ITERATIONS);

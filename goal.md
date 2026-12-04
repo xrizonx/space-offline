@@ -231,3 +231,9 @@ preparation still require operator verification. Targeted CI only.
 - [x] Operator screenshot confirms CONCORD Police/SWAT still red after prior zero-threshold fix. Client protocol notes (`docs/re/npc-behaviors.md` §5.1) establish inclusive `standing <= hostile_response_threshold`: zero is hostile at neutral standing. Use (-11,+11) for law NPCs and CONCORD-owned ships; leave pirate data and actual attack notifications/crimewatch unchanged. Add direct and real checkpoint regressions. Real overview retest pending.
 - [x] Source: fresh production bot identity helper uses player role, random password, bot-marked world account and ordinary character creation, refuses dev worlds and existing account/character names. No dev grants; regression covers balance, role, collision, snapshot and dev refusal. Not connected to API or worker yet; no claim of live production bots.
 - [ ] Next R1.0: integrate durable credential delivery and normal-progression worker lifecycle, with authenticated bounded spawn requests, account ownership/collision handling, crash-safe roster and actual live qualification. Keep legacy dev spawn blocked on production. CI/real-machine checks pending.
+
+### R1.0 owner and Agency diagnostics
+
+- [x] Operator confirms CONCORD fixed; build #32 passed CI.
+- [x] Source: opt-in first-local-admin for normal local world, under signup write lock, actual loopback peer, no botnames, no existing promotion. Launcher enables on normal signup. Existing owner can use offline --grant. Web token remains separate.
+- [x] Agency investigation: GetAgents already implements required Rowset and bound replay methods. Add pool/located count log and station-system closure check. Exact cause of empty Agency not confirmed; inspect client exceptions and server method logs when opened. Content extractor changed; regenerate verified bundle if hash differs.

@@ -82,3 +82,7 @@ Local account creation is enabled by default in the launcher for the current loo
 3. Select Open dashboard (127.0.0.1:8090) and Open control directory. Paste the private admin.token into the dashboard login; do not share it. Use normal gameplay with Play client.
 4. Monitor pilots, systems and ticks, broadcast and save. The dashboard explicitly disables dev bot spawning in this mode. For experimental bots only, stop the normal world and start the separate Dev World, then Start bots. Never migrate dev saves into the normal world.
 5. Close the client, stop any dev worker, and stop the server normally. Normal and dev worlds have separate saves and private control directories. See goal.md for R1.1 production bot progression work.
+
+### First local administrator
+
+When normal-world signup is enabled, the launcher opts into first-local-admin. Only the first new human account on a normal world with an actual loopback peer becomes GM; later users remain players. Existing worlds are unchanged. To grant an existing trusted owner, stop all server/worker processes and use offline `eve-offline-server.exe --world <normal-world.dat> --grant <username> gm`. Do not tunnel initial signup. The browser still requires its separate private admin.token. Agency diagnostics log agent rows and station/system counts.

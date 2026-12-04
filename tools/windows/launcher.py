@@ -195,6 +195,8 @@ def server_args(stopfile, signup, dev=False, control=None):
             "--stop-file", str(stopfile), "--status", str(world.parent / "status.tsv")]
     if dev:
         args.append("--dev")
+    elif signup:
+        args.append("--first-local-admin")
     if control is not None:
         args += ["--bot-control", str(control), "--admin", f"{HOST}:{ADMIN_PORT}"]
     return args

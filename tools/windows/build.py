@@ -152,6 +152,7 @@ def native_build(args, out):
                     "npc::tests::law_slim_does_not_mark_neutral_pilots_as_pirate_targets",
                     "concord::tests::checkpoints_stand_at_every_gate_by_security",
                     "account_book::tests::production_bot_identity_is_player_only_and_never_reuses_accounts",
+                    "account_book::tests::first_local_admin_is_opt_in_and_only_first_human",
                     "clock_probe::tests::a_cancel_scan_is_counted_and_the_sweep_reads_its_delta",
                     "content::tests::the_flat_root_is_the_fallback_and_a_note_names_the_expected_file",
                     "game_clock::clock::tests::every_time_source_is_sanctioned",

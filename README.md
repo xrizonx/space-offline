@@ -340,3 +340,5 @@ share and run it for free, under the PolyForm Noncommercial License 1.0.0
 - Commits before the licence change of 2026-11-09 (the commit that adds
   `LICENSE-additions.md`) carry the No Money Share-Alike Licence 1.1 in their
   `LICENSE.md`; from that commit on, the terms above apply.
+
+The normal local launcher now opts into first-account GM on a fresh world when signup is enabled. Existing users are not promoted automatically; see Windows quickstart for offline grant and Agency diagnostics.

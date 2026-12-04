@@ -414,6 +414,7 @@ pub const CORE_FLAGS: &[&str] = &[
     "--client-build",
     "--world-accounts",
     "--signup",
+    "--first-local-admin",
     "--grant",
     "--mark-bot",
     "--new-token",
@@ -650,6 +651,7 @@ fn build(plan: &Assembled, args: Vec<String>) -> Result<Built, String> {
     let mut user_id_given = false;
     let mut new_token: Option<Vec<String>> = None;
     let mut world_accounts = false;
+    let mut first_local_admin = false;
     let mut signup_everywhere = false;
     let mut grant: Option<Vec<String>> = None;
     let mut mark_bot: Option<Vec<String>> = None;
@@ -707,6 +709,7 @@ fn build(plan: &Assembled, args: Vec<String>) -> Result<Built, String> {
             "--client-build" => hs.builds = handshake::Builds::parse(&value("--client-build")?)?,
             "--world-accounts" => world_accounts = true,
             "--signup" => signup_everywhere = true,
+            "--first-local-admin" => first_local_admin = true,
             "--grant" => {
                 grant = Some(args.by_ref().collect());
                 break;
@@ -884,6 +887,9 @@ fn build(plan: &Assembled, args: Vec<String>) -> Result<Built, String> {
     }
     // World accounts (ACC2): the world's rows, never beside the file or a
     // catch-all.
+    if first_local_admin && (!world_accounts || dev) {
+        return Err("--first-local-admin requires a normal --world-accounts world".to_owned());
+    }
     if world_accounts {
         let clash = [
             (accounts_file.is_some(), "--accounts"),
@@ -900,7 +906,8 @@ fn build(plan: &Assembled, args: Vec<String>) -> Result<Built, String> {
         );
         hs.accounts = Some(std::sync::Arc::new(crate::accounts::Accounts::in_world(
             crate::account_book::Book::default()
-                .with_signup_limits(signup_limits.0, signup_limits.1),
+                .with_signup_limits(signup_limits.0, signup_limits.1)
+                .with_first_local_admin(first_local_admin),
         )));
     }
     // Accounts mode: the file, never beside a catch-all (account-spec §4.1).
@@ -944,6 +951,9 @@ fn build(plan: &Assembled, args: Vec<String>) -> Result<Built, String> {
         for l in &mut config.listeners {
             l.signup = true;
         }
+    }
+    if first_local_admin && config.listeners.iter().any(|l| !l.addr.ip().is_loopback()) {
+        return Err("--first-local-admin requires all game listeners on loopback (do not tunnel signup)".to_owned());
     }
     // **Fail closed, first**: before the content loads, so a refused
     // listener costs no wait. `Server::bind` checks again.
