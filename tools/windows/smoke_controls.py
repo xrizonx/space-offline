@@ -19,15 +19,15 @@ import smoke
 ROOT = smoke.ROOT
 
 
-def request(address, token=None):
+def request(address, token=None, *, detail=False):
     host, port = address.split(":")
     conn = http.client.HTTPConnection(host, int(port), timeout=5)
     try:
         headers = {} if token is None else {"X-Admin-Token": token}
         conn.request("GET", "/api/status", headers=headers)
         response = conn.getresponse()
-        response.read()
-        return response.status
+        body = response.read(65536)
+        return (response.status, json.loads(body)) if detail else response.status
     finally:
         conn.close()
 
@@ -107,6 +107,7 @@ def main():
     parser.add_argument("--binary", type=Path, default=smoke.DEFAULT_BIN)
     parser.add_argument("--bots-binary", type=Path, help="defaults to eve-bots.exe beside the server")
     parser.add_argument("--content", type=Path)
+    parser.add_argument("--production", action="store_true", help="normal-world admin smoke; no dev worker")
     parser.add_argument("--timeout", type=int, default=120)
     args = parser.parse_args()
     if os.name != "nt":
@@ -130,7 +131,7 @@ def main():
     admin = smoke.local_address()
     while admin == game:
         admin = smoke.local_address()
-    cmd = [str(binary), "--dev", "--world", str(world), "--world-accounts",
+    cmd = [str(binary), *( [] if args.production else ["--dev"]), "--world", str(world), "--world-accounts",
            "--bind", game + ",signup=off", "--stop-file", str(stop),
            "--status", str(run / "status.tsv"), "--authored", str(ROOT / "content"),
            "--bot-control", str(control), "--admin", admin]
@@ -156,12 +157,32 @@ def main():
             require(bot_hello(addr, "invalid-test-token") == b"NO", "Bot link must refuse invalid token")
             require(bot_hello(addr, bot_token) == b"OK", "Bot link must accept its private token")
             print("PASS: authenticated bot-control greeting")
-            exercise_worker(worker_binary, game, admin, token, control, run, args.timeout,
-                            bundle if args.content else None)
+            _, state = request(admin, token, detail=True)
+            require(state.get("mode") == ("production" if args.production else "developer"),
+                    "Dashboard world mode mismatch")
+            require(state.get("dev_bot_controls") is (not args.production), "Bot capability mismatch")
+            if args.production:
+                host, port = admin.split(":")
+                conn = http.client.HTTPConnection(host, int(port), timeout=15)
+                try:
+                    headers = {"X-Admin-Token": token, "Content-Type": "application/json"}
+                    conn.request("POST", "/api/action/bots",
+                                 body=json.dumps({"words": "spawn Fixture red mine 1 all5 Hulk"}),
+                                 headers=headers)
+                    response = conn.getresponse()
+                    response.read()
+                    require(response.status == 409, "Production dev bot command must refuse")
+                finally:
+                    conn.close()
+                require(not Path(str(world) + ".dev").exists(), "Production must not create dev marker")
+                print("PASS: normal world dashboard and developer bot command refusal")
+            else:
+                exercise_worker(worker_binary, game, admin, token, control, run, args.timeout,
+                                bundle if args.content else None)
             second_addr = smoke.local_address()
             while second_addr in (game, admin):
                 second_addr = smoke.local_address()
-            second = [str(binary), "--dev", "--world", str(run / "second.dat"),
+            second = [str(binary), *([] if args.production else ["--dev"]), "--world", str(run / "second.dat"),
                       "--world-accounts", "--bind", second_addr + ",signup=off",
                       "--stop-file", str(run / "second.stop"),
                       "--status", str(run / "second-status.tsv"),

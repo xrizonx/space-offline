@@ -845,7 +845,7 @@ impl Server {
                 ));
             };
             let map = crate::admin_web::MapData::from_registry(&registry);
-            let shared = crate::admin_web::Shared::open(addr, dir, &map)?;
+            let shared = crate::admin_web::Shared::open_with_mode(addr, dir, &map, config.dev)?;
             println!(
                 "[admin] web on http://{addr}/ ({} systems, {} gate links; token in {})",
                 map.systems.len(),

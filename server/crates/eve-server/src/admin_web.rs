@@ -259,6 +259,7 @@ const STAGES_KEPT: usize = 8;
 /// The listener's shared state: the token, the map, the last snapshot.
 pub struct Shared {
     started: Instant,
+    dev_controls: bool,
     token: String,
     map_json: String,
     system_names: BTreeMap<i64, String>,
@@ -329,6 +330,8 @@ impl Shared {
     pub fn new(token: String, map: &MapData) -> Shared {
         Shared {
             started: crate::game_clock::clock::wall(),
+            // Existing synthetic action fixtures exercise dev controls.
+            dev_controls: true,
             token,
             map_json: map.to_json(),
             system_names: map.systems.iter().map(|s| (s.id, s.name.clone())).collect(),
@@ -387,6 +390,11 @@ impl Shared {
 
     /// Read or write the token in `dir`, bind `addr` and start serving.
     pub fn open(addr: SocketAddr, dir: &Path, map: &MapData) -> io::Result<Arc<Shared>> {
+        Self::open_with_mode(addr, dir, map, false)
+    }
+
+    /// Server startup supplies the actual gameplay mode, not a browser flag.
+    pub fn open_with_mode(addr: SocketAddr, dir: &Path, map: &MapData, dev: bool) -> io::Result<Arc<Shared>> {
         #[cfg(windows)]
         if !addr.ip().is_loopback() {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Windows admin must bind loopback"));
@@ -395,6 +403,7 @@ impl Shared {
         let listener = TcpListener::bind(addr)?;
         let mut shared = Shared::new(token, map);
         shared.dir = Some(dir.to_path_buf());
+        shared.dev_controls = dev;
         let shared = Arc::new(shared);
         serve(listener, Arc::clone(&shared))?;
         Ok(shared)
@@ -811,6 +820,8 @@ pub fn status_json(shared: &Shared) -> String {
         "{{\"uptime_s\":{},\"now_unix\":{now}",
         crate::game_clock::clock::wall_since(shared.started).as_secs()
     );
+    let _ = write!(s, ",\"mode\":\"{}\",\"dev_bot_controls\":{}",
+                   if shared.dev_controls { "developer" } else { "production" }, shared.dev_controls);
     match &snap {
         Some(snap) => {
             let humans = snap.pilots.iter().filter(|p| !p.bot).count();
@@ -1483,6 +1494,11 @@ pub fn route_post(shared: &Shared, h: &Head, body: &str, peer: &str) -> Response
         Err(why) if why == "no such action" => return Response::error(404, &why),
         Err(why) => return Response::error(400, &why),
     };
+    // Normal-world administration is deliberately independent of dev-only
+    // provisioning. Refuse the entire developer bot surface before enqueue.
+    if matches!(&action, crate::admin_actions::Action::Bots(_)) && !shared.dev_controls {
+        return Response::error(409, "Developer bot commands disabled in production; normal-progression bot provisioning is not yet available");
+    }
     if !shared
         .actions
         .allow(action.name(), crate::game_clock::clock::wall())
@@ -1926,6 +1942,19 @@ mod tests {
             host: Some("admin.example:8090".to_owned()),
             content_length: None,
         }
+    }
+
+    #[test]
+    fn production_dashboard_refuses_dev_bot_actions_before_enqueue() {
+        let mut s = Shared::new("t0k3n".repeat(8), &map());
+        s.dev_controls = false;
+        assert!(status_json(&s).contains("\"mode\":\"production\""));
+        assert!(status_json(&s).contains("\"dev_bot_controls\":false"));
+        let token = "t0k3n".repeat(8);
+        let h = post_head("/api/action/bots", Some(&token));
+        let r = route_post(&s, &h, r#"{"words":"spawn G red mine 1 all5 Hulk"}"#, "fixture");
+        assert_eq!(r.status, 409);
+        assert!(s.actions().take_all_for_test().is_empty());
     }
 
     #[test]

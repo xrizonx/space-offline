@@ -204,7 +204,12 @@
   function showStatus() {
     const s = status;
     if (!s) return;
-    const parts = ['up ' + fmtUptime(s.uptime_s)];
+    const dev = s.dev_bot_controls === true;
+    for (const id of ['f-spawn', 'f-despawn']) {
+      for (const field of $(id).querySelectorAll('input, select, button')) field.disabled = !dev;
+    }
+    $('b-list').disabled = !dev;
+    const parts = [dev ? 'Developer world' : 'Production admin (dev bots disabled)', 'up ' + fmtUptime(s.uptime_s)];
     if (s.snapshot_age_s === null) parts.push('no snapshot yet');
     else parts.push(s.humans + ' humans, ' + s.bots + ' bots (' + s.in_space + ' in space, '
       + s.docked + ' docked) in ' + s.systems + ' systems, ' + s.npcs + ' NPCs');

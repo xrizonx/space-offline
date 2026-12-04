@@ -195,3 +195,33 @@ preparation still require operator verification. Targeted CI only.
 - [x] Operator reported code 23 for both approved profile roots. Scope repository refusal to the private control directory itself; tolerate a Git ancestor with an atomically created owner-only ignore-all guard, refuse pre-existing unguarded control contents inside a worktree, and verify guard on every control access. Retain all NTFS, reparse, owner and ACL checks. Add targeted native regression for guard tampering and a nested repository. Actual operator ancestor and retest pending.
 
 - [x] Operator reports active skill queue but Neocom says no skill training, including relog. Identified missing OnNewSkillQueueSaved on normal save and hardcoded None training fields in character selection. Publish authoritative queue on save and level completion, report live training summary on selection including persisted queues, preserve pause/empty semantics, add focused regression and targeted CI. Real Neocom visual retest pending; no change to skill rates/SP calculations.
+
+
+## Space Offline Server R1–R2 roadmap (continue from here in future chats)
+
+**Repository:** `xrizonx/space-offline`, `windows11-port`; pinned client 3720952, Windows 11 x64 native, no Docker, local-only loopback. Read this file and latest CI receipts before modifying code. Preserve normal and dev worlds, client backups, private tokens and saves. Never claim tests passed until CI/logs prove it. Do not release an unqualified build as stable. Work in small commits and update the checklist with evidence and next actionable blockers after each milestone.
+
+**Verified baseline:** build #30 (47391327427) passed CI. Operator screenshots confirm real login, market/wallet, training, fitting, mining, combat, stargates, corrected Neocom training indicator and authenticated web dashboard on Dev World. Dashboard displayed 1 human, 0 bots; p95 0.37 ms and one open-minute max 434.76 ms. Actual bot gameplay and soak not yet proved. Preserve #30 as baseline.
+
+| Release | Goal | Status |
+|---|---|---|
+| R1.0 | Normal-world admin separated from development cheats; safe production bot permission design | In progress: admin slice implemented, production bot provisioning outstanding |
+| R1.1 | Persistent playerbot population manager; normal account/ship/skill/economy progression | Pending |
+| R1.2 | Global bot cap, login throttle for every spawn, adaptive scheduler, reconnect/backoff, measured CPU/RAM/SSD | Pending |
+| R1.3 | Modern dashboard with overview, bot management, live logs, performance and universe | Pending |
+| R1.4 | Account/character administration with audit and permission controls | Pending |
+| R1.5 | Editable economy/gameplay settings with validation | Pending |
+| R1.6 | Save integrity, backups, restore, crash recovery; benchmark existing async coalesced store before considering SQLite | Pending |
+| R1.7 | NPC standings, offline portraits, missing gateway and dungeon services | Pending |
+| R1.8 | Native Windows unattended service and graceful lifecycle | Pending |
+| R1.9 | Integrated launcher, safe updates and recovery | Pending |
+| R2.0 | Full Windows suite, real client and long-running populated-world qualification | Pending |
+
+### R1.0 acceptance gates
+
+- [x] Source: launcher opt-in normal-world dashboard without --dev, isolated production/dev control folders, status and mode indicators; no implicit world migration.
+- [x] Source: authenticated API exposes actual mode and refuses developer bot actions before enqueue in production; dashboard disables these controls. Existing world-level dev gate retained. Dev worker unchanged.
+- [x] Source: synthetic launcher, Rust HTTP refusal tests and native normal-world dashboard smoke added to CI. Main README, quickstart and Windows guide updated.
+- [ ] CI passes new preview including normal and dev smoke tests; real operator validates normal world starting funds/market, dashboard save, broadcast, graceful restart and mode separation.
+- [ ] Design and implement explicit production bot identity and least-privilege provisioner without dev corp/ship/SP/ISK grants; investigate normal society worker and authenticated lifecycle. Existing dev spawn provisions corporations and developer loadouts, and bypasses worker login and online budget; do not enable that code in a normal world. Keep production bot spawn disabled until tested.
+- [ ] Run staged 1/5/20/50 bot tests with real client and persistence, then move to R1.1. Diagnose the measured max tick spike with existing profiling before optimizing blindly.

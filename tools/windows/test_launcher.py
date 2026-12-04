@@ -90,6 +90,20 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(bot[bot.index("--connect") + 1], "127.0.0.1:26000")
         self.assertEqual(bot[bot.index("--stop-file") + 1], "worker.stop")
 
+    def test_production_admin_uses_normal_world_without_dev_flags(self):
+        control = Path("private-production")
+        args = launcher.server_args(Path("marker"), False, False, control)
+        self.assertEqual(args[args.index("--world") + 1], str(launcher.WORLD))
+        self.assertEqual(args[args.index("--admin") + 1], "127.0.0.1:8090")
+        self.assertEqual(args[args.index("--bot-control") + 1], str(control))
+        for flag in ("--dev", "--training-scale", "--time-scale"):
+            self.assertNotIn(flag, args)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertNotEqual(launcher.control_directory(root, root, True),
+                                launcher.control_directory(root, root, False))
+            self.assertIn("-prod-", launcher.control_directory(root, root, False).name)
+
     def test_settings_only_save_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / "settings.json"

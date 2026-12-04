@@ -74,3 +74,11 @@ The current preview bundles SHA-256-pinned pefile 2024.8.26 and capstone 5.0.9 W
 ### First login / account not found
 
 Local account creation is enabled by default in the launcher for the current loopback-only run. Keep **Allow new local accounts** checked when creating an account; uncheck it before starting the server to restrict logins to existing accounts. If an older build logs `no such account, and this listener does not sign up`, stop the server and enable the checkbox before restarting. No content re-extraction is necessary. Use the same local credentials on later sessions, and preserve var/windows.
+
+## R1.0 – Normal-world administration
+
+1. Extract the latest successful Windows preview and run Setup.cmd; keep your existing saves and original client backups. On first use select your pinned separate client and prepare content with Launch.cmd. Already verified matching bundles can be reused.
+2. In Launch.cmd leave **Experimental dev world** unchecked and tick **Production administration (normal world, no dev cheats)**. Enable local signup only if creating a new account. Start server.
+3. Select Open dashboard (127.0.0.1:8090) and Open control directory. Paste the private admin.token into the dashboard login; do not share it. Use normal gameplay with Play client.
+4. Monitor pilots, systems and ticks, broadcast and save. The dashboard explicitly disables dev bot spawning in this mode. For experimental bots only, stop the normal world and start the separate Dev World, then Start bots. Never migrate dev saves into the normal world.
+5. Close the client, stop any dev worker, and stop the server normally. Normal and dev worlds have separate saves and private control directories. See goal.md for R1.1 production bot progression work.

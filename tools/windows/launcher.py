@@ -130,15 +130,15 @@ def save_settings(client_folder, file=SETTINGS):
         tmp.unlink(missing_ok=True)
 
 
-def control_directory(root=ROOT, parent=None):
+def control_directory(root=ROOT, parent=None, dev=True):
     local = Path(parent or os.environ.get("SPACE_OFFLINE_CONTROL_ROOT") or os.environ.get("LOCALAPPDATA", ""))
     if not local.is_absolute():
         raise ValueError("LocalApplicationData directory unavailable.")
     identity = hashlib.sha256(str(root.resolve()).casefold().encode("utf-8")).hexdigest()[:16]
-    return local / ("SpaceOffline-Control-dev-" + identity)
+    return local / ("SpaceOffline-Control-" + ("dev-" if dev else "prod-") + identity)
 
 
-def prepare_control_directory(root=ROOT):
+def prepare_control_directory(root=ROOT, dev=True):
     """Choose only a profile directory accepted by the same server ACL helper.
     No permissions on the profile or existing directories are changed.
     """
@@ -164,7 +164,7 @@ def prepare_control_directory(root=ROOT):
         if not parent or not Path(parent).is_absolute() or parent.casefold() in seen:
             continue
         seen.add(parent.casefold())
-        candidate = control_directory(root, parent)
+        candidate = control_directory(root, parent, dev)
         env = os.environ.copy()
         env.update(EVE_PRIVATE_ACL_OPERATION="prepare", EVE_PRIVATE_ACL_PATH=str(candidate))
         try:
@@ -179,13 +179,13 @@ def prepare_control_directory(root=ROOT):
         if result.returncode == 0:
             return candidate
         errors.append(f"{parent}: {reasons.get(result.returncode, 'ACL helper failed')} (code {result.returncode})")
-    raise ValueError("No verified private dev control directory. " + "; ".join(errors)
+    raise ValueError("No verified private server control directory. " + "; ".join(errors)
                      + ". Normal world remains available. Do not change profile ACLs or delete saves.")
 
 
 def server_args(stopfile, signup, dev=False, control=None):
-    if dev != (control is not None):
-        raise ValueError("Experimental controls require a separate dev world.")
+    if dev and control is None:
+        raise ValueError("Experimental controls require a private directory and separate dev world.")
     world = DEV_WORLD if dev else WORLD
     args = [str(BIN / "eve-offline-server.exe"),
             "--world", str(world), "--content", str(BUNDLE),
@@ -194,7 +194,9 @@ def server_args(stopfile, signup, dev=False, control=None):
             "--bind", f"{HOST}:{PORT},signup={'on' if signup else 'off'}",
             "--stop-file", str(stopfile), "--status", str(world.parent / "status.tsv")]
     if dev:
-        args += ["--dev", "--bot-control", str(control), "--admin", f"{HOST}:{ADMIN_PORT}"]
+        args.append("--dev")
+    if control is not None:
+        args += ["--bot-control", str(control), "--admin", f"{HOST}:{ADMIN_PORT}"]
     return args
 
 
@@ -476,6 +478,7 @@ def main():
     # The operator may explicitly disable registration; the setting is not stored.
     signup = tk.BooleanVar(value=True)
     dev = tk.BooleanVar(value=False)
+    production_admin = tk.BooleanVar(value=False)
     status = tk.StringVar(value="First run: select your offline client, then choose Setup & start server.")
     state_text = tk.StringVar(value="Server: stopped | Client: closed")
     live_log = None
@@ -531,7 +534,9 @@ def main():
     ttk.Entry(fields, textvariable=password, show="*").grid(row=1, column=1, sticky="ew")
     signup_check = ttk.Checkbutton(frame, text="Allow new local accounts (required for first login; local only)", variable=signup)
     signup_check.grid(sticky="w")
-    dev_check = ttk.Checkbutton(frame, text="Experimental dev world, local dashboard and bot controls (separate save)", variable=dev)
+    admin_check = ttk.Checkbutton(frame, text="Production administration (normal world, no dev cheats)", variable=production_admin)
+    admin_check.grid(sticky="w")
+    dev_check = ttk.Checkbutton(frame, text="Experimental dev world and dev bot controls (separate save)", variable=dev)
     dev_check.grid(sticky="w")
     ttk.Label(frame, text="LAN/WAN adapters may remain connected. Only the local game listener is checked. "
                          "This is not a network jail; use separate client files and local-only credentials.",
@@ -552,7 +557,7 @@ def main():
     def start_done(options):
         nonlocal server, stopfile, ready, started, stopping, next_probe, active_dev, active_signup, control, live_log, server_log, listener_fault
         requested_dev, requested_signup, selected_control = options
-        ports = (PORT, 5222, 8443, ADMIN_PORT) if requested_dev else (PORT, 5222, 8443)
+        ports = (PORT, 5222, 8443, ADMIN_PORT) if selected_control is not None else (PORT, 5222, 8443)
         if any(reachable(port) for port in ports):
             raise ValueError("A required local game, chat, gateway or dashboard port is occupied.")
         world = DEV_WORLD if requested_dev else WORLD
@@ -602,6 +607,7 @@ def main():
                 "Other EVE installations for this user share the setting. "
                 "The previous value is backed up. No network settings change.")
         options = (dev.get(), signup.get())
+        use_admin = options[0] or production_admin.get()
         live_log = ROOT / "logs/windows" / ("setup-" + uuid.uuid4().hex + ".log")
         selected_log = live_log
         status.set(f"{action.capitalize()} running; progress is shown below.")
@@ -609,9 +615,9 @@ def main():
             result = run_setup_action(selected, action, selected_log, writes, cache_ok)
             control_path = None
             if start_after:
-                server_preflight(selected, options[0])
-                if options[0]:
-                    control_path = prepare_control_directory()
+                server_preflight(selected, use_admin)
+                if use_admin:
+                    control_path = prepare_control_directory(dev=options[0])
             return result, control_path
         def finished(result):
             logpath, control_path = result
@@ -657,11 +663,12 @@ def main():
             status.set("Select your client and use Setup & start server, or Prepare / repair client.")
             return
         options = (dev.get(), signup.get())
+        use_admin = options[0] or production_admin.get()
         selected = path.get()
         def prepare_server():
-            server_preflight(selected, options[0])
-            return (*options, prepare_control_directory() if options[0] else None)
-        status.set("Verifying content bundle and private dev controls if selected...")
+            server_preflight(selected, use_admin)
+            return (*options, prepare_control_directory(dev=options[0]) if use_admin else None)
+        status.set("Verifying content bundle and private server controls if selected...")
         work(prepare_server, start_done)
 
     def stop():
@@ -745,7 +752,7 @@ def main():
             messagebox.showerror("Bot worker", "Could not write the worker stop marker.")
 
     def open_dashboard():
-        if not active_dev or not ready or stopping:
+        if control is None or not ready or stopping:
             return
         try:
             os.startfile(f"http://{HOST}:{ADMIN_PORT}/")
@@ -753,7 +760,7 @@ def main():
             messagebox.showerror("Dashboard", "Open the loopback dashboard in your browser.")
 
     def open_control():
-        if control is None or not ready or not active_dev:
+        if control is None or not ready or stopping:
             return
         try:
             os.startfile(str(control))
@@ -909,8 +916,8 @@ def main():
                     status.set("Server greeting not received. Check logs/windows; no force-stop performed.")
                 if not busy and time.monotonic() >= next_probe:
                     next_probe = time.monotonic() + 5
-                    pid, dev_run = server.pid, active_dev
-                    work(lambda: probe_server(pid, dev_run), probe_done)
+                    pid, admin_run = server.pid, control is not None
+                    work(lambda: probe_server(pid, admin_run), probe_done)
         try:
             done, value, error = results.get_nowait()
         except queue.Empty:
@@ -932,8 +939,9 @@ def main():
         diag_button.configure(state="normal" if idle else "disabled")
         signup_check.configure(state="normal" if idle else "disabled")
         dev_check.configure(state="normal" if idle else "disabled")
-        controls_ready = active_dev and ready and server is not None and not stopping
-        bots_start_button.configure(state="normal" if controls_ready and not busy and bot is None else "disabled")
+        admin_check.configure(state="normal" if idle and not dev.get() else "disabled")
+        controls_ready = control is not None and ready and server is not None and not stopping
+        bots_start_button.configure(state="normal" if active_dev and controls_ready and not busy and bot is None else "disabled")
         bots_stop_button.configure(state="normal" if bot is not None and not bot_stopping else "disabled")
         admin_button.configure(state="normal" if controls_ready else "disabled")
         control_button.configure(state="normal" if controls_ready else "disabled")
@@ -942,7 +950,8 @@ def main():
         state_text.set("Server: " + ("stopped" if server is None else "saving" if stopping else "ready" if ready else "starting")
                        + " | Client: " + ("running" if client is not None else "closed")
                        + " | Bots: " + ("running" if bot is not None else "stopped")
-                       + (" | Accounts: " + ("new allowed" if active_signup else "existing only") if server is not None else ""))
+                       + (" | " + ("Developer" if active_dev else "Production admin" if control is not None else "Solo")
+                          + " | Accounts: " + ("new allowed" if active_signup else "existing only") if server is not None else ""))
         if busy or (server is not None and not ready and not stopping):
             progress.step(8)
         else:

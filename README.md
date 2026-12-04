@@ -1,13 +1,18 @@
 # space-offline
 
+## Native Windows 11 port (branch `windows11-port`)
+
+The Windows port runs natively on x64 Windows 11 with no Docker. Use the latest successful [Windows CI preview](https://github.com/xrizonx/space-offline/actions), extract the complete package, run `Setup.cmd`, then `Launch.cmd`. Select your separate pinned client (build 3720952), choose **Setup & start server** on first run, and allow new local accounts for initial login. See [Windows quickstart](WINDOWS-QUICKSTART.md) and [full Windows guide](docs/guides/windows11.md). Keep existing worlds and `.eveoffline-orig` backups; do not overwrite saves during upgrades.
+
+R1.0 introduces opt-in **Production administration** on the normal world, with local authenticated web monitoring, broadcast and saves, without `--dev`. Experimental Dev World remains separate and retains its developer bot worker. Normal-progression production bot provisioning is not implemented yet; dev spawn commands are refused in the production dashboard. See [goal.md](goal.md) for the continuing release roadmap and actual qualification evidence. This is still a local-only development preview, not a public server.
+
 ## What it is
 
 space-offline is a private server for the EVE Online game client, written in
 Rust: mostly the standard library, a few allowlisted crates, and no `unsafe` in
 our own code. You bring your own client; the repository contains no file of
 the game client. It targets one client build at a time: the `pinned` row of
-`tools/builds.tsv`. The goal is co-op and PvP locally with player-like bots that mine, fight, build and trade. The build tools run
-in Docker, so the build installs nothing on the host.
+`tools/builds.tsv`. The goal is co-op and PvP locally with player-like bots that mine, fight, build and trade. The original Linux build tools run in Docker; the Windows branch uses native Rust/Python tools instead.
 
 **No money, ever.** It is free, and nobody may make or take money, or anything
 worth money, in connection with it: no sales, donations, ads or shared hosting
