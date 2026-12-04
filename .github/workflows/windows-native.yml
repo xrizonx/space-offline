@@ -48,6 +48,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+      - name: Verify native private ACL support before compiling
+        shell: pwsh
+        run: ./tools/windows/ci_acl_preflight.ps1
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'

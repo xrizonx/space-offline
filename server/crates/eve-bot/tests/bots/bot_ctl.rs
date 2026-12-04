@@ -34,7 +34,7 @@ fn dir(tag: &str) -> PathBuf {
         .map(|b| format!("{b:02x}"))
         .collect();
     #[cfg(windows)]
-    let d = PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("local app data"))
+    let d = eve_server::private_acl::control_root().expect("profile root")
         .join(format!("SpaceOffline-Control-bot-test-{tag}-{nonce}"));
     #[cfg(not(windows))]
     let d = std::env::temp_dir().join(format!("bot-ctl-{tag}-{nonce}"));

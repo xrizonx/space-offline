@@ -117,7 +117,7 @@ def main():
     worker_binary = args.bots_binary.resolve() if args.bots_binary else binary.with_name("eve-bots.exe")
     if not binary.is_file() or not worker_binary.is_file():
         parser.error("build the native server and worker first")
-    local = Path(os.environ["LOCALAPPDATA"])
+    local = Path(os.environ.get("SPACE_OFFLINE_CONTROL_ROOT") or os.environ["LOCALAPPDATA"])
     control = local / ("SpaceOffline-Control-smoke-" + uuid.uuid4().hex)
     if control.exists():
         parser.error("unexpected control directory collision")

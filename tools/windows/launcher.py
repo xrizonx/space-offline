@@ -106,7 +106,7 @@ def save_settings(client_folder, file=SETTINGS):
 
 
 def control_directory(root=ROOT):
-    local = Path(os.environ.get("LOCALAPPDATA", ""))
+    local = Path(os.environ.get("SPACE_OFFLINE_CONTROL_ROOT") or os.environ.get("LOCALAPPDATA", ""))
     if not local.is_absolute():
         raise ValueError("LocalApplicationData directory unavailable.")
     identity = hashlib.sha256(str(root.resolve()).casefold().encode("utf-8")).hexdigest()[:16]

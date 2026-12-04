@@ -71,13 +71,29 @@ fn check(operation: &str, path: &Path) -> io::Result<()> {
             Some(13) => "private directory creation",
             Some(14) => "private directory verification",
             Some(15) => "private file verification",
+            Some(16) => "profile parent owner",
+            Some(17) => "profile parent security descriptor",
+            Some(18) => "unsupported profile parent ACE",
+            Some(19) => "profile parent allows untrusted destructive access",
+            Some(20) => "private file creation",
             _ => "helper execution",
         };
         Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            format!("private Windows ACL check failed ({reason}); use a dedicated NTFS SpaceOffline-Control directory under LocalApplicationData"),
+            format!("private Windows ACL check failed ({reason}); use a dedicated NTFS SpaceOffline-Control directory under LocalApplicationData or UserProfile"),
         ))
     }
+}
+
+/// Default to LocalApplicationData. An explicit alternate root is checked
+/// against OS-reported profile locations by the ACL helper, never trusted
+/// merely because this environment variable is set.
+pub fn control_root() -> io::Result<PathBuf> {
+    std::env::var_os("SPACE_OFFLINE_CONTROL_ROOT")
+        .or_else(|| std::env::var_os("LOCALAPPDATA"))
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or_else(|| io::Error::other("Windows control root unavailable"))
 }
 
 /// Create the dedicated directory with a private DACL, or verify an existing one.
@@ -101,12 +117,7 @@ pub fn verify_link(dir: &Path) -> io::Result<()> {
 pub(crate) fn write_private(path: &Path, text: &str) -> io::Result<()> {
     let dir = path.parent().ok_or_else(|| io::Error::other("missing parent"))?;
     check("directory", dir)?;
-    match OpenOptions::new().write(true).create_new(true).open(path) {
-        Ok(file) => drop(file),
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e),
-    }
-    verify_file(path)?;
+    check("create-file", path)?;
     let mut file = OpenOptions::new().write(true).truncate(true).open(path)?;
     file.write_all(text.as_bytes())
 }
@@ -116,12 +127,7 @@ pub(crate) fn write_private(path: &Path, text: &str) -> io::Result<()> {
 pub(crate) fn lock_dir(dir: &Path) -> io::Result<File> {
     prepare_dir(dir)?;
     let path = dir.join("control.lock");
-    match OpenOptions::new().write(true).create_new(true).open(&path) {
-        Ok(file) => drop(file),
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e),
-    }
-    verify_file(&path)?;
+    check("create-file", &path)?;
     let file = OpenOptions::new().write(true).open(&path)?;
     file.try_lock().map_err(|e| match e {
         fs::TryLockError::WouldBlock => io::Error::new(
@@ -153,7 +159,7 @@ mod tests {
                 .take(8)
                 .map(|b| format!("{b:02x}"))
                 .collect();
-            let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("local app data"));
+            let local = control_root().expect("verified profile root");
             let dir = local.join(format!("SpaceOffline-Control-test-{id}"));
             assert!(!dir.exists());
             prepare_dir(&dir).expect("private ACL directory");

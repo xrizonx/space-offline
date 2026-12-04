@@ -559,3 +559,20 @@ focused ACL and bot-control tests before expensive release compilation,
 then server/control smoke tests and the complete workspace suite with
 --no-fail-fast. The package gate requires all of them. Hosted job timeout
 is 180 minutes to allow the full suite. No tests were removed or disabled.
+
+### CI run 6: profile ACL preflight and private file creation
+
+Run 47269406182 stopped at the parent ACL check, before the focused bot
+suite. The helper now reports separate fixed codes 16 (owner), 17 (raw
+DACL), 18 (unsupported ACE), 19 (untrusted destructive access), and 20
+(private file creation). Parent masks use explicit integers and raw ACE
+indexing. A verified owner-rights ACE refers only to the trusted owner.
+The default LocalApplicationData location remains; UserProfile is an
+alternate OS-reported root subject to all the same ACL checks. Set
+SPACE_OFFLINE_CONTROL_ROOT to that verified absolute root if necessary.
+Arbitrary locations remain refused regardless of this variable. CI probes
+both roots with synthetic files before compiling, selects the first that
+passes, and never modifies the profile ACL. New control files are created
+with explicit owner and protected DACL, including on elevated hosts.
+The existing ACL/worker/complete workspace tests remain required. The
+native preflight and subsequent tests must confirm the correction.

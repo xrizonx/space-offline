@@ -102,3 +102,15 @@ fixture link ACLs, add fixed helper failure categories, run focused ACL
 and bot-control tests first, then release, smoke and complete workspace
 tests with --no-fail-fast. Packaging still requires all steps. Full native
 runtime validation pending; no gameplay or Windows desktop claim.
+
+CI run 6 (47269406182): Python and all-target workspace check passed;
+three native ACL tests failed at the parent-access-control stage. Refine
+parent checks with explicit integer masks, indexed raw ACE checks and
+separate refusal codes; support the OS-reported UserProfile root as a
+verified alternative to LocalApplicationData. Both roots retain the same
+strict parent and child verification. Create files atomically with an
+explicit private security descriptor rather than relying on default owner
+inheritance. Hosted preflight runs the real helper before any Rust build;
+selects only a successfully verified root for fixtures, launcher and smoke.
+No profile ACL changes, no permission bypass, no test skipped. Precise
+underlying parent refusal and successful native runtime remain unconfirmed.

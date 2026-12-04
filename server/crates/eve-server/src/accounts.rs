@@ -268,7 +268,7 @@ impl Accounts {
     /// group- or world-writable (whoever can write it can make a GM), and
     /// whenever [`Accounts::parse`] refuses it.
     /// Windows requires a verified private NTFS accounts.tsv directly in a
-    /// dedicated SpaceOffline-Control directory under LocalApplicationData.
+    /// dedicated SpaceOffline-Control directory under LocalApplicationData or UserProfile.
     pub fn load(path: &Path) -> Result<Accounts, String> {
         let shown = path.display();
         let abs = path
