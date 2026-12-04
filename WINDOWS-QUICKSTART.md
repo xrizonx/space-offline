@@ -33,7 +33,10 @@ permission to modify only your separate copy. Keep the original backups. The
 tools unpack local bytecode (never execute it), extract content, create the
 manifest and verify the full bundle. Use Verify to check an existing preparation.
 Restore uses the existing backup-aware restore procedure. No live-client changes,
-automatic network setup, automatic download or registry edits are intended.
+automatic network setup or automatic download are intended. With separate approval,
+Prepare sets the current-user CACHEFOLDER to the parent of tq-offline (which
+contains ResFiles), recording the previous value. This setting is shared with
+other EVE clients for this Windows user; Restore can restore it if unchanged.
 
 ## 3. Play
 Run Launch.cmd; select the same tq-offline copy. For a first account enable
@@ -50,8 +53,10 @@ Close client, stop bots if running, stop server gracefully before closing.
 - Missing or altered binaries: extract a fresh verified package, not over a live
   installation. Keep var/windows and backups separately.
 - Setup or extraction failure: read the exact stage and local logs/windows.
-- Cache path: the Windows preparation tool does not alter CACHEFOLDER;
-  consult docs/guides/windows11.md for remaining operator checks.
+- Cache path: approve the CACHEFOLDER prompt during Prepare if the current-user
+  value does not already point to the sibling ResFiles parent. Keep
+  .eveoffline-cachefolder-prior.json for Restore. Verify reports progress while
+  scanning the local resource index.
 
 No client data, extracted data, personal logs, saves or tokens should be shared
 or committed. See LICENSE.md, LICENSE-additions.md and NOTICE.

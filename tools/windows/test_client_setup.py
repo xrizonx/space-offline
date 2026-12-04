@@ -125,6 +125,7 @@ class ClientSetupTests(unittest.TestCase):
         with mock.patch.object(setup, "preflight", return_value=client), \
                 mock.patch.object(setup, "verify_writable_copy"), \
                 mock.patch.object(setup, "inspect_start_ini"), \
+                mock.patch.object(setup.cachefolder, "configure"), \
                 mock.patch.object(setup.launcher.isolation, "check", side_effect=AssertionError("network inventory must not run")) as network_check, \
                 mock.patch.object(setup.launcher, "content_prepare_command", return_value=["content"]), \
                 mock.patch.object(setup.subprocess, "run") as run:
@@ -138,6 +139,76 @@ class ClientSetupTests(unittest.TestCase):
                 setup.run_action(str(client), "prepare", True, True)
             self.assertEqual(run.call_count, 1)
             network_check.assert_not_called()
+
+
+    def test_native_cache_configuration_and_restore(self):
+        cache = setup.cachefolder
+        class Registry:
+            REG_SZ = 1
+            REG_EXPAND_SZ = 2
+            KEY_QUERY_VALUE = 1
+            KEY_SET_VALUE = 2
+            HKEY_CURRENT_USER = 0
+
+            def __init__(self, prior):
+                self.value = prior
+                self.writes = 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def OpenKey(self, *args):
+                return self
+
+            CreateKeyEx = OpenKey
+
+            def QueryValueEx(self, *args):
+                if self.value is None:
+                    raise FileNotFoundError
+                return self.value
+
+            def SetValueEx(self, key, name, reserved, kind, value):
+                self.value = (value, kind)
+                self.writes += 1
+
+            def DeleteValue(self, *args):
+                self.value = None
+                self.writes += 1
+
+        for prior in (None, ("previous cache", 1), ("previous expandable", 2)):
+            with self.subTest(prior=prior), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                client = root / "tq-offline"
+                client.mkdir()
+                (root / "ResFiles").mkdir()
+                reg = Registry(prior)
+                # ExpandEnvironmentStrings is only called for expandable values.
+                reg.ExpandEnvironmentStrings = lambda value: value
+                receipt = client / cache.RECEIPT
+                with self.assertRaisesRegex(ValueError, "Approve"):
+                    cache.configure(client, False, reg)
+                self.assertEqual(reg.value, prior)
+                self.assertFalse(receipt.exists())
+                cache.configure(client, True, reg)
+                self.assertTrue(cache.check(client, reg)[0])
+                self.assertTrue(receipt.exists())
+                original = receipt.read_bytes()
+                cache.configure(client, True, reg)
+                self.assertEqual(reg.writes, 1)
+                self.assertEqual(receipt.read_bytes(), original)
+                reg.value = ("later change", 1)
+                cache.restore(client, True, reg)
+                self.assertEqual(reg.value, ("later change", 1))
+                self.assertTrue(receipt.exists())
+                reg.value = (str(root), 1)
+                cache.restore(client, False, reg)
+                self.assertTrue(receipt.exists())
+                cache.restore(client, True, reg)
+                self.assertEqual(reg.value, prior)
+                self.assertFalse(receipt.exists())
 
 
 if __name__ == "__main__":

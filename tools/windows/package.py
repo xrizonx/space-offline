@@ -73,7 +73,7 @@ def validate_report(report, state, binary_dir, development_preview=False):
 def check_archive(archive, prefix, source_links=False):
     required = {prefix + name for name in ("LICENSE.md", "LICENSE-additions.md", "NOTICE",
                                           "goal.md", "tools/windows/Launch.cmd", "Launch.cmd", "Setup.cmd",
-                                          "Prepare-Client.cmd", "tools/windows/client_setup.py",
+                                          "Prepare-Client.cmd", "tools/windows/client_setup.py", "tools/windows/cachefolder.py",
                                           "tools/windows/prepare_bytecode.py",
                                           "tools/windows/prepare_content.py",
                                           "tools/windows/preview_setup.py",

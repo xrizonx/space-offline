@@ -11,6 +11,9 @@ import sys
 SPEC = importlib.util.spec_from_file_location("windows_launcher", Path(__file__).with_name("launcher.py"))
 launcher = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(launcher)
+CACHE_SPEC = importlib.util.spec_from_file_location("native_cachefolder", Path(__file__).with_name("cachefolder.py"))
+cachefolder = importlib.util.module_from_spec(CACHE_SPEC)
+CACHE_SPEC.loader.exec_module(cachefolder)
 
 
 def preflight(selected, confirmed):
@@ -77,7 +80,7 @@ def patch_command(client, action):
             action, "--client", str(client), "--server", "127.0.0.1"]
 
 
-def run_action(selected, action, confirmed, write_confirmed=False):
+def run_action(selected, action, confirmed, write_confirmed=False, cache_confirmed=False):
     if action not in ("plan", "prepare", "verify", "restore"):
         raise ValueError("Unknown setup action")
     if action in ("prepare", "restore") and not write_confirmed:
@@ -99,8 +102,13 @@ def run_action(selected, action, confirmed, write_confirmed=False):
         inspect_start_ini(client, prepared=action == "verify")
     if action == "plan":
         run(patch_command(client, "plan"))
+        _, lines = cachefolder.check(client)
+        for line in lines:
+            print(line, flush=True)
     elif action == "prepare":
         run(patch_command(client, "plan"))
+        print("Setup stage: native Windows resource cache", flush=True)
+        cachefolder.configure(client, cache_confirmed)
         run(patch_command(client, "apply"))
         run(patch_command(client, "verify"))
         inspect_start_ini(client, prepared=True)
@@ -112,6 +120,7 @@ def run_action(selected, action, confirmed, write_confirmed=False):
         print("PASS: client and existing local content verified.")
     else:
         run(patch_command(client, "revert"))
+        cachefolder.restore(client, cache_confirmed)
         print("Client restore finished. Prepare again before offline play.")
 
 
@@ -122,6 +131,8 @@ def main():
     parser.add_argument("--confirm-closed", "--confirm-disconnected", dest="confirm_closed", action="store_true",
                         help="confirm all client, helper and server processes are closed (legacy flag accepted)")
     parser.add_argument("--confirm-copy-write", action="store_true")
+    parser.add_argument("--confirm-cache-write", action="store_true",
+                        help="allow changing/restoring the shared current-user CACHEFOLDER registry value")
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("Windows only")
@@ -137,12 +148,18 @@ def main():
             if action is None:
                 raise ValueError("No valid action selected")
             write_confirmed = False
+            cache_confirmed = False
             if action in ("prepare", "restore"):
                 write_confirmed = input("Modify only this separate client copy using the existing backup-aware tool? Type YES: ") == "YES"
+                if write_confirmed:
+                    print("CACHEFOLDER is shared by EVE clients for this Windows user. "
+                          "The previous value is backed up; Restore can put it back.")
+                    cache_confirmed = input("Allow configuring/restoring the shared cache registry value? Type YES: ") == "YES"
         else:
             client, action = args.client or "", args.action
             confirmed, write_confirmed = args.confirm_closed, args.confirm_copy_write
-        run_action(client, action, confirmed, write_confirmed)
+            cache_confirmed = args.confirm_cache_write
+        run_action(client, action, confirmed, write_confirmed, cache_confirmed)
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, EOFError) as exc:
         print("Client preparation stopped:", exc, file=sys.stderr)

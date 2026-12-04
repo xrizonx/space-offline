@@ -622,14 +622,14 @@ All client-derived files remain in ignored local directories. Verify checks an
 existing preparation without applying modifications. Restore uses the existing
 backup-aware revert tool; do not play offline again until prepared. No client
 is launched or downloaded, no live installation is modified by the workflow,
-and no network/registry settings are changed automatically. Ensure the client's
-resource cache configuration actually points to the complete local cache; the
-Windows launcher does not set CACHEFOLDER. See patcher.md for details.
+and no network settings are changed automatically. With separate approval,
+Prepare configures the current-user CACHEFOLDER to the sibling ResFiles parent;
+Restore can undo that change. See patcher.md for details.
 
 Command-line alternative (PowerShell, from project root):
 
     .\Prepare-Client.cmd plan --client 'F:\EVE-offline\tq-offline' --confirm-closed
-    .\Prepare-Client.cmd prepare --client 'F:\EVE-offline\tq-offline' --confirm-closed --confirm-copy-write
+    .\Prepare-Client.cmd prepare --client 'F:\EVE-offline\tq-offline' --confirm-closed --confirm-copy-write --confirm-cache-write
     .\Prepare-Client.cmd verify --client 'F:\EVE-offline\tq-offline' --confirm-closed
 
 Use Launch.cmd after PASS. Select the same offline folder, enable signup for
@@ -660,3 +660,7 @@ file. The strict inventory remains available as an optional diagnostic; no live 
 ### Connectivity-independent local preparation and play
 
 The current preview no longer enforces disconnected-host inventory checks. Earlier build-history references to mandatory disconnection describe older releases. `--confirm-closed` is the process-closure confirmation; `--confirm-disconnected` remains a compatibility alias. Plan, Prepare, Verify and Restore retain pinned hashes, backup-aware writes and local port conflict checks. A functioning IPv4 loopback listener is necessary for actual play, not file preparation. No external services are contacted by the preparation tool, and no client egress or account-ban guarantee is implied.
+
+### Native Windows resource cache verification
+
+The native patcher now reads HKCU\\Software\\CCP\\EVEONLINE\\CACHEFOLDER rather than skipping the Wine-only check. Prepare asks separately before configuring it to the parent of the selected tq-offline folder (not ResFiles itself). Keep the .eveoffline-cachefolder-prior.json file in that copy. Restore with --confirm-cache-write reinstates the prior value, including an unset value, only if it has not been changed externally. This registry value is shared by other EVE clients for the current Windows user. Plan and Verify are read-only with respect to the registry. Verification now reports progress every 10,000 resource-index rows. Historical statements about no registry edits describe earlier previews; no network settings are changed.

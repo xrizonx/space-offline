@@ -1036,7 +1036,7 @@ def check_prefs(c):
     return ok, lines
 
 
-def check_resfiles(c):
+def check_resfiles(c, progress=None):
     root = Path(c.args.resfiles) if c.args.resfiles else c.client.parent / "ResFiles"
     names = c.m.get("resfiles_check", [])
     if not names:
@@ -1052,21 +1052,27 @@ def check_resfiles(c):
             continue
         rows = missing = wrong = 0
         first = []
+        if progress:
+            progress(f"Checking {n}: local cache file sizes (large caches may take a while)...")
         for line in idx.read_bytes().decode("utf-8", "replace").splitlines():
             f = line.split(",")
             if len(f) < 4:
                 continue
             rows += 1
+            if progress and rows % 10000 == 0:
+                progress(f"  {n}: {rows:,} rows checked; {missing:,} missing; {wrong:,} wrong size")
             p = root / f[1]
             try:
                 size = p.stat().st_size
             except OSError:
                 missing += 1
-                first.append(f"missing {f[1]}")
+                if len(first) < 5:
+                    first.append(f"missing {f[1]}")
                 continue
             if f[3].isdigit() and size != int(f[3]):
                 wrong += 1
-                first.append(f"size {f[1]}")
+                if len(first) < 5:
+                    first.append(f"size {f[1]}")
         if missing or wrong:
             ok = False
             lines.append(f"resfiles: {n}: {rows} rows, {missing} missing, {wrong} wrong size (a miss is a CDN download): {', '.join(first[:5])}")
@@ -1084,6 +1090,13 @@ def cachefolder_check(client):
     """
     drive_c, _ = prefs_folder(client)
     if drive_c is None:
+        if os.name == "nt":
+            import importlib.util
+            spec = importlib.util.spec_from_file_location(
+                "native_cachefolder", HERE / "windows" / "cachefolder.py")
+            native = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(native)
+            return native.check(client)
         return None, ["cachefolder: skipped (the install is not under a Wine drive_c)"]
     prefix = drive_c.parent
     reg = prefix / "user.reg"
@@ -1145,7 +1158,7 @@ def do_verify(c, st=None, out=print):
             out(("ok   " if ln.endswith(": ok") else "note " if ok is None else "FAIL " if ln.startswith("cachefolder") else "") + ln)
         if ok is False:
             code = max(code, 1)
-        ok, lines = check_resfiles(c)
+        ok, lines = check_resfiles(c, progress=(lambda line: print(line, flush=True)) if out is print else out)
         for ln in lines:
             out(("ok   " if ln.endswith("present") else "FAIL ") + ln)
         if not ok:
