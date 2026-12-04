@@ -490,6 +490,8 @@ pub(crate) fn skill_training_tick(reg: &mut Registry, now: i64) {
             reg.schedule(Duration::ZERO, push);
             // A new level changes what the skill gives the client's dogma.
             crate::brain::announce_later(reg, character_id);
+            let rows = queue_rows(reg, character_id);
+            reg.schedule(Duration::ZERO, crate::skill::QueueSaved { character_id, rows });
         }
     }
 }
@@ -509,6 +511,22 @@ pub(crate) fn skill_queue_rows(reg: &mut Registry, actor: Option<i64>) -> PyValu
         crate::brain::announce(reg, id);
     }
     queue_rows(reg, id)
+}
+
+/// Read-only view for character selection, including offline training.
+/// Ignore already elapsed rows without altering the persisted queue. The
+/// normal world clock / skill handler remains responsible for settling SP.
+pub(crate) fn active_training_summary(
+    reg: &Registry,
+    id: i64,
+    now: i64,
+) -> Option<(crate::skill::QueueRow, i64)> {
+    let skills = reg.skills.get(&id)?;
+    let q = reg.skill_queues.get(id)?;
+    let rows = q.rows_in(reg.content(), skills, &paced_attribute(reg, id));
+    let queue_end = rows.last()?.end?;
+    let head = rows.into_iter().find(|r| r.end.is_some_and(|end| end > now))?;
+    Some((head, queue_end))
 }
 
 /// The queue rows as the client reads them, with no settle and no push.
@@ -534,11 +552,9 @@ fn queue_rows(reg: &Registry, id: i64) -> PyValue {
 /// back (`:227`'s `except`), which is right for a queue we refuse and is
 /// why a stale level is dropped rather than refused (`Queue::save`).
 ///
-/// No `OnNewSkillQueueSaved` back. The client keeps its own optimistic copy
-/// on commit, and every caller of `CommitTransaction` in the queue panel
-/// opens a fresh transaction afterwards (`ApplySkillQueue`'s `finally`),
-/// which re-reads `GetSkillQueueAndFreePoints` -- so the server's times
-/// arrive on the very next call anyway.
+/// Publish the authoritative queue after a successful save. The queue panel
+/// can maintain an optimistic local copy, but other client consumers need
+/// the documented OnNewSkillQueueSaved refresh to observe start/resume.
 pub(crate) fn save_new_queue(
     reg: &mut Registry,
     req: &Request<'_>,
@@ -576,6 +592,8 @@ pub(crate) fn save_new_queue(
     if levels_trained {
         crate::brain::announce(reg, id);
     }
+    let rows = queue_rows(reg, id);
+    reg.push(crate::skill::QueueSaved { character_id: id, rows });
     Ok(PyValue::None)
 }
 
@@ -910,6 +928,37 @@ mod skill_training_tests {
     }
 
     #[test]
+    fn saved_queue_notifies_client_and_selection_reports_training() {
+        let mut reg = with_frigate_bought();
+        let id = actor(&reg).unwrap();
+        let wanted = queue_info(&[(MINMATAR_FRIGATE, 1), (MINMATAR_FRIGATE, 2)]);
+        call(&mut reg, "SaveNewQueue", &[wanted.clone()], &activate(true)).unwrap();
+        let rows = PyValue::List(queue(&mut reg));
+        let pending = reg.take_pending();
+        let notice = pending.iter().find(|(_, p)| p.to_push().0 == "OnNewSkillQueueSaved")
+            .expect("authoritative queue notification");
+        assert_eq!(notice.1.to_push().1, vec![rows]);
+        assert_eq!(notice.1.audience(), Some(vec![id]));
+        let now = crate::pyutil::filetime_now();
+        let (head, tail) = active_training_summary(&reg, id, now).unwrap();
+        assert_eq!(head.type_id, MINMATAR_FRIGATE);
+        assert_eq!(head.to_level, 1);
+        assert!(tail > head.end.unwrap());
+        let (next, _) = active_training_summary(&reg, id, head.end.unwrap()).unwrap();
+        assert_eq!(next.to_level, 2);
+        assert!(active_training_summary(&reg, id, tail).is_none());
+        let mut restored = Registry::new(SandboxConfig::default());
+        restored.apply_snapshot(reg.to_snapshot());
+        assert_eq!(active_training_summary(&restored, id, now), Some((head, tail)));
+        call(&mut reg, "AbortTraining", &[], &[]).unwrap();
+        assert!(active_training_summary(&reg, id, now).is_none());
+        reg.take_pending();
+        call(&mut reg, "SaveNewQueue", &[wanted], &activate(true)).unwrap();
+        assert!(reg.take_pending().iter().any(|(_, p)| p.to_push().0 == "OnNewSkillQueueSaved"));
+        assert!(active_training_summary(&reg, id, crate::pyutil::filetime_now()).is_some());
+    }
+
+    #[test]
     fn a_saved_queue_reads_back_with_the_clients_end_time() {
         let mut reg = with_frigate_bought();
         let saved = call(
@@ -1144,7 +1193,7 @@ mod skill_training_tests {
         let events: Vec<&str> = due.iter().map(|p| p.to_push().0).collect();
         assert_eq!(
             events,
-            vec!["OnServerSkillsChanged", "OnServerBrainUpdated"]
+            vec!["OnServerSkillsChanged", "OnServerBrainUpdated", "OnNewSkillQueueSaved"]
         );
         assert_eq!(due[0].audience(), Some(vec![id]));
         assert!(!reg.skill_queues.get(id).is_some_and(|q| q.is_training()));

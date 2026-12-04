@@ -201,10 +201,14 @@ impl Character {
     /// (`start::prepare_delete`).
     #[cfg(test)]
     fn to_row(&self) -> PyValue {
-        self.to_row_deleting(None)
+        self.to_row_deleting(None, None)
     }
 
-    fn to_row_deleting(&self, delete_at: Option<i64>) -> PyValue {
+    fn to_row_deleting(
+        &self,
+        delete_at: Option<i64>,
+        training: Option<(crate::skill::QueueRow, i64)>,
+    ) -> PyValue {
         let opt = |v: Option<i64>| v.map(PyValue::Int).unwrap_or(PyValue::None);
         keyval(vec![
             ("characterID", PyValue::Int(self.character_id)),
@@ -222,22 +226,15 @@ impl Character {
             ("shipTypeID", PyValue::Int(self.ship_type_id)),
             ("paperdollState", PyValue::Int(self.paperdoll_state)),
             ("finishedSkills", PyValue::List(vec![])),
-            // Not in training. `GetSkillInTrainingInfo` branches on exactly
-            // this and returns an all-None dict when it is None, so the six
-            // fields below are never reached -- the slot code then checks
-            // `currentSkill is not None` and draws no training bar.
-            //
-            // They are carried anyway because the names are confirmed (they
-            // are read in the other branch) and a row that names its whole
-            // column set is a truer stand-in for the real server's. Filling
-            // them in is how a future sandbox puts a skill in training.
-            ("skillTypeID", PyValue::None),
-            ("toLevel", PyValue::None),
-            ("trainingStartTime", PyValue::None),
-            ("trainingEndTime", PyValue::None),
-            ("queueEndTime", PyValue::None),
-            ("finishSP", PyValue::None),
-            ("trainedSP", PyValue::None),
+            // The login screen reads the same real queue as the skill handler.
+            // Paused or exhausted queues keep the all-None wire shape.
+            ("skillTypeID", opt(training.as_ref().map(|(r, _)| r.type_id))),
+            ("toLevel", opt(training.as_ref().map(|(r, _)| r.to_level))),
+            ("trainingStartTime", opt(training.as_ref().and_then(|(r, _)| r.start))),
+            ("trainingEndTime", opt(training.as_ref().and_then(|(r, _)| r.end))),
+            ("queueEndTime", opt(training.as_ref().map(|(_, end)| *end))),
+            ("finishSP", opt(training.as_ref().map(|(r, _)| r.destination_sp))),
+            ("trainedSP", opt(training.as_ref().map(|(r, _)| r.start_sp))),
             // Read as `bool(...)` by `IsPreparingForDeletion`, and returned
             // raw by `GetDeletePrepareTime` -- which the **mouse-over**
             // handler calls, so a missing one throws on every hover.
@@ -3730,7 +3727,12 @@ impl Registry {
                     .iter()
                     .filter(|c| self.may_play(self.caller, c))
                     .map(|c| {
-                        c.to_row_deleting(crate::start::delete_due(&self.deltas, c.character_id))
+                        c.to_row_deleting(
+                            crate::start::delete_due(&self.deltas, c.character_id),
+                            crate::skill_queue::active_training_summary(
+                                self, c.character_id, crate::pyutil::filetime_now(),
+                            ),
+                        )
                     })
                     .collect(),
             ),
