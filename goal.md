@@ -167,3 +167,5 @@ preparation still require operator verification. Targeted CI only.
 - [x] Real Windows client validation: 126,919 resource rows passed; 13,150 unique bytecode members extracted, 21 duplicates handled. Stage 2 revealed missing native pefile/capstone.
 - [x] Source: hash-pinned native wheel bundle and isolated extractor, early dependency/reader smoke, extracted-package smoke, native diagnostic and synthetic regression tests.
 - [ ] Revalidate stage 2 and 3 with the actual client; verify Python 3.15 and live gameplay.
+
+- [x] Build #19 failure investigated: launcher refresh listener callback had an indentation regression. Corrected and added compile-only checks for all Windows Python scripts before native test execution.

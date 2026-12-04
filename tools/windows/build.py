@@ -39,6 +39,10 @@ def check_toolchain(out, report):
 
 
 def python_tests():
+    # Fail quickly on syntax regressions in every native Windows script.
+    for path in sorted((ROOT / "tools/windows").glob("*.py")):
+        compile(path.read_bytes(), str(path), "exec")
+    print("PASS: Windows Python source syntax checks", flush=True)
     for test in ("test_launcher.py", "test_smoke.py", "test_isolation.py",
                  "test_registry.py", "test_build_receipt.py", "test_package.py", "test_bundle_validation.py", "test_listener.py", "test_client_setup.py", "test_content_dependencies.py"):
         run([sys.executable, "-I", str(ROOT / "tools/windows" / test)])

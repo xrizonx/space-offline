@@ -794,8 +794,7 @@ def main():
             if server is None or server.poll() is not None:
                 local_listener_fault()
             elif not busy and time.monotonic() >= next_listener_check:
-                password.set("")
-            next_listener_check = time.monotonic() + LISTENER_CHECK_INTERVAL
+                next_listener_check = time.monotonic() + LISTENER_CHECK_INTERVAL
                 pid = server.pid
                 work(lambda: monitor_local_listener(pid), local_listener_done)
         if server is not None:
