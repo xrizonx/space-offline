@@ -50,10 +50,14 @@ def unpack_wheel(path, destination):
     with zipfile.ZipFile(path) as archive:
         seen = set()
         for entry in archive.infolist():
-            name = entry.filename.rstrip("/")
+            # ZipInfo.filename may normalize separators or truncate NULs.
+            # Validate the original central-directory name, not the sanitized alias.
+            original = entry.orig_filename
+            name = original.rstrip("/")
             rel = PurePosixPath(name)
             if (not name or rel.is_absolute() or ".." in rel.parts or
-                    "\\" in name or ":" in name or rel.as_posix() != name or
+                    "\\" in name or ":" in name or "\x00" in original or
+                    rel.as_posix() != name or
                     any(part.endswith((".", " ")) for part in rel.parts) or
                     stat.S_ISLNK(entry.external_attr >> 16)):
                 raise ValueError(f"Unsafe wheel member: {entry.filename!r}")

@@ -45,7 +45,18 @@ class DependencyTests(unittest.TestCase):
                 out = root / "site"
                 out.mkdir()
                 with zipfile.ZipFile(wheel, "w") as archive:
-                    archive.writestr(name, b"data")
+                    # ZipInfo normalizes Windows separators on construction.
+                    # Write a legal placeholder and patch both ZIP header names
+                    # with equal-length bytes to exercise the actual malformed input.
+                    archive.writestr(name.replace("\\", "/"), b"data")
+                if "\\" in name:
+                    original = name.replace("\\", "/").encode("ascii")
+                    malformed = name.encode("ascii")
+                    raw = wheel.read_bytes()
+                    self.assertEqual(raw.count(original), 2)
+                    wheel.write_bytes(raw.replace(original, malformed))
+                with zipfile.ZipFile(wheel) as archive:
+                    self.assertEqual(archive.infolist()[0].orig_filename, name)
                 with self.assertRaisesRegex(ValueError, "Unsafe"):
                     deps.unpack_wheel(wheel, out)
 

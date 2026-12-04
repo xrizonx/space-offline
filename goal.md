@@ -169,3 +169,5 @@ preparation still require operator verification. Targeted CI only.
 - [ ] Revalidate stage 2 and 3 with the actual client; verify Python 3.15 and live gameplay.
 
 - [x] Build #19 failure investigated: launcher refresh listener callback had an indentation regression. Corrected and added compile-only checks for all Windows Python scripts before native test execution.
+
+- [x] Build #21 failure: Windows ZipInfo normalized the malformed backslash test fixture. Validate orig_filename and use raw equal-length ZIP header replacements in the regression test. Confirmed both dependency wheel checksums against PyPI; added early native dependency import/DLL/section probe before Rust compilation and reuse verified wheels in packaging. CI retest pending.

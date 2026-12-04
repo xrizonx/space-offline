@@ -129,7 +129,12 @@ def package(report_file, destination, development_preview=False):
         staging = Path(temp) / "preview.zip"
         tracked = Path(temp) / "tracked.zip"
         source = Path(temp) / "complete-source.tar.gz"
-        wheels = deps.download_wheels(Path(temp) / "wheels")
+        # CI probes the exact pinned wheels before compiling. Reuse only after
+        # checking hashes; local builders can explicitly acquire them if absent.
+        if deps.WHEEL_DIR.exists():
+            wheels = deps.verify_wheels(deps.WHEEL_DIR)
+        else:
+            wheels = deps.download_wheels(Path(temp) / "wheels")
         subprocess.run(["git", "archive", "--format=zip", "--prefix=" + prefix,
                         "--output=" + str(tracked), revision], cwd=ROOT, check=True)
         subprocess.run(["git", "archive", "--format=tar.gz", "--prefix=" + prefix,

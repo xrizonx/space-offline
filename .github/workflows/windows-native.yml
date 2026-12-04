@@ -77,6 +77,13 @@ jobs:
         with:
           name: audited-windows-registry
           path: out/ci-input
+      - name: Verify native content dependencies before expensive compilation
+        shell: pwsh
+        run: |
+          python -I tools/windows/content_dependencies.py --download
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -I tools/windows/content_dependencies.py --probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Extract audited registry and verify on Windows
         shell: pwsh
         run: |
