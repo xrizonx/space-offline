@@ -73,7 +73,8 @@ fn check(operation: &str, path: &Path) -> io::Result<()> {
             Some(11) => "profile volume is not a fixed NTFS drive",
             Some(21) => "missing profile ancestor",
             Some(22) => "profile ancestor is a reparse point",
-            Some(23) => "profile ancestor is a repository or cannot be inspected",
+            Some(23) => "control directory is a repository or Git marker could not be inspected",
+            Some(24) => "private Git ignore guard missing, unsafe or invalid",
             Some(12) => "profile parent access control",
             Some(13) => "private directory creation",
             Some(14) => "private directory verification",
@@ -217,6 +218,26 @@ mod tests {
             .unwrap();
         assert!(status.success(), "grant deliberately broad write access to synthetic file");
         assert!(Accounts::load(&path).unwrap_err().contains("private Windows ACL check failed"));
+    }
+
+    #[test]
+    fn private_git_guard_is_required_and_control_repo_is_refused() {
+        let dir = Scratch::new();
+        let ignore = dir.0.join(".gitignore");
+        verify_file(&dir.0.join("admin.token")).unwrap_err();
+        assert_eq!(fs::read_to_string(&ignore).unwrap(),
+                   "# Private Space Offline control files; never commit.\n*\n");
+        let token = dir.0.join("admin.token");
+        write_private(&token, "synthetic-only\n").unwrap();
+        fs::write(&ignore, "!admin.token\n").unwrap();
+        assert!(verify_file(&token).is_err());
+        assert!(write_private(&token, "must-not-write\n").is_err());
+        assert_eq!(fs::read_to_string(&token).unwrap(), "synthetic-only\n");
+        fs::write(&ignore, "# Private Space Offline control files; never commit.\n*\n").unwrap();
+        verify_file(&token).unwrap();
+        fs::create_dir(dir.0.join(".git")).unwrap();
+        assert!(prepare_dir(&dir.0).is_err());
+        assert!(verify_file(&token).is_err());
     }
 
     #[test]

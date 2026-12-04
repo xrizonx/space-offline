@@ -39,7 +39,11 @@ try {
         throw 'A local NTFS volume is required'
     }
 
-    # No junctions, symlinks or Git worktrees on the directory chain.
+    # No junctions or symlinks on the directory chain. A user's profile can
+    # itself be inside a Git worktree (e.g. dotfiles). Do not confuse that
+    # with an unsafe private control directory. Track whether a repository
+    # marker exists for the private ignore guard below.
+    $repoAncestor = $false
     for ($ancestor = [IO.DirectoryInfo]::new($parent); $null -ne $ancestor; $ancestor = $ancestor.Parent) {
         $stage = 21
         if (-not $ancestor.Exists) { throw 'Missing profile ancestor' }
@@ -48,7 +52,7 @@ try {
         $stage = 23
         if ([IO.File]::Exists([IO.Path]::Combine($ancestor.FullName, '.git')) -or
             [IO.Directory]::Exists([IO.Path]::Combine($ancestor.FullName, '.git'))) {
-            throw 'Repository paths are not allowed'
+            $repoAncestor = $true
         }
     }
 
@@ -123,6 +127,39 @@ try {
     }
     $stage = 14
     Assert-Private $dir $true
+    # A control directory must never itself be a repository. Keep all
+    # control artifacts ignored even if a parent is a dotfiles worktree.
+    # Only the dedicated, already verified private directory is modified.
+    $stage = 23
+    $git = [IO.Path]::Combine($dir, '.git')
+    if ([IO.File]::Exists($git) -or [IO.Directory]::Exists($git)) {
+        throw 'Control directory is a repository'
+    }
+    $stage = 24
+    $ignore = [IO.Path]::Combine($dir, '.gitignore')
+    $ignoreText = "# Private Space Offline control files; never commit." + [char]10 + "*" + [char]10
+    if ($op -eq 'prepare' -and -not [IO.File]::Exists($ignore)) {
+        # When moving into a repository ancestor, refuse an old directory
+        # containing credentials without an established ignore guard.
+        # The launcher can select a fresh dedicated directory instead.
+        if ($repoAncestor -and @([IO.Directory]::EnumerateFileSystemEntries($dir)).Count -ne 0) {
+            throw 'Existing control directory under repository lacks ignore guard'
+        }
+        $ignoreSecurity = [Security.AccessControl.FileSecurity]::new()
+        $ignoreSecurity.SetOwner($sid)
+        $ignoreSecurity.SetAccessRuleProtection($true, $false)
+        $ignoreRule = [Security.AccessControl.FileSystemAccessRule]::new(
+            $sid, $full, [Security.AccessControl.AccessControlType]::Allow)
+        $ignoreSecurity.AddAccessRule($ignoreRule)
+        $ignoreStream = [IO.FileStream]::new($ignore, [IO.FileMode]::CreateNew,
+            $full, [IO.FileShare]::None, 4096, [IO.FileOptions]::None, $ignoreSecurity)
+        try {
+            $ignoreBytes = [Text.Encoding]::ASCII.GetBytes($ignoreText)
+            $ignoreStream.Write($ignoreBytes, 0, $ignoreBytes.Length)
+        } finally { $ignoreStream.Dispose() }
+    }
+    Assert-Private $ignore $false
+    if ([IO.File]::ReadAllText($ignore) -cne $ignoreText) { throw 'Invalid private ignore guard' }
     $stage = 15
     switch ($op) {
         'prepare' {}

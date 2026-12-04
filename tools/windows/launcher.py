@@ -156,7 +156,8 @@ def prepare_control_directory(root=ROOT):
                14: "directory not private", 16: "parent owner unexpected",
                17: "parent descriptor invalid", 18: "unsupported parent ACL",
                19: "parent permits destructive access", 21: "missing ancestor",
-               22: "reparse ancestor", 23: "repository ancestor"}
+               22: "reparse ancestor", 23: "control directory is a repository or marker inspection failed",
+               24: "private Git ignore guard missing, unsafe or invalid"}
     errors = []
     seen = set()
     for parent in roots:
