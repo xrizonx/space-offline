@@ -147,3 +147,11 @@ Build 11 (47296343189): native development preview, both smokes and package uplo
 Owner approved publishing complete local-only client preparation tools on 2026-12-04, not client data. Add operator menu and explicit command-line plan/prepare/verify/restore wrapper around the existing backup-aware tool. Add bounded path-safe local code.ccp unpacking, fresh staging and full preparation lease; generate out/pyc before content extraction, retain verification and offline checks. Add five synthetic archive/command tests and guide. No automatic client download, launch, registry change or release qualification. Native operator validation pending.
 
 Run 13 (47305513241): 163 Python, 13 targeted Rust and 53 loopback tests green. Harden first-run preparation against redirected paths, hard-linked writable files, corrupt/truncated bytecode, incomplete extraction and mismatched source archive. Persistent pending marker blocks startup until verification; verify selected client provenance before server start. Add root quickstart, package-required tool checks, SHA256 sidecar, native build/package log artifacts and extracted-package setup smoke. Explicit fresh preview rebuild requested by owner; 5+40 minute cap, no full-suite claim or client data in CI. Native package and real client validation pending.
+
+Run 14 (47309345915): hardened native preview succeeded. Operator reported
+Invalid network address before setup. Correct numeric IPv6 scope handling for
+matching interface-local addresses, retain gateway/connected-interface refusal,
+add diagnostic context and synthetic coverage. Report pinned start.ini state and
+verify the exact prepared hash after the existing backup-aware tool. Do not
+accept a build-number-only file rewrite. Actual inventory and local client
+preparation still require operator verification. Targeted CI only.

@@ -5,6 +5,7 @@ import base64
 import ipaddress
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -66,14 +67,30 @@ def family(row):
 
 def address(row, key, version, network=False):
     value = row.get(key)
-    if not isinstance(value, str) or "%" in value:
-        raise IsolationError("Invalid network address.")
+    location = f"{key}, interface {index(row)}, IPv{version}"
+    if not isinstance(value, str):
+        raise IsolationError(f"Invalid network address ({location}).")
+    scoped = "%" in value
+    if scoped:
+        # Windows can return numeric IPv6 zone identifiers. The zone must
+        # agree with the inventory's interface, not merely be stripped.
+        # A scoped next hop remains a gateway and is rejected by validate().
+        match = re.fullmatch(r"([^%/]+)%([1-9][0-9]*)(/[0-9]+)?", value)
+        if (version != 6 or match is None
+                or match.group(2) != str(index(row))
+                or bool(match.group(3)) != network):
+            raise IsolationError(f"Invalid IPv6 scope ({location}).")
+        value = match.group(1) + (match.group(3) or "")
     try:
         parsed = ipaddress.ip_network(value, strict=True) if network else ipaddress.ip_address(value)
     except ValueError:
-        raise IsolationError("Invalid network address.") from None
+        raise IsolationError(f"Invalid network address ({location}).") from None
     if parsed.version != version:
-        raise IsolationError("Network address family mismatch.")
+        raise IsolationError(f"Network address family mismatch ({location}).")
+    if scoped:
+        ip = parsed.network_address if network else parsed
+        if not (ip.is_link_local or ip.is_multicast or ip.is_loopback):
+            raise IsolationError(f"Unexpected IPv6 scope ({location}).")
     return parsed
 
 

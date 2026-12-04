@@ -68,6 +68,36 @@ class ClientSetupTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Hard-linked"):
                 setup.launcher.refuse_linked_path(alias, single_link=True)
 
+    def test_start_ini_exact_hashes_not_build_number_only(self):
+        import hashlib
+        import json
+        stock = b"[main]\nbuild=1234\ncryptoPack=CryptoAPI\n"
+        prepared = b"[main]\nbuild=1234\ncryptoPack = Placebo\n"
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            client = root / "tq-offline"
+            client.mkdir()
+            patches = root / "tools/patches"
+            patches.mkdir(parents=True)
+            entry = {"kind": "ini", "sha256_stock": hashlib.sha256(stock).hexdigest(),
+                     "sha256_patched": hashlib.sha256(prepared).hexdigest(),
+                     "set": {"main.cryptoPack": "Placebo"}}
+            (patches / "1234.json").write_text(json.dumps({"files": {"start.ini": entry}}),
+                                              encoding="utf-8")
+            path = client / "start.ini"
+            with mock.patch.object(setup.launcher, "ROOT", root), \
+                    mock.patch.object(setup.launcher, "pinned_build", return_value="1234"):
+                path.write_bytes(stock)
+                self.assertEqual(setup.inspect_start_ini(client), "stock")
+                with self.assertRaisesRegex(ValueError, "expected prepared hash"):
+                    setup.inspect_start_ini(client, prepared=True)
+                path.write_bytes(prepared)
+                self.assertEqual(setup.inspect_start_ini(client, prepared=True), "prepared")
+                path.write_bytes(stock + b"unknown=1\n")
+                with self.assertRaisesRegex(ValueError, "neither the pinned"):
+                    setup.inspect_start_ini(client)
+                self.assertEqual(path.read_bytes(), stock + b"unknown=1\n")
+
     def test_write_requires_explicit_confirmation(self):
         for action in ("prepare", "restore"):
             with mock.patch.object(setup, "preflight") as pre:
@@ -79,6 +109,7 @@ class ClientSetupTests(unittest.TestCase):
         client = Path("fixture path/tq-offline")
         with mock.patch.object(setup, "preflight", return_value=client), \
                 mock.patch.object(setup, "verify_writable_copy"), \
+                mock.patch.object(setup, "inspect_start_ini"), \
                 mock.patch.object(setup.launcher.isolation, "check"), \
                 mock.patch.object(setup.launcher, "content_prepare_command", return_value=["content"]), \
                 mock.patch.object(setup.subprocess, "run") as run:

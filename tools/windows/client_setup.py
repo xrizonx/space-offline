@@ -1,6 +1,7 @@
 """Operator-run setup for a personally owned, separate pinned offline client."""
 import argparse
 import importlib.util
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,7 @@ def preflight(selected, confirmed):
     for name in ("code.ccp", "resfileindex.txt"):
         if not (client / name).is_file():
             raise ValueError("Missing local client file: " + name)
+    print("Preflight: checking disconnected Windows network inventory", flush=True)
     launcher.isolation.check()
     if any(launcher.reachable(port) for port in (26000, 5222, 8443, 8090)):
         raise ValueError("Stop every local game server before preparation")
@@ -40,6 +42,33 @@ def verify_writable_copy(client):
         for suffix in (".eveoffline-orig", ".eveoffline-tmp"):
             launcher.refuse_linked_path(path.with_name(path.name + suffix),
                                        single_link=True, allow_missing=True)
+
+
+def inspect_start_ini(client, *, prepared=False):
+    """Use the exact pinned manifest, not a build-number-only rewrite.
+
+    Existing eve_patch.py applies the INI change and retains its verified
+    original backup. This check gives the operator an actionable result.
+    """
+    manifest = json.loads((launcher.ROOT / "tools/patches" /
+                           (launcher.pinned_build() + ".json")).read_text(encoding="utf-8"))
+    entry = manifest["files"]["start.ini"]
+    if entry["kind"] != "ini":
+        raise ValueError("Unexpected pinned start.ini manifest entry")
+    path = launcher.refuse_linked_path(client / "start.ini")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if digest == entry["sha256_patched"]:
+        state = "prepared"
+    elif digest == entry["sha256_stock"]:
+        state = "stock"
+    else:
+        raise ValueError("start.ini matches neither the pinned stock nor prepared SHA-256. "
+                         "Obtain the exact stock file for this build; do not edit the build number.")
+    if prepared and state != "prepared":
+        raise ValueError("start.ini did not reach the expected prepared hash")
+    expected = ", ".join(f"{key}={value}" for key, value in entry["set"].items())
+    print(f"start.ini: {state}; expected offline setting: {expected}", flush=True)
+    return state
 
 
 def patch_command(client, action):
@@ -68,12 +97,15 @@ def run_action(selected, action, confirmed, write_confirmed=False):
             print("Stopped during setup stage:", stage, file=sys.stderr)
             raise
 
+    if action in ("plan", "prepare", "verify"):
+        inspect_start_ini(client, prepared=action == "verify")
     if action == "plan":
         run(patch_command(client, "plan"))
     elif action == "prepare":
         run(patch_command(client, "plan"))
         run(patch_command(client, "apply"))
         run(patch_command(client, "verify"))
+        inspect_start_ini(client, prepared=True)
         run(launcher.content_prepare_command(str(client), True))
         launcher.isolation.check()
         print("PASS: client and local content verified. Open Launch.cmd.")
