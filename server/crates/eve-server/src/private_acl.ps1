@@ -41,9 +41,11 @@ try {
 
     # No junctions, symlinks or Git worktrees on the directory chain.
     for ($ancestor = [IO.DirectoryInfo]::new($parent); $null -ne $ancestor; $ancestor = $ancestor.Parent) {
-        if (-not $ancestor.Exists -or ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            throw 'Unexpected profile path'
-        }
+        $stage = 21
+        if (-not $ancestor.Exists) { throw 'Missing profile ancestor' }
+        $stage = 22
+        if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse profile ancestor' }
+        $stage = 23
         if ([IO.File]::Exists([IO.Path]::Combine($ancestor.FullName, '.git')) -or
             [IO.Directory]::Exists([IO.Path]::Combine($ancestor.FullName, '.git'))) {
             throw 'Repository paths are not allowed'

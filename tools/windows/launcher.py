@@ -130,12 +130,56 @@ def save_settings(client_folder, file=SETTINGS):
         tmp.unlink(missing_ok=True)
 
 
-def control_directory(root=ROOT):
-    local = Path(os.environ.get("SPACE_OFFLINE_CONTROL_ROOT") or os.environ.get("LOCALAPPDATA", ""))
+def control_directory(root=ROOT, parent=None):
+    local = Path(parent or os.environ.get("SPACE_OFFLINE_CONTROL_ROOT") or os.environ.get("LOCALAPPDATA", ""))
     if not local.is_absolute():
         raise ValueError("LocalApplicationData directory unavailable.")
     identity = hashlib.sha256(str(root.resolve()).casefold().encode("utf-8")).hexdigest()[:16]
     return local / ("SpaceOffline-Control-dev-" + identity)
+
+
+def prepare_control_directory(root=ROOT):
+    """Choose only a profile directory accepted by the same server ACL helper.
+    No permissions on the profile or existing directories are changed.
+    """
+    import base64
+    override = os.environ.get("SPACE_OFFLINE_CONTROL_ROOT")
+    roots = [override] if override else [os.environ.get("LOCALAPPDATA"), os.environ.get("USERPROFILE")]
+    system = Path(os.environ.get("SystemRoot", ""))
+    if not system.is_absolute():
+        raise ValueError("Windows SystemRoot unavailable.")
+    shell = system / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    script = (root / "server/crates/eve-server/src/private_acl.ps1").read_text(encoding="utf-8")
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    reasons = {10: "invalid profile or directory path", 11: "not fixed NTFS",
+               12: "parent ACL unreadable", 13: "directory creation failed",
+               14: "directory not private", 16: "parent owner unexpected",
+               17: "parent descriptor invalid", 18: "unsupported parent ACL",
+               19: "parent permits destructive access", 21: "missing ancestor",
+               22: "reparse ancestor", 23: "repository ancestor"}
+    errors = []
+    seen = set()
+    for parent in roots:
+        if not parent or not Path(parent).is_absolute() or parent.casefold() in seen:
+            continue
+        seen.add(parent.casefold())
+        candidate = control_directory(root, parent)
+        env = os.environ.copy()
+        env.update(EVE_PRIVATE_ACL_OPERATION="prepare", EVE_PRIVATE_ACL_PATH=str(candidate))
+        try:
+            result = subprocess.run([str(shell), "-NoLogo", "-NoProfile", "-NonInteractive",
+                                     "-EncodedCommand", encoded], env=env,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, timeout=15,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.TimeoutExpired):
+            errors.append(f"{parent}: ACL helper unavailable or timed out")
+            continue
+        if result.returncode == 0:
+            return candidate
+        errors.append(f"{parent}: {reasons.get(result.returncode, 'ACL helper failed')} (code {result.returncode})")
+    raise ValueError("No verified private dev control directory. " + "; ".join(errors)
+                     + ". Normal world remains available. Do not change profile ACLs or delete saves.")
 
 
 def server_args(stopfile, signup, dev=False, control=None):
@@ -497,12 +541,11 @@ def main():
 
     def start_done(options):
         nonlocal server, stopfile, ready, started, stopping, next_probe, active_dev, active_signup, control, live_log, listener_fault
-        requested_dev, requested_signup = options
+        requested_dev, requested_signup, selected_control = options
         ports = (PORT, 5222, 8443, ADMIN_PORT) if requested_dev else (PORT, 5222, 8443)
         if any(reachable(port) for port in ports):
             raise ValueError("A required local game, chat, gateway or dashboard port is occupied.")
         world = DEV_WORLD if requested_dev else WORLD
-        selected_control = control_directory() if requested_dev else None
         world.parent.mkdir(parents=True, exist_ok=True)
         logdir = ROOT / "logs/windows"
         logdir.mkdir(parents=True, exist_ok=True)
@@ -554,17 +597,21 @@ def main():
         status.set(f"{action.capitalize()} running; progress is shown below.")
         def setup_worker():
             result = run_setup_action(selected, action, selected_log, writes, cache_ok)
+            control_path = None
             if start_after:
                 server_preflight(selected, options[0])
-            return result
-        def finished(logpath):
+                if options[0]:
+                    control_path = prepare_control_directory()
+            return result, control_path
+        def finished(result):
+            logpath, control_path = result
             if action in ("prepare", "verify"):
                 try:
                     save_settings(selected)
                 except (OSError, ValueError):
                     messagebox.showwarning("Settings", "Setup passed, but the folder preference could not be saved.")
             if start_after:
-                start_done(options)
+                start_done((*options, control_path))
             else:
                 status.set(f"{action.capitalize()} completed. Log: {logpath.name}")
                 messagebox.showinfo("Client setup", f"{action.capitalize()} completed.\nLog: {logpath}")
@@ -603,8 +650,8 @@ def main():
         selected = path.get()
         def prepare_server():
             server_preflight(selected, options[0])
-            return options
-        status.set("Verifying content bundle...")
+            return (*options, prepare_control_directory() if options[0] else None)
+        status.set("Verifying content bundle and private dev controls if selected...")
         work(prepare_server, start_done)
 
     def stop():

@@ -70,7 +70,10 @@ fn check(operation: &str, path: &Path) -> io::Result<()> {
         // arbitrary exception text, paths, environment or credentials.
         let reason = match status.code() {
             Some(10) => "profile/path or allowed filename",
-            Some(11) => "volume or profile ancestor",
+            Some(11) => "profile volume is not a fixed NTFS drive",
+            Some(21) => "missing profile ancestor",
+            Some(22) => "profile ancestor is a reparse point",
+            Some(23) => "profile ancestor is a repository or cannot be inspected",
             Some(12) => "profile parent access control",
             Some(13) => "private directory creation",
             Some(14) => "private directory verification",

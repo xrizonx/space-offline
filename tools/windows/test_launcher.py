@@ -252,5 +252,30 @@ class LauncherTests(unittest.TestCase):
             self.assertTrue(launcher.probe_server(123)[0])
 
 
+    def test_dev_control_uses_verified_profile_fallback(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / "server/crates/eve-server/src/private_acl.ps1"
+            script.parent.mkdir(parents=True)
+            script.write_text("exit 0", encoding="utf-8")
+            local = root / "Local"
+            profile = root / "Profile"
+            env = {"LOCALAPPDATA": str(local), "USERPROFILE": str(profile),
+                   "SystemRoot": str(root)}
+            with mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch.object(launcher.subprocess, "run", side_effect=[
+                        mock.Mock(returncode=22), mock.Mock(returncode=0)]) as run:
+                selected = launcher.prepare_control_directory(root)
+                self.assertEqual(selected.parent, profile)
+                self.assertEqual(run.call_count, 2)
+            with mock.patch.dict(os.environ, dict(env, SPACE_OFFLINE_CONTROL_ROOT=str(local)), clear=True), \
+                    mock.patch.object(launcher.subprocess, "run", return_value=mock.Mock(returncode=22)) as run:
+                with self.assertRaisesRegex(ValueError, "reparse ancestor"):
+                    launcher.prepare_control_directory(root)
+                self.assertEqual(run.call_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

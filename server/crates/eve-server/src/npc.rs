@@ -941,7 +941,13 @@ pub fn slim(n: &Npc) -> destiny::Slim {
         owner_id: n.kind.owner_corp_id,
         char_id: None,
         corp_id: Some(n.kind.owner_corp_id),
-        response_thresholds: Some((n.kind.hostile_threshold, n.kind.friendly_threshold)),
+        // Law ships are not generally hostile to neutral pilots. The law brain
+        // still selects its offender and applies crimewatch independently.
+        // Keep pirate thresholds unchanged and do not fake ownership.
+        response_thresholds: Some((
+            if n.law.is_some() { 0.0 } else { n.kind.hostile_threshold },
+            n.kind.friendly_threshold,
+        )),
     }
 }
 
@@ -2575,6 +2581,18 @@ mod tests {
     /// `IsCharacter` 90,000,000..=2,147,483,647 (`:318-319`) [V]; thresholds
     /// the type's own 11.0 [V-data], hostile because `11.0 > 0.0`
     /// (`is_npc_hostile`, `npcs/client/entitystandings.py:20-21`) [V].
+    #[test]
+    fn law_slim_does_not_mark_neutral_pilots_as_pirate_targets() {
+        let mut n = idle();
+        n.law = Some(Law { offender: ALICE });
+        let s = slim(&n);
+        assert_eq!(s.owner_id, n.kind.owner_corp_id);
+        assert_eq!(s.response_thresholds, Some((0.0, n.kind.friendly_threshold)));
+        assert_eq!(n.law, Some(Law { offender: ALICE }));
+        n.law = None;
+        assert_eq!(slim(&n).response_thresholds, Some((RESPONSE_THRESHOLD, RESPONSE_THRESHOLD)));
+    }
+
     #[test]
     fn an_npc_slim_reads_as_a_hostile_npc() {
         let s = slim(&idle());
