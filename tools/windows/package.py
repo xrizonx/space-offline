@@ -73,7 +73,14 @@ def validate_report(report, state, binary_dir, development_preview=False):
 def check_archive(archive, prefix, source_links=False):
     required = {prefix + name for name in ("LICENSE.md", "LICENSE-additions.md", "NOTICE",
                                           "goal.md", "tools/windows/Launch.cmd", "Launch.cmd", "Setup.cmd",
-                                          "server/THIRD-PARTY.txt")}
+                                          "Prepare-Client.cmd", "tools/windows/client_setup.py",
+                                          "tools/windows/prepare_bytecode.py",
+                                          "tools/windows/prepare_content.py",
+                                          "tools/windows/preview_setup.py",
+                                          "tools/windows/launcher.py",
+                                          "tools/eve_patch.py", "tools/patches/3720952.json",
+                                          "docs/guides/windows11.md",
+                                          "WINDOWS-QUICKSTART.md", "server/THIRD-PARTY.txt")}
     names = set()
     for member in archive.infolist():
         name = member.filename
@@ -170,6 +177,9 @@ def package(report_file, destination, development_preview=False):
         if output.exists():
             raise ValueError("Package appeared during creation")
         staging.rename(output)
+    checksum = output.with_suffix(".zip.sha256")
+    checksum.write_text(receipt.hash_binary(output)["sha256"] + "  " + output.name + "\n",
+                        encoding="ascii")
     return output
 
 

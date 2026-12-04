@@ -12,6 +12,19 @@ SPEC.loader.exec_module(launcher)
 
 
 class LauncherTests(unittest.TestCase):
+    def test_interrupted_preparation_blocks_startup(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            bundle = root / "content"
+            bundle.mkdir()
+            (bundle / "MANIFEST.tsv").touch()
+            (root / "content-preparation.pending").touch()
+            with mock.patch.object(launcher, "BUNDLE", bundle):
+                with self.assertRaisesRegex(ValueError, "interrupted"):
+                    launcher.require_manifest()
+                self.assertEqual(launcher.require_manifest(allow_preparing=True),
+                                 bundle / "MANIFEST.tsv")
+
     def test_missing_manifest_has_first_run_guidance(self):
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.object(launcher, "BUNDLE", Path(tmp)):

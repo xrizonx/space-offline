@@ -96,7 +96,9 @@ jobs:
         shell: pwsh
         timeout-minutes: 35
         run: |
-          python -I tools/windows/build.py --jobs 2 --preview
+          New-Item -ItemType Directory -Force out/ci-logs | Out-Null
+          $PSNativeCommandUseErrorActionPreference = $false
+          python -u -I tools/windows/build.py --jobs 2 --preview 2>&1 | Tee-Object -FilePath out/ci-logs/native-build.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Explicit full release qualification
         if: env.BUILD_MODE == 'qualification'
@@ -113,16 +115,50 @@ jobs:
           if ($receipts.Count -ne 1) { throw "Expected exactly one fresh receipt" }
           $packageArgs = @('-I', 'tools/windows/package.py', '--receipt', $receipts[0].FullName)
           if ($env:BUILD_MODE -eq 'preview') { $packageArgs += '--development-preview' }
-          python @packageArgs
+          New-Item -ItemType Directory -Force out/ci-logs | Out-Null
+          $PSNativeCommandUseErrorActionPreference = $false
+          python @packageArgs 2>&1 | Tee-Object -FilePath out/ci-logs/package.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify the actual extracted preview in a fresh path
+        if: env.BUILD_MODE != 'targeted'
+        shell: pwsh
+        run: |
+          $zips = @(Get-ChildItem -LiteralPath out/windows-dist -Filter '*.zip' -File)
+          if ($zips.Count -ne 1) { throw 'Expected exactly one package ZIP' }
+          $dest = Join-Path $PWD 'out/ci-package smoke'
+          if (Test-Path -LiteralPath $dest) { throw 'Package smoke destination already exists' }
+          python -m zipfile -e $zips[0].FullName $dest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $roots = @(Get-ChildItem -LiteralPath $dest -Directory)
+          if ($roots.Count -ne 1) { throw 'Expected one extracted package root' }
+          Push-Location -LiteralPath $roots[0].FullName
+          try {
+            $PSNativeCommandUseErrorActionPreference = $false
+            python -I tools/windows/preview_setup.py 2>&1 | Tee-Object -FilePath (Join-Path $env:GITHUB_WORKSPACE 'out/ci-logs/package-smoke.log')
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python -I tools/windows/client_setup.py --help
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python -I tools/windows/prepare_content.py --help
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
       - name: Upload native preview
         if: env.BUILD_MODE != 'targeted'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: space-offline-windows-x64-${{ env.BUILD_MODE }}
-          path: out/windows-dist/*.zip
+          path: |
+            out/windows-dist/*.zip
+            out/windows-dist/*.zip.sha256
           if-no-files-found: error
           retention-days: 30
+      - name: Upload native build and package logs even on failure
+        if: always() && env.BUILD_MODE != 'targeted'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-native-build-logs
+          path: out/ci-logs/*.log
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Upload build receipts even on failure
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

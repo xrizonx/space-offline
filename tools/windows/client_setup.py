@@ -1,6 +1,7 @@
 """Operator-run setup for a personally owned, separate pinned offline client."""
 import argparse
 import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -28,6 +29,19 @@ def preflight(selected, confirmed):
     return client
 
 
+def verify_writable_copy(client):
+    manifest_path = launcher.ROOT / "tools/patches" / (launcher.pinned_build() + ".json")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    for rel in manifest["files"]:
+        path = client / rel
+        if not path.is_relative_to(client) or ".." in Path(rel).parts:
+            raise ValueError("Invalid preparation manifest path")
+        launcher.refuse_linked_path(path, single_link=True)
+        for suffix in (".eveoffline-orig", ".eveoffline-tmp"):
+            launcher.refuse_linked_path(path.with_name(path.name + suffix),
+                                       single_link=True, allow_missing=True)
+
+
 def patch_command(client, action):
     if action not in ("plan", "apply", "verify", "revert"):
         raise ValueError("Unknown client preparation action")
@@ -41,10 +55,18 @@ def run_action(selected, action, confirmed, write_confirmed=False):
     if action in ("prepare", "restore") and not write_confirmed:
         raise ValueError("Explicit permission to modify this separate client copy is required")
     client = preflight(selected, confirmed)
+    if action in ("prepare", "restore"):
+        verify_writable_copy(client)
 
     def run(command):
         launcher.isolation.check()
-        subprocess.run(command, cwd=launcher.ROOT, check=True)
+        stage = command[3] if len(command) > 3 else "content"
+        print("Setup stage:", stage, flush=True)
+        try:
+            subprocess.run(command, cwd=launcher.ROOT, check=True)
+        except subprocess.CalledProcessError:
+            print("Stopped during setup stage:", stage, file=sys.stderr)
+            raise
 
     if action == "plan":
         run(patch_command(client, "plan"))
@@ -53,6 +75,7 @@ def run_action(selected, action, confirmed, write_confirmed=False):
         run(patch_command(client, "apply"))
         run(patch_command(client, "verify"))
         run(launcher.content_prepare_command(str(client), True))
+        launcher.isolation.check()
         print("PASS: client and local content verified. Open Launch.cmd.")
     elif action == "verify":
         run(patch_command(client, "verify"))
@@ -94,6 +117,8 @@ def main():
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, EOFError) as exc:
         print("Client preparation stopped:", exc, file=sys.stderr)
+        print("Review the stage above. Keep .eveoffline-orig backups and existing saves. "
+              "Use Plan/Verify, or Restore explicitly if necessary.", file=sys.stderr)
         return 1
 
 

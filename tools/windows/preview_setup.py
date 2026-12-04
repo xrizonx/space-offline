@@ -17,6 +17,16 @@ def main():
         import tkinter
         print("PASS: Python and Tkinter", tkinter.TclVersion)
         report = json.loads((BIN.parents[1] / "validated-build.json").read_text(encoding="utf-8"))
+        if (report.get("schema") != 1 or report.get("status") != "passed_requested_steps"
+                or report.get("target") != "x86_64-pc-windows-msvc"
+                or report.get("same_clean_revision") is not True):
+            raise ValueError("Invalid native build receipt")
+        for name in ("Launch.cmd", "Setup.cmd", "Prepare-Client.cmd", "WINDOWS-QUICKSTART.md",
+                     "tools/windows/client_setup.py", "tools/windows/prepare_content.py",
+                     "tools/windows/prepare_bytecode.py", "tools/windows/launcher.py",
+                     "tools/eve_patch.py", "tools/patches/3720952.json", "docs/guides/windows11.md"):
+            if not (ROOT / name).is_file():
+                raise ValueError("Missing preview setup file: " + name)
         entries = report["binaries"]
         if {entry["name"] for entry in entries} != REQUIRED or len(entries) != len(REQUIRED):
             raise ValueError("Unexpected binary receipt")
@@ -31,7 +41,7 @@ def main():
         print("PASS: four executable hashes match the bundled receipt")
         print("Build mode:", report.get("build_mode", "unknown"))
         print("Source:", report["source_before"]["revision"])
-        print("Next: read WINDOWS-PREVIEW.txt and docs/guides/windows11.md.")
+        print("Next: read WINDOWS-QUICKSTART.md and docs/guides/windows11.md.")
         print("Run Prepare-Client.cmd to plan, prepare and verify your own offline copy, or use the launcher's Prepare content button for data only.")
         if not (ROOT / "out/content/MANIFEST.tsv").is_file():
             print("FIRST RUN: content manifest missing (expected for a fresh download).")

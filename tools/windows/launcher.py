@@ -63,18 +63,43 @@ def login_token(user, password):
     return user + ":" + password
 
 
+def refuse_linked_path(path, *, single_link=False, allow_missing=False):
+    """Reject reparse points before resolving a path (including junctions)."""
+    path = Path(path).absolute()
+    for entry in (*reversed(path.parents), path):
+        try:
+            info = entry.lstat()
+        except FileNotFoundError:
+            if allow_missing:
+                continue
+            raise
+        if entry.is_symlink() or getattr(info, "st_file_attributes", 0) & 0x400:
+            raise ValueError("Linked or redirected path refused: " + str(entry))
+    if single_link and path.exists() and path.stat().st_nlink != 1:
+        raise ValueError("Hard-linked writable client file refused: " + str(path))
+    return path
+
+
 def client_copy(path, root=ROOT):
-    client = Path(path).resolve(strict=True)
+    if not str(path).strip():
+        raise ValueError("Select your separate tq-offline client folder.")
+    client = refuse_linked_path(path).resolve(strict=True)
     if client.name.casefold() != "tq-offline":
         raise ValueError("Select a separate client folder named tq-offline, not the live install.")
+    if client.is_relative_to(Path(root).resolve()) and Path(root).resolve() == ROOT:
+        raise ValueError("Keep the separate client outside the project directory.")
+    refuse_linked_path(client / "bin64/exefile.exe")
     if not (client / "bin64/exefile.exe").is_file():
         raise ValueError("Client executable missing.")
     if not (client.parent / "ResFiles").is_dir():
         raise ValueError("Complete sibling ResFiles directory required.")
+    refuse_linked_path(client.parent / "ResFiles")
+    refuse_linked_path(client / "start.ini")
     ini = (client / "start.ini").read_text(encoding="utf-8-sig")
     builds = re.findall(r"(?im)^\s*build\s*=\s*(\d+)\s*$", ini)
     if builds != [pinned_build(root)]:
-        raise ValueError("This launcher currently accepts only the pinned build.")
+        raise ValueError("Unsupported client build: expected " + pinned_build(root)
+                         + ", found " + (", ".join(builds) or "none") + ". Do not edit start.ini to change the build.")
     return client
 
 
@@ -142,12 +167,17 @@ def content_module():
     return content
 
 
-def require_manifest():
+def require_manifest(*, allow_preparing=False):
+    pending = BUNDLE.parent / "content-preparation.pending"
+    if not allow_preparing and pending.exists():
+        raise ValueError("Content preparation was interrupted or failed. Run Prepare content again "
+                         "or the full Verify action before starting the server. See logs/windows.")
     manifest = BUNDLE / "MANIFEST.tsv"
     if not manifest.is_file():
         raise ValueError("Content has not been prepared. Select your separate tq-offline client, "
                          "disconnect external networking, close all client/server processes, "
                          "and click Prepare content. The manifest is generated locally.")
+    refuse_linked_path(manifest)
     return manifest
 
 
@@ -180,19 +210,27 @@ def prepare_local_content(selected, confirmed):
     return logpath
 
 
-def verify_bundle_sources(client):
-    require_manifest()
+def verify_bundle_sources(client, *, allow_preparing=False):
+    require_manifest(allow_preparing=allow_preparing)
     content = content_module()
     single, _ = content.read_manifest(str(BUNDLE))
     if single.get("client_build") != pinned_build() or single.get("extractor") != content.extractor_hash():
         raise ValueError("Bundle no longer matches the pinned extractor/build.")
     inputs, sources = content.read_records(str(BUNDLE))
+    provenance = BUNDLE.parent / "pyc-source.sha256"
+    if provenance.is_file():
+        refuse_linked_path(provenance)
+        archive = refuse_linked_path(client / "code.ccp")
+        if bundle_validation.digest(archive, "sha256") != provenance.read_text(encoding="ascii").strip():
+            raise ValueError("Local code.ccp changed since extraction; prepare content again.")
+    elif any(name.startswith("pyc:") for name in sources):
+        raise ValueError("Missing local bytecode provenance; prepare content again.")
     bundle_validation.verify_inputs(ROOT, inputs)
     bundle_validation.verify_sources(ROOT, client, sources)
 
 
-def verify_bundle():
-    require_manifest()
+def verify_bundle(*, allow_preparing=False):
+    require_manifest(allow_preparing=allow_preparing)
     content = content_module()
     single, files = content.read_manifest(str(BUNDLE))
     if (single.get("client_build") != pinned_build()
@@ -450,8 +488,10 @@ def main():
             status.set("Select your client and use Prepare content before starting.")
             return
         options = (dev.get(), signup.get())
+        selected = path.get()
         def prepare_server():
             verify_bundle()
+            verify_bundle_sources(client_copy(selected))
             return options
         status.set("Verifying content bundle...")
         work(prepare_server, start_done)

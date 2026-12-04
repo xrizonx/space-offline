@@ -26,7 +26,8 @@ def member_path(name):
 def unpack_archive(source, staging):
     """No imports/execution of bytecode, no writes to the client, no partial publication."""
     source, staging = Path(source), Path(staging)
-    if not staging.is_dir() or any(staging.iterdir()):
+    if (not staging.is_dir() or staging.is_symlink() or
+            getattr(staging.lstat(), "st_file_attributes", 0) & 0x400 or any(staging.iterdir())):
         raise ValueError("Bytecode staging directory must be fresh and empty")
     seen = set()
     total = 0
@@ -41,10 +42,13 @@ def unpack_archive(source, staging):
             seen.add(folded)
             if len(seen) > MAX_FILES or info.file_size > MAX_MEMBER:
                 raise ValueError("Client archive exceeds bounded extraction limits")
-            inflater = zlib.decompressobj()
-            raw = inflater.decompress(archive.read(info), MAX_MEMBER + 1)
+            try:
+                inflater = zlib.decompressobj()
+                raw = inflater.decompress(archive.read(info), MAX_MEMBER + 1)
+            except (zlib.error, zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
+                raise ValueError("Cannot unpack local bytecode member: " + rel.as_posix()) from exc
             if len(raw) > MAX_MEMBER or not raw or not inflater.eof or inflater.unused_data:
-                raise ValueError("Incomplete or oversized client bytecode member")
+                raise ValueError("Incomplete or oversized client bytecode member: " + rel.as_posix())
             total += len(raw)
             if total > MAX_TOTAL:
                 raise ValueError("Client bytecode exceeds total extraction limit")

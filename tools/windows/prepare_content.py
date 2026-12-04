@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 SPEC = importlib.util.spec_from_file_location("windows_launcher", Path(__file__).with_name("launcher.py"))
 launcher = importlib.util.module_from_spec(SPEC)
@@ -30,6 +31,7 @@ def main():
     try:
         launcher.isolation.check()
         client = launcher.client_copy(args.client)
+        launcher.refuse_linked_path(client / "resfileindex.txt")
         if not (client / "resfileindex.txt").is_file():
             raise ValueError("Client resource index missing")
         if any(launcher.reachable(port) for port in (26000, 5222, 8443, 8090)):
@@ -40,32 +42,58 @@ def main():
         # Serialize the complete preparation (bytecode + content + checks).
         content = launcher.content_module()
         out = launcher.ROOT / "out"
+        launcher.refuse_linked_path(out, allow_missing=True)
         out.mkdir(parents=True, exist_ok=True)
+        pending = out / "content-preparation.pending"
+        launcher.refuse_linked_path(pending, single_link=True, allow_missing=True)
+        launcher.refuse_linked_path(out / "windows-prepare.extract.lock", single_link=True, allow_missing=True)
+        launcher.refuse_linked_path(out / "content.extract.lock", single_link=True, allow_missing=True)
+        launcher.refuse_linked_path(launcher.BUNDLE, allow_missing=True)
         with content._windows_extract_lock(str(out / "windows-prepare")):
             if not args.check_only:
-                archive = client / "code.ccp"
+                pending.write_text("Preparation incomplete; repeat preparation or full verification.\n", encoding="utf-8")
+                archive = launcher.refuse_linked_path(client / "code.ccp")
                 if not archive.is_file():
                     raise ValueError("code.ccp is missing from the selected client copy")
                 dest = out / "pyc"
                 if dest.is_symlink() or (dest.exists() and
                         getattr(dest.lstat(), "st_file_attributes", 0) & 0x400):
                     raise ValueError("Linked local bytecode destination refused")
+                print("Stage 1/3: unpacking local code.ccp", flush=True)
+                provenance = out / "pyc-source.sha256"
+                launcher.refuse_linked_path(provenance, single_link=True, allow_missing=True)
+                before = launcher.bundle_validation.digest(archive, "sha256")
                 with tempfile.TemporaryDirectory(prefix=".pyc-stage-", dir=out) as tmp:
                     stage = Path(tmp) / "pyc"
                     stage.mkdir()
                     count = bytecode.unpack_archive(archive, stage)
+                    if launcher.bundle_validation.digest(archive, "sha256") != before:
+                        raise ValueError("Client archive changed while extracting; close the client and retry")
                     launcher.isolation.check()
                     content.publish_bundle(str(stage), str(dest))
+                with tempfile.NamedTemporaryFile(mode="w", encoding="ascii", dir=out,
+                                                 prefix=".pyc-source-", delete=False) as stream:
+                    receipt_tmp = Path(stream.name)
+                    stream.write(before + "\n")
+                try:
+                    receipt_tmp.replace(provenance)
+                finally:
+                    receipt_tmp.unlink(missing_ok=True)
                 print(f"PASS: {count} local bytecode members unpacked (never executed)", flush=True)
+                print("Stage 2/3: extracting full content bundle", flush=True)
                 subprocess.run(command, cwd=launcher.ROOT, check=True)
-            launcher.verify_bundle()
-            launcher.verify_bundle_sources(client)
+            print("Stage 3/3: verifying local bundle and source provenance", flush=True)
+            launcher.verify_bundle(allow_preparing=True)
+            launcher.verify_bundle_sources(client, allow_preparing=True)
             subprocess.run(command + ["--check"], cwd=launcher.ROOT, check=True)
-        launcher.isolation.check()
+            launcher.isolation.check()
+            pending.unlink(missing_ok=True)
         print("PASS: pinned local bundle and client-backed content checks")
         return 0
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
         print("Content preparation refused:", exc, file=sys.stderr)
+        print("If preparation was interrupted, keep saves and backups; retry full preparation. "
+              "The launcher will refuse incomplete content.", file=sys.stderr)
         return 1
 
 

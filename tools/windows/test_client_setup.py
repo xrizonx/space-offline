@@ -47,6 +47,27 @@ class ClientSetupTests(unittest.TestCase):
                 with self.assertRaises((ValueError, zlib.error)):
                     bytecode.unpack_archive(source, dest)
 
+    def test_truncated_zlib_is_reported_as_value_error(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, dest = root / "code.ccp", root / "fresh"
+            dest.mkdir()
+            with zipfile.ZipFile(source, "w") as archive:
+                archive.writestr("bad.pyj", zlib.compress(b"fixture")[:-2])
+            with self.assertRaisesRegex(ValueError, "bad.pyc"):
+                bytecode.unpack_archive(source, dest)
+
+    def test_hard_linked_writable_file_is_refused(self):
+        import os
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            original = root / "original"
+            original.write_bytes(b"fixture")
+            alias = root / "alias"
+            os.link(original, alias)
+            with self.assertRaisesRegex(ValueError, "Hard-linked"):
+                setup.launcher.refuse_linked_path(alias, single_link=True)
+
     def test_write_requires_explicit_confirmation(self):
         for action in ("prepare", "restore"):
             with mock.patch.object(setup, "preflight") as pre:
@@ -57,6 +78,7 @@ class ClientSetupTests(unittest.TestCase):
     def test_prepare_sequence_and_failure_stops(self):
         client = Path("fixture path/tq-offline")
         with mock.patch.object(setup, "preflight", return_value=client), \
+                mock.patch.object(setup, "verify_writable_copy"), \
                 mock.patch.object(setup.launcher.isolation, "check"), \
                 mock.patch.object(setup.launcher, "content_prepare_command", return_value=["content"]), \
                 mock.patch.object(setup.subprocess, "run") as run:
