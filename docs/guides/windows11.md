@@ -606,3 +606,16 @@ results are pending; all previous time limits and release gates remain.
 ### Phase 9: downloadable development preview
 
 Build #10 passed 154 Python, 13 focused Rust and 53 loopback tests. Explicit --preview requires those targeted regressions, bot control tests, optimized binaries and both native smokes. The development-preview ZIP does NOT claim full workspace qualification. Ordinary pushes remain targeted. An explicit windows-preview: commit subject selects preview, or select the preview input for manual dispatch where available. Linux cap 5 min, Windows cap 40 min. Download the artifact and extract its inner ZIP into a fresh folder. Run Setup.cmd with Python 3.11+ and tkinter; it checks four executable hashes against the bundled receipt. Read WINDOWS-PREVIEW.txt, prepare your own pinned client and full bundle using the operator instructions above, and run Launch.cmd on a disconnected host/VM. No automatic install or patching. No client data, personal saves or tokens included. The complete source tarball retains the 18 Linux-only aliases omitted from the Windows tree. No Rust, MSVC or Docker required to run precompiled executables. Human client testing and full qualification remain pending.
+
+### First-run launcher content preparation
+
+A fresh preview intentionally has no out/content/MANIFEST.tsv. Select your own
+separate pinned tq-offline folder with sibling ResFiles, close every client,
+helper and server, disconnect external networking and tick the confirmation.
+Click Prepare content; the launcher invokes prepare_content.py in a background
+worker, writes a local logs/windows/content-*.log and reports success only after
+full extraction and verification. Start server remains blocked on missing or
+invalid content. No client patch or launch is performed, no world save is edited,
+and no extracted data is distributed. If the operator uses the older preview,
+run the existing prepare_content.py command manually instead; launcher-only
+updates do not require recompiling the four executables.

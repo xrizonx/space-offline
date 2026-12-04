@@ -12,6 +12,37 @@ SPEC.loader.exec_module(launcher)
 
 
 class LauncherTests(unittest.TestCase):
+    def test_missing_manifest_has_first_run_guidance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(launcher, "BUNDLE", Path(tmp)):
+                with self.assertRaisesRegex(ValueError, "Prepare content"):
+                    launcher.verify_bundle()
+                with self.assertRaisesRegex(ValueError, "Prepare content"):
+                    launcher.verify_bundle_sources(Path("fixture"))
+                manifest = Path(tmp) / "MANIFEST.tsv"
+                manifest.touch()
+                self.assertEqual(launcher.require_manifest(), manifest)
+
+    def test_prepare_command_requires_operator_confirmation_and_client(self):
+        for path, confirmed in (("fixture", False), ("", True)):
+            with self.subTest(path=path, confirmed=confirmed):
+                with mock.patch.object(launcher, "client_copy") as copy:
+                    with self.assertRaises(ValueError):
+                        launcher.content_prepare_command(path, confirmed)
+                    copy.assert_not_called()
+        with mock.patch.object(launcher, "client_copy", return_value=Path("example path/tq-offline")):
+            command = launcher.content_prepare_command("example path/tq-offline", True)
+        self.assertEqual(command[-3:], ["--client", str(Path("example path/tq-offline")), "--confirm-disconnected"])
+        self.assertIn("prepare_content.py", command[2])
+
+    def test_prepare_refuses_connected_host_before_extraction(self):
+        with mock.patch.object(launcher, "content_prepare_command", return_value=["fixture"]), \
+                mock.patch.object(launcher.isolation, "check", side_effect=launcher.isolation.IsolationError("connected")), \
+                mock.patch.object(launcher.subprocess, "run") as run:
+            with self.assertRaises(launcher.isolation.IsolationError):
+                launcher.prepare_local_content("fixture", True)
+            run.assert_not_called()
+
     def test_credentials(self):
         self.assertEqual(launcher.login_token("Test Pilot", "example123"),
                          "Test Pilot:example123")

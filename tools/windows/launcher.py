@@ -142,7 +142,46 @@ def content_module():
     return content
 
 
+def require_manifest():
+    manifest = BUNDLE / "MANIFEST.tsv"
+    if not manifest.is_file():
+        raise ValueError("Content has not been prepared. Select your separate tq-offline client, "
+                         "disconnect external networking, close all client/server processes, "
+                         "and click Prepare content. The manifest is generated locally.")
+    return manifest
+
+
+def content_prepare_command(selected, confirmed):
+    """Build an operator-requested command, never patch or launch a client."""
+    if not confirmed:
+        raise ValueError("Disconnect all external networking before preparing content.")
+    if not selected.strip():
+        raise ValueError("Select your separate tq-offline client folder first.")
+    client = client_copy(selected)
+    return [sys.executable, "-I", str(ROOT / "tools/windows/prepare_content.py"),
+            "--client", str(client), "--confirm-disconnected"]
+
+
+def prepare_local_content(selected, confirmed):
+    command = content_prepare_command(selected, confirmed)
+    isolation.check()
+    if any(reachable(port) for port in (PORT, 5222, 8443, ADMIN_PORT)):
+        raise ValueError("Stop all local server processes before preparing content.")
+    logdir = ROOT / "logs/windows"
+    logdir.mkdir(parents=True, exist_ok=True)
+    logpath = logdir / ("content-" + uuid.uuid4().hex + ".log")
+    with logpath.open("xb") as log:
+        result = subprocess.run(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if result.returncode:
+        raise ValueError(f"Content preparation failed (exit {result.returncode}). "
+                         f"See {logpath.relative_to(ROOT)} for the exact extractor error.")
+    require_manifest()
+    return logpath
+
+
 def verify_bundle_sources(client):
+    require_manifest()
     content = content_module()
     single, _ = content.read_manifest(str(BUNDLE))
     if single.get("client_build") != pinned_build() or single.get("extractor") != content.extractor_hash():
@@ -153,6 +192,7 @@ def verify_bundle_sources(client):
 
 
 def verify_bundle():
+    require_manifest()
     content = content_module()
     single, files = content.read_manifest(str(BUNDLE))
     if (single.get("client_build") != pinned_build()
@@ -274,8 +314,8 @@ def main():
 
     window = tk.Tk()
     window.title("Space Offline | xrizonx Windows preview (2026-12-04)")
-    window.geometry("820x580")
-    window.minsize(760, 560)
+    window.geometry("860x660")
+    window.minsize(780, 620)
     frame = ttk.Frame(window, padding=18)
     frame.pack(fill="both", expand=True)
     frame.columnconfigure(0, weight=1)
@@ -285,7 +325,7 @@ def main():
     signup = tk.BooleanVar(value=False)
     dev = tk.BooleanVar(value=False)
     isolated = tk.BooleanVar(value=False)
-    status = tk.StringVar(value="Server stopped. Prepare content and client first.")
+    status = tk.StringVar(value="Server stopped. Select your client and click Prepare content if this is the first run.")
     server = None
     client = None
     bot = None
@@ -376,11 +416,38 @@ def main():
         next_probe = started
         status.set("Server starting; waiting for game protocol greeting...")
 
+    def prepare_content():
+        if busy or server is not None or bot is not None or client is not None:
+            return
+        selected = path.get()
+        if not isolated.get():
+            messagebox.showerror("Isolation required", "Disconnect external networking and tick the offline confirmation first.")
+            return
+        if not selected.strip():
+            messagebox.showerror("Client required", "Select your separate tq-offline client first.")
+            return
+        if not messagebox.askyesno("Prepare local content",
+                "Confirm every client, helper and server is closed. Extract and verify a full bundle "
+                "from your own pinned offline copy? Existing saves will not be changed. "
+                "Keep external networking disconnected throughout."):
+            return
+        def prepared(logpath):
+            status.set("Content prepared and verified. Start server when ready.")
+            messagebox.showinfo("Content ready", "The local bundle passed verification.\nLog: " + str(logpath.relative_to(ROOT)))
+        status.set("Extracting and verifying content. Keep the machine disconnected; see logs/windows.")
+        work(lambda: prepare_local_content(selected, True), prepared)
+
     def start():
         if busy or server is not None or bot is not None:
             return
         if not (BIN / "eve-offline-server.exe").is_file():
             messagebox.showerror("Build required", "Run tools/windows/build.py first.")
+            return
+        try:
+            require_manifest()
+        except ValueError as exc:
+            messagebox.showinfo("First-run content required", str(exc))
+            status.set("Select your client and use Prepare content before starting.")
             return
         options = (dev.get(), signup.get())
         def prepare_server():
@@ -496,10 +563,11 @@ def main():
             messagebox.showinfo("Local readiness (not gameplay proof)", report)
         work(lambda: diagnostics(selected), done)
 
+    prepare_button = ttk.Button(buttons, text="Prepare content", command=prepare_content)
     start_button = ttk.Button(buttons, text="Start server", command=start)
     stop_button = ttk.Button(buttons, text="Stop server", command=stop)
     play_button = ttk.Button(buttons, text="Play client", command=play)
-    for widget in (start_button, stop_button, play_button):
+    for widget in (prepare_button, start_button, stop_button, play_button):
         widget.pack(side="left", padx=(0, 8))
     extras = ttk.Frame(frame)
     extras.grid(sticky="ew", pady=(0, 10))
@@ -603,6 +671,7 @@ def main():
                 status.set("Operation failed.")
                 messagebox.showerror("Space Offline", str(exc))
         idle = server is None and not busy and client is None and bot is None
+        prepare_button.configure(state="normal" if idle else "disabled")
         start_button.configure(state="normal" if idle else "disabled")
         diag_button.configure(state="normal" if idle else "disabled")
         signup_check.configure(state="normal" if idle else "disabled")
