@@ -27,7 +27,7 @@
       <details id="actions" class="actions" open>
         <summary>Actions</summary>
         <p id="bot-mode">Connecting: bot controls unavailable until server mode is confirmed.</p>
-        <form id="f-spawn" class="row">
+        <form id="f-spawn" class="row" style="display:none">
           <input name="group" placeholder="group" size="8" required>
           <input name="side" placeholder="side" size="6" value="red" required>
           <input name="role" placeholder="role" size="8" value="mine" required>
@@ -37,7 +37,7 @@
           <input name="system" placeholder="system id" size="10">
           <button type="submit">Spawn</button>
         </form>
-        <form id="f-production-spawn" class="row" hidden>
+        <form id="f-production-spawn" class="row" style="display:none" hidden>
           <input name="group" placeholder="3–16 letters" pattern="[A-Za-z]{3,16}" size="14" required>
           <button type="submit" name="verb" value="spawn">New miner</button>
           <button type="submit" name="verb" value="restart">Restart existing miner</button>

@@ -630,7 +630,9 @@ pub(crate) fn production_relay(reg: &mut Registry, words: &[String]) -> Result<D
         } else {
             crate::account_book::provision_production_bot(reg, &name)?
         };
-        format!("spawn {group} neutral mine 1 role - {TOKENS_KEY}{}:{password}", row.username)
+        // Preserve original spelling because the worker matches token names exactly.
+        let canonical = row.username.strip_suffix('1').unwrap_or(group);
+        format!("spawn {canonical} neutral mine 1 role - {TOKENS_KEY}{}:{password}", row.username)
     } else {
         words.join(" ")
     };

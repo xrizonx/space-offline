@@ -1498,7 +1498,7 @@ pub fn route_post(shared: &Shared, h: &Head, body: &str, peer: &str) -> Response
     // provisioning. Refuse the entire developer bot surface before enqueue.
     if let crate::admin_actions::Action::Bots(words) = &action {
         if !shared.dev_controls && !crate::bot_control::production_words(words) {
-            return Response::error(409, "Production preview accepts only a fresh one-miner group, list, pause, resume or despawn");
+            return Response::error(409, "Production preview accepts only new/restart one-miner group, list, pause, resume or despawn");
         }
     }
     if !shared

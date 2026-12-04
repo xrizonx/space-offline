@@ -1223,7 +1223,11 @@ impl GpsSession {
         // never closes the connection, so a summary printed from `state()`
         // was never reached -- which is how the answer sat unread in this
         // list for two separate debugging rounds.
-        crate::outln!("[svc] UNANSWERED {what}{why} -- answering None so the client keeps going");
+        // Report first occurrence immediately; retain counts for identical retries.
+        let n = self.unanswered.get(&what).copied().unwrap_or(0);
+        if n == 0 || (n + 1) % 100 == 0 {
+            crate::outln!("[svc] UNANSWERED {what}{why} (occurrence {}) -- answering None so the client keeps going", n + 1);
+        }
         self.note_unanswered(what);
         PyValue::None
     }
