@@ -592,3 +592,13 @@ cases. The remaining 12 failures led to clock, path, gateway, socket
 fixture and shutdown changes; new Windows raw floating-point digest
 baseline records the observed MSVC result without changing the generator
 or Linux pin. Cross-platform world equality is not established.
+
+### CI run 9: clock module path correction
+
+Run 47284236637 passed ACL preflight, audited dependencies and Python tests,
+then stopped early with five E0433 errors. The real module is
+crate::game_clock::clock; correct all five call sites. The targeted runner
+now verifies exact test discovery before executing the 13 named unit tests
+and runs the full loopback integration binary as before. Missing tests fail
+the run instead of yielding a misleading zero-test pass. Native runtime
+results are pending; all previous time limits and release gates remain.

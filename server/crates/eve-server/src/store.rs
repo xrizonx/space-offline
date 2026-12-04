@@ -1146,7 +1146,7 @@ fn replace_snapshot(tmp: &Path, path: &Path) -> io::Result<()> {
         for _ in 0..5 {
             match fs::rename(tmp, path) {
                 Err(e) if matches!(e.raw_os_error(), Some(32 | 33)) => {
-                    crate::clock::wall_sleep(Duration::from_millis(50));
+                    crate::game_clock::clock::wall_sleep(Duration::from_millis(50));
                 }
                 result => return result,
             }

@@ -129,3 +129,13 @@ writes, orderly client FIN and bounded Windows read polling. Keep original
 population pin and add independently observed MSVC exact-bit baseline;
 cross-platform generated coordinate equivalence not demonstrated. Native
 validation of these changes is pending.
+
+CI run 9 (47284236637): budgeted run stopped at workspace check with five
+E0433 errors introduced in run 8's follow-up: the clock module is hosted
+under crate::game_clock::clock (confirmed lib.rs, game_clock.rs and clock.rs),
+not crate::clock. Correct all five references across conn, private_acl and
+store. Targeted validation now checks discovery of all 13 exact unit test
+names (nine prior failures plus four ACL cases) before executing them, and
+retains the complete loopback integration suite. Keep 5/25-minute automatic
+job caps and manual full qualification; no change to package gates or
+registry pins. Runtime corrections from run 8 still require native retest.

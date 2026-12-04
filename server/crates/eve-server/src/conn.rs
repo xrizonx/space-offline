@@ -349,7 +349,7 @@ pub fn serve_with(
                         Err(end) => return end,
                         _ => {}
                     }
-                    if leash.is_some_and(|limit| crate::clock::wall_since(last_inbound) < limit) {
+                    if leash.is_some_and(|limit| crate::game_clock::clock::wall_since(last_inbound) < limit) {
                         continue;
                     }
                 }

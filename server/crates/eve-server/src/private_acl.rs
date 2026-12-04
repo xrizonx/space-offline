@@ -51,11 +51,11 @@ fn check(operation: &str, path: &Path) -> io::Result<()> {
         .stderr(Stdio::null())
         .creation_flags(0x0800_0000)
         .spawn()?;
-    let deadline = crate::clock::wall() + Duration::from_secs(15);
+    let deadline = crate::game_clock::clock::wall() + Duration::from_secs(15);
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if crate::clock::wall() < deadline => crate::clock::wall_sleep(Duration::from_millis(25)),
+            Ok(None) if crate::game_clock::clock::wall() < deadline => crate::game_clock::clock::wall_sleep(Duration::from_millis(25)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();

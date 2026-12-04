@@ -129,20 +129,34 @@ def native_build(args, out):
                 # Run all twelve reported failures, plus the previously
                 # failing private ACL suite, without repeating 47 minutes
                 # of successful bot scenarios.
-                filters = (
-                    "private_acl::tests",
-                    "clock_probe::tests::a_cancel_scan_is_counted",
-                    "content::tests::the_flat_root",
-                    "game_clock::clock::tests::every_time_source",
-                    "gateway::tests::a_zero_window",
-                    "population::tests::the_fixture_world_digest",
-                    "push::coalesce_tests::a_partial_write_of_a_merged",
-                    "push::tests::a_partial_write_resumes",
-                    "push::tests::a_stalled_peer",
+                expected = (
+                    "private_acl::tests::expanded_file_acl_is_refused_before_any_secret_write",
+                    "private_acl::tests::legacy_accounts_require_verified_private_file",
+                    "private_acl::tests::powershell_encoding_is_utf16le_base64",
+                    "private_acl::tests::private_files_and_exclusive_directory_lease",
+                    "clock_probe::tests::a_cancel_scan_is_counted_and_the_sweep_reads_its_delta",
+                    "content::tests::the_flat_root_is_the_fallback_and_a_note_names_the_expected_file",
+                    "game_clock::clock::tests::every_time_source_is_sanctioned",
+                    "gateway::tests::a_zero_window_and_many_requests_end_in_enhance_your_calm",
+                    "population::tests::the_fixture_world_digest_is_pinned",
+                    "push::coalesce_tests::a_partial_write_of_a_merged_frame_resumes_byte_identical",
+                    "push::tests::a_partial_write_resumes_byte_identical",
+                    "push::tests::a_stalled_peer_does_not_hold_up_its_neighbours",
+                    "push::tests::a_stalled_peer_is_hung_up_and_overflow_still_disconnects",
                 )
-                for name in filters:
+                unit = common + ["test", "-p", "eve-server", "--lib"] + focused
+                listing = subprocess.run(unit + ["--", "--list"], cwd=ROOT / "server",
+                                         check=True, stdout=subprocess.PIPE, text=True,
+                                         encoding="utf-8", errors="strict").stdout
+                discovered = {line.removesuffix(": test") for line in listing.splitlines()
+                              if line.endswith(": test")}
+                missing = sorted(set(expected) - discovered)
+                if missing:
+                    raise RuntimeError("Missing targeted unit tests: " + ", ".join(missing))
+                print(f"Verified {len(expected)} targeted unit tests exist", flush=True)
+                for name in expected:
                     try:
-                        run(common + ["test", "-p", "eve-server", "--lib"] + focused + [name], ROOT / "server")
+                        run(unit + ["--", "--exact", name], ROOT / "server")
                     except subprocess.CalledProcessError:
                         failed.append(name)
                 try:
