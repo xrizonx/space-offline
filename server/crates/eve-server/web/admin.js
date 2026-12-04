@@ -179,6 +179,10 @@
       e.preventDefault();
       const f = e.target;
       // /bots spawn <group> <side> <role> <count> <skills> <ship> [system]
+      if (status && status.dev_bot_controls === false) {
+        act('bots', { words: 'spawn ' + val(f, 'group') });
+        return;
+      }
       const words = ['spawn', val(f, 'group'), val(f, 'side'), val(f, 'role'), val(f, 'count'),
         'role', val(f, 'ship')];
       if (val(f, 'system')) words.push(val(f, 'system'));
@@ -205,11 +209,10 @@
     const s = status;
     if (!s) return;
     const dev = s.dev_bot_controls === true;
-    for (const id of ['f-spawn', 'f-despawn']) {
-      for (const field of $(id).querySelectorAll('input, select, button')) field.disabled = !dev;
+    for (const field of $('f-spawn').querySelectorAll('input, select')) {
+      field.disabled = !dev && field.name !== 'group';
     }
-    $('b-list').disabled = !dev;
-    const parts = [dev ? 'Developer world' : 'Production admin (dev bots disabled)', 'up ' + fmtUptime(s.uptime_s)];
+    const parts = [dev ? 'Developer world' : 'Production preview (one miner per new group, 20 accounts max)', 'up ' + fmtUptime(s.uptime_s)];
     if (s.snapshot_age_s === null) parts.push('no snapshot yet');
     else parts.push(s.humans + ' humans, ' + s.bots + ' bots (' + s.in_space + ' in space, '
       + s.docked + ' docked) in ' + s.systems + ' systems, ' + s.npcs + ' NPCs');

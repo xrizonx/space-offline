@@ -209,10 +209,13 @@ def can_stop_server(server, stopfile, stopping, busy, client, bot):
             and not stopping and not busy and client is None and bot is None)
 
 
-def bot_args(control, stopfile):
-    return [str(BIN / "eve-bots.exe"), "--connect", f"{HOST}:{PORT}",
+def bot_args(control, stopfile, dev=True):
+    args = [str(BIN / "eve-bots.exe"), "--connect", f"{HOST}:{PORT}",
             "--content", str(BUNDLE), "--control", str(control),
             "--stop-file", str(stopfile)]
+    if not dev:
+        args += ["--closed", "--login-rate", "1", "--max-online", "20"]
+    return args
 
 
 def content_module():
@@ -718,7 +721,7 @@ def main():
 
     def start_bots():
         nonlocal bot, bot_stopfile, bot_stopping, bot_log, live_log
-        if busy or not ready or stopping or not active_dev or control is None or bot is not None:
+        if busy or not ready or stopping or control is None or bot is not None:
             return
         if not (BIN / "eve-bots.exe").is_file():
             messagebox.showerror("Bot worker", "Build the native bot executable first.")
@@ -728,11 +731,11 @@ def main():
             messagebox.showerror("Bot worker", "The server has not published its control link.")
             return
         runid = uuid.uuid4().hex
-        bot_stopfile = DEV_WORLD.parent / ("bots-" + runid + ".stop")
+        bot_stopfile = (DEV_WORLD if active_dev else WORLD).parent / ("bots-" + runid + ".stop")
         try:
             bot_log = ROOT / "logs/windows" / ("bots-" + runid + ".log")
             with bot_log.open("xb") as log:
-                bot = subprocess.Popen(bot_args(control, bot_stopfile), cwd=ROOT,
+                bot = subprocess.Popen(bot_args(control, bot_stopfile, active_dev), cwd=ROOT,
                                        stdout=log, stderr=subprocess.STDOUT,
                                        creationflags=subprocess.CREATE_NO_WINDOW)
         except OSError:
@@ -740,7 +743,7 @@ def main():
             return
         bot_stopping = False
         live_log = bot_log
-        status.set("Experimental bot worker started; use GM /bots or the dashboard to control it.")
+        status.set("Developer bot worker started." if active_dev else "Production miner worker started; use the dashboard to spawn a new group.")
 
     def stop_bots():
         nonlocal bot_stopping
@@ -943,7 +946,7 @@ def main():
         dev_check.configure(state="normal" if idle else "disabled")
         admin_check.configure(state="normal" if idle and not dev.get() else "disabled")
         controls_ready = control is not None and ready and server is not None and not stopping
-        bots_start_button.configure(state="normal" if active_dev and controls_ready and not busy and bot is None else "disabled")
+        bots_start_button.configure(state="normal" if controls_ready and not busy and bot is None else "disabled")
         bots_stop_button.configure(state="normal" if bot is not None and not bot_stopping else "disabled")
         admin_button.configure(state="normal" if controls_ready else "disabled")
         control_button.configure(state="normal" if controls_ready else "disabled")

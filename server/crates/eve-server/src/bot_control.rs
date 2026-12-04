@@ -599,6 +599,40 @@ fn run(reg: &mut Registry, actor: Option<i64>, args: &[&str]) -> String {
     job.run()
 }
 
+/// R1.0: one fresh miner, no developer loadout, no destructive despawn.
+pub(crate) fn production_words(words: &[String]) -> bool {
+    let plain = |s: &str| (3..=16).contains(&s.len())
+        && s.bytes().all(|c| c.is_ascii_alphabetic());
+    match words {
+        [verb] if verb == "list" => true,
+        [verb, group] if matches!(verb.as_str(), "spawn" | "despawn" | "pause" | "resume") =>
+            plain(group) && !group.eq_ignore_ascii_case("all"),
+        _ => false,
+    }
+}
+
+pub(crate) fn production_relay(reg: &mut Registry, words: &[String]) -> Result<Deferred, String> {
+    if reg.config().dev || reg.ext::<BotControl>().dev || !production_words(words) {
+        return Err("invalid production bot action".to_owned());
+    }
+    let link = reg.ext::<BotControl>().link.clone().ok_or("no control link; use a dev server or enable production administration")?;
+    if !link.peer.try_lock().map(|p| p.is_some()).unwrap_or(false) {
+        return Err("start the production bot worker first, or retry after its current action".to_owned());
+    }
+    let wire = if words[0] == "spawn" {
+        if crate::account_book::bot_accounts(reg.deltas()).len() >= 20 {
+            return Err("production preview limit: 20 persistent bot accounts".to_owned());
+        }
+        let group = &words[1];
+        let name = format!("{group}1");
+        let (_, password) = crate::account_book::provision_production_bot(reg, &name)?;
+        format!("spawn {group} neutral mine 1 role - {TOKENS_KEY}{name}:{password}")
+    } else {
+        words.join(" ")
+    };
+    Ok(Deferred { link, wire, head: String::new(), despawn: None })
+}
+
 /// The characters a despawn of `which` ends: `provision`'s own, by group.
 /// `all` (exactly that word, as eve-bots reads it) is every group; any other
 /// word is one group, any case.
@@ -1421,6 +1455,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("bot-ctl-refused-{}", std::process::id()));
         assert!(Link::open(Some(&dir)).is_err());
         assert!(!dir.join(TOKEN_FILE).exists());
+    }
+
+    #[test]
+    fn production_commands_are_bounded_and_no_worker_creates_no_account() {
+        let words = |s: &str| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        assert!(production_words(&words("spawn Miner")));
+        assert!(production_words(&words("list")));
+        assert!(!production_words(&words("spawn Miner red mine 2 all5 Hulk")));
+        assert!(!production_words(&words("despawn all")));
+        let mut reg = dev_world(false, None);
+        assert!(production_relay(&mut reg, &words("spawn Miner")).is_err());
+        assert!(crate::account_book::bot_accounts(reg.deltas()).is_empty());
     }
 
     #[test]

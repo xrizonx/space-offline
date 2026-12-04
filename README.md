@@ -342,3 +342,5 @@ share and run it for free, under the PolyForm Noncommercial License 1.0.0
   `LICENSE.md`; from that commit on, the terms above apply.
 
 The normal local launcher now opts into first-account GM on a fresh world when signup is enabled. Existing users are not promoted automatically; see Windows quickstart for offline grant and Agency diagnostics.
+
+Production administration now includes an experimental one-miner spawn path. Start the closed worker first; enter a new 3–16 letter group name. No dev grants; 20 persistent bot accounts maximum; restart/reuse is not yet supported.

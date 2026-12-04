@@ -224,6 +224,13 @@ pub fn execute(w: &mut Registry, job: Job) -> Outcome {
     let Job { action, reply } = job;
     match action {
         Action::Bots(words) => {
+            if !w.config().dev && !w.ext::<crate::bot_control::BotControl>().dev
+                && crate::bot_control::production_words(&words) {
+                return match crate::bot_control::production_relay(w, &words) {
+                    Ok(job) => Outcome::Relay(reply, job),
+                    Err(why) => Outcome::Now(reply, format!("{REFUSED}{why}")),
+                };
+            }
             let line = format!("/bots {}", words.join(" "));
             crate::bot_control::allow_deferral(w, true);
             let text = crate::bot_panel::issue(w, None, &line);

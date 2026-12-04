@@ -1187,6 +1187,35 @@ fn run() -> Result<(), String> {
                 .ok_or_else(|| format!("role {}: {}", spec.role, roles::names()))?;
             eve_bot::hostile::check_opt_in(std::iter::once(role), rules.is_some())?;
             eve_bot::hunt::check_opt_in(std::iter::once(role), doctrine.is_some())?;
+            // Closed production worker: no dev policy or GM setup.
+            if closed && !gm_setup {
+                if spec.count != 1 || spec.side != "neutral" || spec.role != "mine"
+                    || spec.skills != "role" || spec.ship != "-" || spec.system.is_some()
+                    || spec.fc.is_some() || spec.quarry.is_some()
+                {
+                    return Err("production worker accepts only one normal miner".to_owned());
+                }
+                let name = format!("{}1", spec.group);
+                let token = spec.tokens.get(&name).ok_or("missing production login")?;
+                let mut config = BotConfig::new(&name, addr, pace).with_role(role).with_token(token);
+                config.chat = chat;
+                apply_chat_host(&mut config, chat_host);
+                config.price_cache = Some(price_cache.clone());
+                config.policy.gm_setup = false;
+                config.policy.closed = true;
+                config.policy.econ = econ.clone();
+                config.policy.travel = map.clone();
+                config.policy.profiles = profiles.clone();
+                config.policy.wants = std::sync::Arc::clone(&wants);
+                config.policy.security_floor = security_floor;
+                config.marker = marker.clone();
+                config.content = tables.clone();
+                config.start_delay = eve_bot::login_gate::jitter(&name);
+                config.run_for = run_for;
+                config.echo = !quiet;
+                let (handle, thread) = driver::spawn(config);
+                return Ok(vec![eve_bot::control::Member { name, handle, thread }]);
+            }
             // The DEV-MODE seam: a spawn is one roster row, expanded the way
             // --roster expands one, so its bots get the dev skills, side and
             // hull from the dev market.

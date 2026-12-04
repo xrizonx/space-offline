@@ -90,6 +90,12 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(bot[bot.index("--connect") + 1], "127.0.0.1:26000")
         self.assertEqual(bot[bot.index("--stop-file") + 1], "worker.stop")
 
+    def test_closed_production_worker(self):
+        worker = launcher.bot_args(Path("private"), Path("marker"), False)
+        self.assertIn("--closed", worker)
+        self.assertNotIn("--bootstrap", worker)
+        self.assertNotIn("--closed", launcher.bot_args(Path("private"), Path("marker"), True))
+
     def test_first_admin_flag_only_for_normal_signup(self):
         self.assertIn("--first-local-admin", launcher.server_args(Path("marker"), True, False))
         self.assertNotIn("--first-local-admin", launcher.server_args(Path("marker"), False, False))

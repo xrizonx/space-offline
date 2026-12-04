@@ -86,3 +86,7 @@ Local account creation is enabled by default in the launcher for the current loo
 ### First local administrator
 
 When normal-world signup is enabled, the launcher opts into first-local-admin. Only the first new human account on a normal world with an actual loopback peer becomes GM; later users remain players. Existing worlds are unchanged. To grant an existing trusted owner, stop all server/worker processes and use offline `eve-offline-server.exe --world <normal-world.dat> --grant <username> gm`. Do not tunnel initial signup. The browser still requires its separate private admin.token. Agency diagnostics log agent rows and station/system counts.
+
+### Production miner preview
+
+Start Production administration (not Dev World), Start bots, open the dashboard and enter a new 3–16 letter group name, e.g. Miner. Spawn creates one ordinary miner; developer fields are disabled. Despawn preserves assets; the 20-account limit includes stopped bots. Reusing group names and automatic bot restoration are not implemented yet. A failed relay may leave a created account; do not delete saves. This is a bounded preview, not the final roster manager.
