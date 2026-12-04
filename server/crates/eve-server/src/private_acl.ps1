@@ -2,6 +2,7 @@
 # No credentials enter this process. Only an operation and a filesystem path.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+$stage = 10
 try {
     $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
     $sidType = [System.Security.Principal.SecurityIdentifier]
@@ -24,6 +25,7 @@ try {
         [IO.Path]::GetFileName($dir) -notmatch '^SpaceOffline-Control(-[A-Za-z0-9-]{1,48})?$') {
         throw 'Use a dedicated SpaceOffline-Control directory directly under LocalApplicationData'
     }
+    $stage = 11
     $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($dir))
     if ($drive.DriveType -ne [IO.DriveType]::Fixed -or $drive.DriveFormat -ne 'NTFS') {
         throw 'A local NTFS volume is required'
@@ -42,6 +44,7 @@ try {
 
     # The per-user parent must not grant an untrusted identity the ability
     # to delete children, replace ACLs, take ownership or delete the parent.
+    $stage = 12
     $parentAcl = [IO.Directory]::GetAccessControl($local)
     $trusted = @($sid.Value, 'S-1-5-18', 'S-1-5-32-544')
     if ($trusted -notcontains $parentAcl.GetOwner($sidType).Value) { throw 'Unexpected profile owner' }
@@ -61,6 +64,7 @@ try {
         }
     }
 
+    $stage = 13
     $full = [Security.AccessControl.FileSystemRights]::FullControl
     $inherit = [Security.AccessControl.InheritanceFlags]::ContainerInherit -bor
                [Security.AccessControl.InheritanceFlags]::ObjectInherit
@@ -97,7 +101,9 @@ try {
         if ($isDirectory -and [int]$ace.AceFlags -ne 3) { throw 'Unexpected directory inheritance' }
         if (-not $isDirectory -and [int]$ace.AceFlags -notin @(0,16)) { throw 'Unexpected file inheritance' }
     }
+    $stage = 14
     Assert-Private $dir $true
+    $stage = 15
     switch ($op) {
         'prepare' {}
         'directory' {}
@@ -111,5 +117,5 @@ try {
     exit 0
 } catch {
     # Do not echo paths, environment values or credentials into logs.
-    exit 1
+    exit $stage
 }

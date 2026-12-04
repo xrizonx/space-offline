@@ -24,8 +24,21 @@ const GM: i64 = 90_000_951;
 const BEA: i64 = 90_000_952;
 
 fn dir(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("bot-ctl-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+    // Keep the actual platform security contract in integration tests:
+    // Windows uses a fresh private NTFS control directory, not TEMP.
+    // All names fit the production helper's 48-character suffix limit.
+    let nonce: String = eve_server::accounts::urandom32()
+        .expect("random fixture directory")
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    #[cfg(windows)]
+    let d = PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("local app data"))
+        .join(format!("SpaceOffline-Control-bot-test-{tag}-{nonce}"));
+    #[cfg(not(windows))]
+    let d = std::env::temp_dir().join(format!("bot-ctl-{tag}-{nonce}"));
+    assert!(!d.exists(), "fresh test directory");
     d
 }
 
@@ -41,6 +54,8 @@ fn start(dev: bool, dir: &Path) -> SocketAddr {
 }
 
 fn link(dir: &Path) -> (SocketAddr, String) {
+    #[cfg(windows)]
+    eve_server::private_acl::verify_link(dir).expect("private fixture link");
     let addr = std::fs::read_to_string(dir.join(ADDR_FILE)).expect("the addr file");
     let token = std::fs::read_to_string(dir.join(TOKEN_FILE)).expect("the token file");
     (

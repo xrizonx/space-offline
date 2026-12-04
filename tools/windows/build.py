@@ -84,6 +84,7 @@ def native_build(args, out):
     registry = args.registry.absolute()
     report = receipt.Receipt(out / "reports", ROOT, TARGET, {
         "registry": True, "toolchain": True, "target_dependency_check": True, "workspace_check": True, "release_build": True,
+        "private_acl_tests": args.test, "bot_control_tests": args.test,
         "workspace_tests": args.test, "python_tests": args.test,
         "server_smoke": args.smoke, "controls_smoke": args.smoke_controls,
         "binary_hashes": True,
@@ -117,9 +118,17 @@ def native_build(args, out):
         # Type-check binaries, libraries, examples and test targets before spending
         # minutes on optimized codegen. Keep the release and test gates too.
         report.step("workspace_check", lambda: run(common + ["check", "--all-targets"] + flags, ROOT / "server"))
-        report.step("release_build", lambda: run(common + ["build", "--release"] + flags, ROOT / "server"))
         if args.test:
-            report.step("workspace_tests", lambda: run(common + ["test"] + flags, ROOT / "server"))
+            # Run the platform-specific security and previously failing
+            # integration tests before the long release/full test sequence.
+            focused = [flag for flag in flags if flag != "--workspace"]
+            report.step("private_acl_tests", lambda: run(
+                common + ["test", "-p", "eve-server", "--lib"] + focused + ["private_acl::tests"],
+                ROOT / "server"))
+            report.step("bot_control_tests", lambda: run(
+                common + ["test", "-p", "eve-bot", "--test", "bots"] + focused + ["bot_ctl::"],
+                ROOT / "server"))
+        report.step("release_build", lambda: run(common + ["build", "--release"] + flags, ROOT / "server"))
         binary = out / TARGET / "release"
         required = ["eve-offline-server.exe", "eve-server.exe", "eve-bots.exe",
                     "eve-dns.exe"]
@@ -136,6 +145,11 @@ def native_build(args, out):
         if args.smoke_controls:
             report.step("controls_smoke", lambda: run([sys.executable, "-I", str(ROOT / "tools/windows/smoke_controls.py"),
                  "--binary", str(binary / "eve-offline-server.exe")]))
+        if args.test:
+            # Report failures across test executables in one CI run, rather
+            # than hiding later failures behind the first failed binary.
+            report.step("workspace_tests", lambda: run(
+                common + ["test", "--no-fail-fast"] + flags, ROOT / "server"))
         report.finish(ROOT, True)
         return 0
     except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:

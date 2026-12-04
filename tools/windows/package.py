@@ -17,7 +17,8 @@ TARGET = "x86_64-pc-windows-msvc"
 BIN_REL = f"out/windows-build/{TARGET}/release"
 REQUIRED = ("eve-offline-server.exe", "eve-server.exe", "eve-bots.exe", "eve-dns.exe")
 STEPS = ("registry", "toolchain", "target_dependency_check", "workspace_check", "release_build", "workspace_tests",
-         "python_tests", "server_smoke", "controls_smoke", "binary_hashes")
+         "python_tests", "private_acl_tests", "bot_control_tests",
+         "server_smoke", "controls_smoke", "binary_hashes")
 SPEC = importlib.util.spec_from_file_location("build_receipt", Path(__file__).with_name("build_receipt.py"))
 receipt = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(receipt)

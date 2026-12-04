@@ -62,9 +62,20 @@ fn check(operation: &str, path: &Path) -> io::Result<()> {
     if status.success() {
         Ok(())
     } else {
+        // Only a fixed diagnostic category is exposed, never PowerShell's
+        // arbitrary exception text, paths, environment or credentials.
+        let reason = match status.code() {
+            Some(10) => "profile/path or allowed filename",
+            Some(11) => "volume or profile ancestor",
+            Some(12) => "profile parent access control",
+            Some(13) => "private directory creation",
+            Some(14) => "private directory verification",
+            Some(15) => "private file verification",
+            _ => "helper execution",
+        };
         Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "private Windows ACL check failed; use a dedicated NTFS SpaceOffline-Control directory under LocalApplicationData",
+            format!("private Windows ACL check failed ({reason}); use a dedicated NTFS SpaceOffline-Control directory under LocalApplicationData"),
         ))
     }
 }

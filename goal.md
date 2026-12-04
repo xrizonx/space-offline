@@ -91,3 +91,14 @@ positive/negative tests. Windows legacy accounts.tsv now requires the same
 private NTFS verifier as other control files; world-account sign-up is
 unchanged. Removed a Unix-only test import warning. Await native check,
 release, runtime tests and smoke evidence; no test gate bypassed.
+
+CI run 5 (47190892359): all 154 Python tests, audited registry, MSVC
+probe, crypto, workspace all-target check and optimized native release
+build passed. Bot unit suite: 2193 passed, 6 ignored; integration suite:
+257 passed, 10 failed, 1 ignored. All ten failures were bot_ctl fixtures
+using ordinary temp paths incompatible with Windows private-control policy.
+Use unique LocalApplicationData control paths in those fixtures, verify
+fixture link ACLs, add fixed helper failure categories, run focused ACL
+and bot-control tests first, then release, smoke and complete workspace
+tests with --no-fail-fast. Packaging still requires all steps. Full native
+runtime validation pending; no gameplay or Windows desktop claim.

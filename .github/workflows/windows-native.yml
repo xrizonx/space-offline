@@ -37,7 +37,7 @@ jobs:
   windows:
     needs: registry
     runs-on: windows-2025
-    timeout-minutes: 120
+    timeout-minutes: 180
     env:
       RUST_TEST_THREADS: '2'
       CARGO_PROFILE_TEST_DEBUG: line-tables-only

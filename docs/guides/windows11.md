@@ -545,3 +545,17 @@ accounts.tsv in a verified dedicated SpaceOffline-Control directory under
 LocalApplicationData, using the same ACL verification as bot control.
 Unverified paths and broad access are refused; the world-account launcher
 path is unchanged. Native execution of these tests is still pending.
+
+### CI run 5: native build passed; bot-control fixture correction
+
+Run 47190892359 completed the native optimized MSVC workspace build and
+passed 154 Python tests. The bot unit suite passed 2193 tests; 10 of 268
+bot integration cases failed at server bind because their fixtures used
+ordinary temp directories. Windows fixtures now use unique private
+SpaceOffline-Control directories under LocalApplicationData, with the
+same real production ACL verifier. The ACL helper reports a fixed failure
+category without printing paths or credentials. The native build gate runs
+focused ACL and bot-control tests before expensive release compilation,
+then server/control smoke tests and the complete workspace suite with
+--no-fail-fast. The package gate requires all of them. Hosted job timeout
+is 180 minutes to allow the full suite. No tests were removed or disabled.
