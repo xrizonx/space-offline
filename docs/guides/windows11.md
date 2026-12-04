@@ -664,3 +664,7 @@ The current preview no longer enforces disconnected-host inventory checks. Earli
 ### Native Windows resource cache verification
 
 The native patcher now reads HKCU\\Software\\CCP\\EVEONLINE\\CACHEFOLDER rather than skipping the Wine-only check. Prepare asks separately before configuring it to the parent of the selected tq-offline folder (not ResFiles itself). Keep the .eveoffline-cachefolder-prior.json file in that copy. Restore with --confirm-cache-write reinstates the prior value, including an unset value, only if it has not been changed externally. This registry value is shared by other EVE clients for the current Windows user. Plan and Verify are read-only with respect to the registry. Verification now reports progress every 10,000 resource-index rows. Historical statements about no registry edits describe earlier previews; no network settings are changed.
+
+### Native code.ccp duplicate member compatibility
+
+The Windows extractor now follows the original extractor's ZIP name lookup and case-insensitive Windows output semantics: the final archive entry for a repeated output path is selected before extraction, and duplicate names and counts are reported. This is for the local pinned archive only; linked, non-regular, encrypted, unsafe and file/directory-colliding members remain errors, with member names in diagnostics. Extraction remains bounded and staged; no bytecode is executed or written back to the client. Keep the pending marker if extraction fails and retry preparation. Bytecode extraction reports progress every 1,000 files.

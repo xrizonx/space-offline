@@ -35,17 +35,79 @@ class ClientSetupTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 bytecode.member_path(name)
 
-    def test_duplicate_case_and_invalid_stream_refused(self):
-        for items in (("A.pyj", "a.pyj"), ("bad.pyj",)):
+    def test_exact_and_case_duplicates_follow_upstream_windows_order(self):
+        import warnings
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, dest = root / "code.ccp", root / "fresh"
+            dest.mkdir()
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                with zipfile.ZipFile(source, "w") as archive:
+                    for name, data in (("A.pyj", b"first"), ("A.pyj", b"second"),
+                                       ("a.pyj", b"third"), ("A.pyj", b"last"),
+                                       ("folder/B.pyj", b"other")):
+                        archive.writestr(name, zlib.compress(data))
+            messages = []
+            self.assertEqual(bytecode.unpack_archive(source, dest, messages.append), 2)
+            self.assertEqual((dest / "A.pyc").read_bytes(), b"last")
+            self.assertEqual((dest / "folder/B.pyc").read_bytes(), b"other")
+            self.assertEqual(len(list(dest.rglob("*.pyc"))), 2)
+            self.assertTrue(any("3 shadowed duplicates" in msg for msg in messages))
+
+    def test_case_alias_final_entry_wins(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, dest = root / "code.ccp", root / "fresh"
+            dest.mkdir()
+            with zipfile.ZipFile(source, "w") as archive:
+                archive.writestr("A.pyj", zlib.compress(b"first"))
+                archive.writestr("a.pyj", zlib.compress(b"last"))
+            self.assertEqual(bytecode.unpack_archive(source, dest), 1)
+            self.assertEqual((dest / "a.pyc").read_bytes(), b"last")
+
+    def test_invalid_stream_refused(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, dest = root / "code.ccp", root / "fresh"
+            dest.mkdir()
+            with zipfile.ZipFile(source, "w") as archive:
+                archive.writestr("bad.pyj", b"invalid")
+            with self.assertRaisesRegex(ValueError, "bad.pyj"):
+                bytecode.unpack_archive(source, dest)
+
+    def test_shadowed_link_is_refused_with_member_name(self):
+        import stat
+        import warnings
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, dest = root / "code.ccp", root / "fresh"
+            dest.mkdir()
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                with zipfile.ZipFile(source, "w") as archive:
+                    link = zipfile.ZipInfo("linked.pyj")
+                    link.create_system = 3
+                    link.external_attr = (stat.S_IFLNK | 0o777) << 16
+                    archive.writestr(link, b"outside")
+                    archive.writestr("linked.pyj", zlib.compress(b"regular"))
+            with self.assertRaisesRegex(ValueError, "Linked.*linked.pyj"):
+                bytecode.unpack_archive(source, dest)
+            self.assertFalse(list(dest.iterdir()))
+
+    def test_casefold_file_directory_collision_refused(self):
+        for names in (("dir.pyj", "DIR.pyc/file.pyj"),
+                      ("DIR.pyc/file.pyj", "dir.pyj")):
             with tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
                 source, dest = root / "code.ccp", root / "fresh"
                 dest.mkdir()
                 with zipfile.ZipFile(source, "w") as archive:
-                    for name in items:
-                        archive.writestr(name, b"invalid" if name == "bad.pyj" else zlib.compress(b"fixture"))
-                with self.assertRaises((ValueError, zlib.error)):
+                    for name in names:
+                        archive.writestr(name, zlib.compress(b"fixture"))
+                with self.assertRaisesRegex(ValueError, "file/directory collision"):
                     bytecode.unpack_archive(source, dest)
+                self.assertFalse(list(dest.iterdir()))
 
     def test_truncated_zlib_is_reported_as_value_error(self):
         with tempfile.TemporaryDirectory() as temp:

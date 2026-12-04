@@ -90,7 +90,9 @@ def run_action(selected, action, confirmed, write_confirmed=False, cache_confirm
         verify_writable_copy(client)
 
     def run(command):
-        stage = command[3] if len(command) > 3 else "content"
+        stage = ("content extraction / verification" if len(command) > 2 and
+                 Path(command[2]).name == "prepare_content.py" else
+                 command[3] if len(command) > 3 else "content")
         print("Setup stage:", stage, flush=True)
         try:
             subprocess.run(command, cwd=launcher.ROOT, check=True)

@@ -60,3 +60,5 @@ Close client, stop bots if running, stop server gracefully before closing.
 
 No client data, extracted data, personal logs, saves or tokens should be shared
 or committed. See LICENSE.md, LICENSE-additions.md and NOTICE.
+
+If bytecode extraction reports duplicate archive entries, the Windows tool selects the final entry as the original extractor does on Windows. Unsafe or linked members still stop preparation with their exact names. No client files or saves are changed by extraction.
