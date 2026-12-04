@@ -1,0 +1,44 @@
+"""Read-only readiness checks; no installs, patches or network access."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+BIN = ROOT / "out/windows-build/x86_64-pc-windows-msvc/release"
+REQUIRED = {"eve-offline-server.exe", "eve-server.exe", "eve-bots.exe", "eve-dns.exe"}
+
+
+def main():
+    try:
+        if os.name != "nt" or sys.version_info < (3, 11):
+            raise ValueError("Windows and Python 3.11+ required")
+        import tkinter
+        print("PASS: Python and Tkinter", tkinter.TclVersion)
+        report = json.loads((BIN.parents[1] / "validated-build.json").read_text(encoding="utf-8"))
+        entries = report["binaries"]
+        if {entry["name"] for entry in entries} != REQUIRED or len(entries) != len(REQUIRED):
+            raise ValueError("Unexpected binary receipt")
+        for entry in entries:
+            path = BIN / entry["name"]
+            if path.is_symlink() or getattr(path.lstat(), "st_file_attributes", 0) & 0x400:
+                raise ValueError("Linked executable refused")
+            with path.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            if digest != entry["sha256"] or path.stat().st_size != entry["size_bytes"]:
+                raise ValueError("Binary receipt mismatch: " + path.name)
+        print("PASS: four executable hashes match the bundled receipt")
+        print("Build mode:", report.get("build_mode", "unknown"))
+        print("Source:", report["source_before"]["revision"])
+        print("Next: read WINDOWS-PREVIEW.txt and docs/guides/windows11.md.")
+        print("Prepare your own pinned offline client and full content bundle.")
+        print("Use a disconnected host or VM; then run Launch.cmd.")
+        return 0
+    except (OSError, ImportError, ValueError, KeyError, TypeError) as exc:
+        print("Setup refused:", exc, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

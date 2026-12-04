@@ -273,7 +273,7 @@ def main():
     from tkinter import filedialog, messagebox, ttk
 
     window = tk.Tk()
-    window.title("Space Offline | Windows 11 preview")
+    window.title("Space Offline | xrizonx Windows preview (2026-12-04)")
     window.geometry("820x580")
     window.minsize(760, 560)
     frame = ttk.Frame(window, padding=18)

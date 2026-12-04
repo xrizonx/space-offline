@@ -139,3 +139,5 @@ names (nine prior failures plus four ACL cases) before executing them, and
 retains the complete loopback integration suite. Keep 5/25-minute automatic
 job caps and manual full qualification; no change to package gates or
 registry pins. Runtime corrections from run 8 still require native retest.
+
+Run 10 (47292446236): 154 Python, 13 exact unit and 53 loopback tests passed; all 12 run-8 failures retested. Phase 9: explicit development preview mode requires targeted regression, focused bot controls, optimized binaries and both native smoke tests. Separate packaging gate and explicit development label; full qualification unchanged. Include complete source tarball, omit 18 known Linux browser aliases from unpacked Windows tree. Root setup and launcher scripts. One windows-preview: push selects preview instead of duplicate automatic validation. 5+40 minute job caps. Native packaging and human pinned-client gameplay pending.

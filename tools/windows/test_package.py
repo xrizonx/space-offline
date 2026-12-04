@@ -29,6 +29,17 @@ class PackageTests(unittest.TestCase):
     def test_validated_binary_set(self):
         self.assertEqual(pack.validate_report(self.report, self.state, self.root), "a" * 40)
 
+    def test_development_preview_is_not_a_qualified_release(self):
+        self.report["build_mode"] = "development-preview"
+        self.report["steps"] = {step: "passed" for step in pack.PREVIEW_STEPS}
+        self.report["steps"]["workspace_tests"] = "not_requested"
+        self.assertEqual(pack.validate_report(self.report, self.state, self.root, True), "a" * 40)
+        with self.assertRaises(ValueError):
+            pack.validate_report(self.report, self.state, self.root)
+        self.report["steps"]["targeted_tests"] = "not_requested"
+        with self.assertRaises(ValueError):
+            pack.validate_report(self.report, self.state, self.root, True)
+
     def test_unexecuted_smoke_refused(self):
         self.report["steps"]["controls_smoke"] = "not_requested"
         with self.assertRaises(ValueError):

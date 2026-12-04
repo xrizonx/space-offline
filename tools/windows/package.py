@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -19,6 +20,14 @@ REQUIRED = ("eve-offline-server.exe", "eve-server.exe", "eve-bots.exe", "eve-dns
 STEPS = ("registry", "toolchain", "target_dependency_check", "workspace_check", "release_build", "workspace_tests",
          "python_tests", "private_acl_tests", "bot_control_tests",
          "server_smoke", "controls_smoke", "binary_hashes")
+PREVIEW_STEPS = ("registry", "toolchain", "target_dependency_check", "workspace_check",
+                 "targeted_tests", "bot_control_tests", "release_build", "python_tests",
+                 "server_smoke", "controls_smoke", "binary_hashes")
+CENSUS_LINKS = frozenset("tools/census/bin/" + name for name in (
+    "chromium", "chromium-browser", "dillo", "firefox", "galeon", "gio",
+    "gnome-open", "google-chrome", "kde-open", "kde-open5", "konqueror",
+    "mozilla", "netscape", "opera", "sensible-browser", "www-browser",
+    "x-www-browser", "xdg-open"))
 SPEC = importlib.util.spec_from_file_location("build_receipt", Path(__file__).with_name("build_receipt.py"))
 receipt = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(receipt)
@@ -27,7 +36,7 @@ lease = importlib.util.module_from_spec(LEASE_SPEC)
 LEASE_SPEC.loader.exec_module(lease)
 
 
-def validate_report(report, state, binary_dir):
+def validate_report(report, state, binary_dir, development_preview=False):
     if not isinstance(report, dict) or report.get("schema") != 1:
         raise ValueError("Unknown build receipt format")
     revision = state.get("revision")
@@ -39,7 +48,10 @@ def validate_report(report, state, binary_dir):
     if report.get("target") != TARGET or report.get("status") != "passed_requested_steps":
         raise ValueError("A successful native Windows build is required")
     steps = report.get("steps", {})
-    if not isinstance(steps, dict) or any(steps.get(step) != "passed" for step in STEPS):
+    required_steps = PREVIEW_STEPS if development_preview else STEPS
+    if development_preview and report.get("build_mode") != "development-preview":
+        raise ValueError("An explicit development-preview receipt is required")
+    if not isinstance(steps, dict) or any(steps.get(step) != "passed" for step in required_steps):
         raise ValueError("All build, workspace, Python and both smoke tests must pass")
     entries = report.get("binaries", [])
     if not isinstance(entries, list) or len(entries) != len(REQUIRED):
@@ -58,9 +70,9 @@ def validate_report(report, state, binary_dir):
     return revision
 
 
-def check_archive(archive, prefix):
+def check_archive(archive, prefix, source_links=False):
     required = {prefix + name for name in ("LICENSE.md", "LICENSE-additions.md", "NOTICE",
-                                          "goal.md", "tools/windows/Launch.cmd",
+                                          "goal.md", "tools/windows/Launch.cmd", "Launch.cmd", "Setup.cmd",
                                           "server/THIRD-PARTY.txt")}
     names = set()
     for member in archive.infolist():
@@ -76,7 +88,10 @@ def check_archive(archive, prefix):
             raise ValueError("Unsafe archive member")
         if path.parts[0].casefold() in {"out", "var", "logs", "tmp", ".git", "captures", "resfiles", "tq-offline"}:
             raise ValueError("Unexpected runtime data in tracked source archive")
-        if stat.S_ISLNK(member.external_attr >> 16):
+        if source_links and relative in CENSUS_LINKS:
+            if member.is_dir() or member.file_size != 15 or archive.read(member) != b"../browser-shim":
+                raise ValueError("Unexpected Linux census alias")
+        elif stat.S_ISLNK(member.external_attr >> 16):
             raise ValueError("Symlink in tracked source archive")
         folded = name.casefold()
         if folded in names:
@@ -87,12 +102,13 @@ def check_archive(archive, prefix):
         raise ValueError("Archive is missing required source or licensing files")
 
 
-def package(report_file, destination):
+def package(report_file, destination, development_preview=False):
     binary_dir = ROOT / BIN_REL
     report = json.loads(report_file.read_text(encoding="utf-8"))
     state = receipt.source_state(ROOT)
-    revision = validate_report(report, state, binary_dir)
-    stem = "space-offline-windows11-preview-" + revision[:12]
+    revision = validate_report(report, state, binary_dir, development_preview)
+    kind = "development-preview" if development_preview else "qualified-preview"
+    stem = "space-offline-windows11-" + kind + "-" + revision[:12]
     prefix = stem + "/"
     destination.mkdir(parents=True, exist_ok=True)
     output = destination / (stem + ".zip")
@@ -100,8 +116,24 @@ def package(report_file, destination):
         raise ValueError("Package already exists; use another destination")
     with tempfile.TemporaryDirectory(prefix=".package-", dir=destination) as temp:
         staging = Path(temp) / "preview.zip"
+        tracked = Path(temp) / "tracked.zip"
+        source = Path(temp) / "complete-source.tar.gz"
         subprocess.run(["git", "archive", "--format=zip", "--prefix=" + prefix,
-                        "--output=" + str(staging), revision], cwd=ROOT, check=True)
+                        "--output=" + str(tracked), revision], cwd=ROOT, check=True)
+        subprocess.run(["git", "archive", "--format=tar.gz", "--prefix=" + prefix,
+                        "--output=" + str(source), revision], cwd=ROOT, check=True)
+        with zipfile.ZipFile(tracked) as original, zipfile.ZipFile(
+                staging, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+            check_archive(original, prefix, source_links=True)
+            for member in original.infolist():
+                if member.filename[len(prefix):] in CENSUS_LINKS:
+                    continue
+                if member.is_dir():
+                    archive.writestr(member, b"")
+                else:
+                    with original.open(member) as inp, archive.open(member, "w") as out:
+                        shutil.copyfileobj(inp, out)
+            archive.write(source, prefix + "complete-source.tar.gz")
         with zipfile.ZipFile(staging, "a", compression=zipfile.ZIP_DEFLATED,
                              compresslevel=6) as archive:
             check_archive(archive, prefix)
@@ -110,7 +142,11 @@ def package(report_file, destination):
             archive.writestr(prefix + "out/windows-build/validated-build.json",
                              json.dumps(report, indent=2, sort_keys=True) + "\n")
             archive.writestr(prefix + "WINDOWS-PREVIEW.txt",
-                             "Space Offline - modified Windows 11 preview (xrizonx windows11-port)\n"
+                             "Space Offline - modified by xrizonx (2026-12-04) Windows 11 " + kind + "\n"
+                             + ("DEVELOPMENT ONLY: targeted tests and smokes passed; full suite NOT run.\n"
+                                if development_preview else "Full workspace qualification gates passed.\n")
+                             + "Complete corresponding source: complete-source.tar.gz\n"
+                             "Run Setup.cmd, then follow docs/guides/windows11.md.\n"
                              "Source revision: " + revision + "\n"
                              "Native build receipt: out/windows-build/validated-build.json\n"
                              "Requires Python 3.11+ with tkinter; no client or extracted data included.\n"
@@ -120,7 +156,7 @@ def package(report_file, destination):
                              "Noncommercial license and required notices: LICENSE.md, LICENSE-additions.md, NOTICE.\n")
         if receipt.source_state(ROOT) != state:
             raise ValueError("Source changed while packaging")
-        validate_report(report, state, binary_dir)
+        validate_report(report, state, binary_dir, development_preview)
         # Check archived bytes too, not merely the current files on disk.
         with zipfile.ZipFile(staging) as archive:
             import hashlib
@@ -139,13 +175,14 @@ def package(report_file, destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--development-preview", action="store_true", help="explicit development-only packaging mode")
     parser.add_argument("--receipt", type=Path, required=True)
     parser.add_argument("--destination", type=Path, default=ROOT / "out/windows-dist")
     args = parser.parse_args()
     try:
         with lease.hold(ROOT / "out/windows-build"):
-            path = package(args.receipt.resolve(), args.destination.resolve())
-        print("Validated preview ZIP:", path)
+            path = package(args.receipt.resolve(), args.destination.resolve(), args.development_preview)
+        print("Development preview ZIP:" if args.development_preview else "Qualified preview ZIP:", path)
         print("SHA-256:", receipt.hash_binary(path)["sha256"])
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:

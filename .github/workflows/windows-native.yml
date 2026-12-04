@@ -5,6 +5,10 @@ on:
     branches: [windows11-port]
   workflow_dispatch:
     inputs:
+      preview:
+        description: 'Build development preview ZIP (targeted tests and smokes)'
+        type: boolean
+        default: false
       qualification:
         description: 'Run full release qualification (may hit hard budget cap)'
         type: boolean
@@ -42,8 +46,9 @@ jobs:
   windows:
     needs: registry
     runs-on: windows-2025
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.qualification && 50 || 25 }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.qualification && 50 || (inputs.preview || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'windows-preview:'))) && 40 || 25 }}
     env:
+      BUILD_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.qualification && 'qualification' || (inputs.preview || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'windows-preview:'))) && 'preview' || 'targeted' }}
       RUST_TEST_THREADS: '2'
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
       CARGO_TERM_COLOR: never
@@ -80,32 +85,41 @@ jobs:
           python -I tools/windows/prepare_registry.py --source out/ci-input/windows-registry
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Budgeted targeted checks
-        if: github.event_name != 'workflow_dispatch' || !inputs.qualification
+        if: env.BUILD_MODE == 'targeted'
         shell: pwsh
         timeout-minutes: 22
         run: |
           python -I tools/windows/build.py --jobs 2 --targeted
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Explicit development preview build
+        if: env.BUILD_MODE == 'preview'
+        shell: pwsh
+        timeout-minutes: 35
+        run: |
+          python -I tools/windows/build.py --jobs 2 --preview
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Explicit full release qualification
-        if: github.event_name == 'workflow_dispatch' && inputs.qualification
+        if: env.BUILD_MODE == 'qualification'
         shell: pwsh
         timeout-minutes: 47
         run: |
           python -I tools/windows/build.py --jobs 2 --test --smoke --smoke-controls
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Package only after all required steps pass
-        if: github.event_name == 'workflow_dispatch' && inputs.qualification
+      - name: Package only after required mode-specific steps pass
+        if: env.BUILD_MODE != 'targeted'
         shell: pwsh
         run: |
           $receipts = @(Get-ChildItem -LiteralPath out/windows-build/reports -Filter 'build-*.json' -File)
           if ($receipts.Count -ne 1) { throw "Expected exactly one fresh receipt" }
-          python -I tools/windows/package.py --receipt $receipts[0].FullName
+          $packageArgs = @('-I', 'tools/windows/package.py', '--receipt', $receipts[0].FullName)
+          if ($env:BUILD_MODE -eq 'preview') { $packageArgs += '--development-preview' }
+          python @packageArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Upload validated native preview
-        if: github.event_name == 'workflow_dispatch' && inputs.qualification
+      - name: Upload native preview
+        if: env.BUILD_MODE != 'targeted'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: space-offline-windows-x64-preview
+          name: space-offline-windows-x64-${{ env.BUILD_MODE }}
           path: out/windows-dist/*.zip
           if-no-files-found: error
           retention-days: 30

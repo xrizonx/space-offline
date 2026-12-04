@@ -602,3 +602,7 @@ now verifies exact test discovery before executing the 13 named unit tests
 and runs the full loopback integration binary as before. Missing tests fail
 the run instead of yielding a misleading zero-test pass. Native runtime
 results are pending; all previous time limits and release gates remain.
+
+### Phase 9: downloadable development preview
+
+Build #10 passed 154 Python, 13 focused Rust and 53 loopback tests. Explicit --preview requires those targeted regressions, bot control tests, optimized binaries and both native smokes. The development-preview ZIP does NOT claim full workspace qualification. Ordinary pushes remain targeted. An explicit windows-preview: commit subject selects preview, or select the preview input for manual dispatch where available. Linux cap 5 min, Windows cap 40 min. Download the artifact and extract its inner ZIP into a fresh folder. Run Setup.cmd with Python 3.11+ and tkinter; it checks four executable hashes against the bundled receipt. Read WINDOWS-PREVIEW.txt, prepare your own pinned client and full bundle using the operator instructions above, and run Launch.cmd on a disconnected host/VM. No automatic install or patching. No client data, personal saves or tokens included. The complete source tarball retains the 18 Linux-only aliases omitted from the Windows tree. No Rust, MSVC or Docker required to run precompiled executables. Human client testing and full qualification remain pending.
