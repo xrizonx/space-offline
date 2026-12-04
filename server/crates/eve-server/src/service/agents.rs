@@ -24,7 +24,7 @@ use super::*;
 pub(crate) const SERVICES: &[&str] = &["agentMgr", "epicArcStatus"];
 
 pub(crate) fn dispatch(reg: &mut Registry, req: &Request<'_>) -> Result<PyValue, ServiceError> {
-    let started = std::time::Instant::now();
+    let started = crate::game_clock::clock::wall();
     let result = dispatch_agent(reg, req);
     // Keep a bounded set of first-seen calls/results for diagnosing a
     // spinning Agency without flooding the server with per-agent replies.
@@ -34,7 +34,7 @@ pub(crate) fn dispatch(reg: &mut Registry, req: &Request<'_>) -> Result<PyValue,
         if seen.len() < 64 && !seen.iter().any(|(s, m, o)| s == req.service && m == req.method && *o == ok) {
             seen.push((req.service.to_owned(), req.method.to_owned(), ok));
             crate::outln!("[agents] {}.{} {} in {} ms", req.service, req.method,
-                if ok { "answered" } else { "unanswered" }, started.elapsed().as_millis());
+                if ok { "answered" } else { "unanswered" }, crate::game_clock::clock::wall().saturating_duration_since(started).as_millis());
         }
     }
     result

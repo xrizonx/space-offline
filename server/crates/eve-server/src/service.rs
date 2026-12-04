@@ -4894,6 +4894,15 @@ impl Registry {
                     name,
                     crate::alliance::TYPE_ALLIANCE as i32,
                 ));
+            } else if let Some(npc) = self.content().try_get::<crate::npc_data::Table>()
+                .and_then(|t| t.corporations.get(&id))
+            {
+                owners.push(Owner::new(id as i32, npc.name.clone(), TYPE_CORPORATION));
+            } else if let Some(npc) = self.content().try_get::<crate::npc_data::Table>()
+                .and_then(|t| t.factions.get(&id))
+            {
+                // typeFaction (30) identifies NPC faction owners.
+                owners.push(Owner::new(id as i32, npc.name.clone(), 30));
             } else if self
                 .config
                 .characters
@@ -4924,6 +4933,11 @@ impl Registry {
                 // `corp::corporation_row` sends for it.
                 if let Some(t) = corp::player_corp_ticker(self, id) {
                     return Some((id as i32, t));
+                }
+                if let Some(npc) = self.content().try_get::<crate::npc_data::Table>()
+                    .and_then(|t| t.corporations.get(&id))
+                {
+                    return Some((id as i32, npc.ticker.clone()));
                 }
                 self.config
                     .characters

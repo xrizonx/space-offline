@@ -42,7 +42,7 @@ fn log_connection_end(id: u64, peer: SocketAddr, end: &ConnEnd) {
     static ROUTINE: Mutex<(Option<Instant>, u64)> = Mutex::new((None, 0));
     if let Ok(mut state) = ROUTINE.lock() {
         state.1 = state.1.saturating_add(1);
-        let now = Instant::now();
+        let now = crate::game_clock::clock::wall();
         if state.0.is_none_or(|last| now.duration_since(last) >= Duration::from_secs(60)) {
             println!("[conn] routine local disconnects since last report: {}; latest: {end}", state.1);
             *state = (Some(now), 0);
@@ -1489,7 +1489,10 @@ fn serve_one(
 
     // A poisoned `Wire` is a panic that happened mid-write: nothing to count.
     let frames = wire.lock().map(|w| w.capture_count()).unwrap_or(0);
-    println!("[conn {id}] state: {}", dispatch.state());
+    let state = dispatch.state().to_string();
+    if !routine_local_end(peer, &end) || !state.starts_with("AwaitVersion") {
+        println!("[conn {id}] state: {state}");
+    }
     if config.capture_dir.is_some() && listener.capture {
         println!("[conn {id}] captured {frames} frames");
     }

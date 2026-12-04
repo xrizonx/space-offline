@@ -17,6 +17,58 @@
 use super::args;
 use super::*;
 
+/// Reduce the documented client alert envelope to exception class and frame
+/// identifiers. Never log locals, exception messages, arguments or raw blobs.
+/// Keep a bounded count of distinct summaries per process; no capture file
+/// or credential-bearing packet dump is needed to diagnose Agency failures.
+fn client_trace_summary(value: &PyValue) -> Option<String> {
+    let PyValue::Tuple(stack) = value else { return None };
+    let raw = match stack.get(1)? {
+        PyValue::Bytes(b) => std::str::from_utf8(b).ok()?,
+        PyValue::Unicode(s) => s.as_str(),
+        _ => return None,
+    };
+    if raw.len() > 512 * 1024 { return None; }
+    let mut exception = "UnknownException";
+    let mut frames = std::collections::VecDeque::new();
+    for line in raw.lines() {
+        let line = line.trim();
+        if let Some(info) = line.strip_prefix("Formatted exception info:") {
+            let kind = info.trim().split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or("");
+            if kind.len() <= 64 && (kind.ends_with("Error") || kind.ends_with("Exception")) {
+                exception = kind;
+            }
+        }
+        let Some(frame) = line.strip_prefix("<pre>") else { continue };
+        let frame = frame.trim();
+        let Some((path, rest)) = frame.split_once(".py(") else { continue };
+        let Some((number, function)) = rest.split_once(')') else { continue };
+        let function = function.trim();
+        // Client format uses source-relative module paths. Reject arbitrary
+        // strings, full local paths, HTML, whitespace, and locals.
+        if !["/eve/", "/carbon/", "/packages/"].iter().any(|prefix| path.starts_with(prefix))
+            || path.len() > 240 || !path.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'.'))
+            || number.is_empty() || number.len() > 7 || !number.bytes().all(|b| b.is_ascii_digit())
+            || function.is_empty() || function.len() > 80 || !function.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            continue;
+        }
+        if frames.len() == 6 { frames.pop_front(); }
+        frames.push_back(format!("{path}.py:{number}:{function}"));
+    }
+    if frames.is_empty() { return None; }
+    Some(format!("{exception} | {}", frames.into_iter().collect::<Vec<_>>().join(" <- ")))
+}
+
+fn note_client_trace(req: &Request<'_>, error_id: i64) {
+    let Some(summary) = req.args.first().and_then(client_trace_summary) else { return };
+    static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let Ok(mut seen) = SEEN.lock() else { return };
+    if seen.len() >= 128 || seen.contains(&summary) { return; }
+    crate::outln!("[client-error] bean={error_id} {summary}");
+    seen.push(summary);
+}
+
 /// The services dispatched here. `Registry::dispatch` consults this to route.
 pub(crate) const SERVICES: &[&str] = &[
     "machoNet",
@@ -199,6 +251,7 @@ pub(crate) fn dispatch(reg: &mut Registry, req: &Request<'_>) -> Result<PyValue,
                     },
                     _ => 1,
                 };
+                note_client_trace(req, error_id);
                 Ok(PyValue::Tuple(vec![
                     PyValue::Int(error_id),
                     crate::pyutil::bstr("B"),
@@ -802,6 +855,20 @@ fn create_character_with_doll(
 mod tests {
     #![allow(unused_imports)]
     use super::*;
+
+    #[test]
+    fn agency_client_trace_keeps_frames_but_not_locals_or_exception_message() {
+        let trace = PyValue::Tuple(vec![PyValue::Int(9), PyValue::Unicode(
+            "Thrown at:\n <pre>/eve/client/agency/finder.py(12) GetAgents\n password = SECRET\n <pre>/packages/pathfinder/cache.py(48) Find\nFormatted exception info: KeyError: PRIVATE\n".into()
+        )]);
+        let summary = client_trace_summary(&trace).unwrap();
+        assert!(summary.contains("KeyError"));
+        assert!(summary.contains("finder.py:12:GetAgents"));
+        assert!(summary.contains("cache.py:48:Find"));
+        assert!(!summary.contains("SECRET"));
+        assert!(!summary.contains("PRIVATE"));
+        assert!(client_trace_summary(&PyValue::None).is_none());
+    }
 
     // ---- SOC-CHARDEL: the select screen's delete flow ----------------------
     // Invented ids only. The refusal keys are the client's own (`[V]`,

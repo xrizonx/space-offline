@@ -251,3 +251,9 @@ preparation still require operator verification. Targeted CI only.
 - [ ] New CI and actual developer controls, restart and Agency retest; investigate other subsystems from real logs. R1.0 not complete.
 
 - [x] Follow-up: preserve canonical bot group spelling for case-insensitive restart, hide spawn forms until server mode is authenticated, summarize repeated identical unanswered RPCs per session (first and every 100; existing totals retained). First missing RPC still appears for Agency diagnosis.
+
+### Agency audit after build #35 real-client logs
+
+- [x] Real data: complete setup 0 failures, 10,972 agent rows (10,970 located), 2,892 missions, bound agent dialogue and objective requests served; first local GM login and closed miner login/acquisition/undock confirmed; clean save. No evidence yet of Agency UI's exact exception. `alert.SendClientStackTraceAlert` did arrive at login; raw captures disabled. Add bounded, deduplicated source-frame/class-only client-error summaries (no locals/raw messages) to diagnose next Agency run. Correct missing NPC corp/faction owner and corp ticker lookups from the existing verified NPC catalogue; do not invent agent names.
+- [x] Build #37 failed sanctioned clock test from newly added logging timers; use project's wall clock, preserve test gate. Avoid AwaitVersion state lines for routine local resets; authenticated session summaries and protocol errors retained.
+- [ ] Real Agency retest with [client-error] frames; no claim spinner fixed until verified. Bot shutdown interruption occurred after stop request, not proof of mining failure or crash; test mining/ore sale and restart separately. Population/wormhole unmatched mappings and offline gateway 404s remain content/protocol investigation; no guessed dungeons or blanket HTTP success.

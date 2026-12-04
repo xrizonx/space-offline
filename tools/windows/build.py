@@ -156,6 +156,7 @@ def native_build(args, out):
                     "bot_control::tests::production_commands_are_bounded_and_no_worker_creates_no_account",
                     "account_book::tests::reuse_production_bot_preserves_character_and_rotates_secret",
                     "server::routine_local_disconnect_filter_keeps_real_errors",
+                    "service::base::tests::agency_client_trace_keeps_frames_but_not_locals_or_exception_message",
                     "clock_probe::tests::a_cancel_scan_is_counted_and_the_sweep_reads_its_delta",
                     "content::tests::the_flat_root_is_the_fallback_and_a_note_names_the_expected_file",
                     "game_clock::clock::tests::every_time_source_is_sanctioned",
