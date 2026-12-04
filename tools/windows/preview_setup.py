@@ -32,7 +32,7 @@ def main():
         print("Build mode:", report.get("build_mode", "unknown"))
         print("Source:", report["source_before"]["revision"])
         print("Next: read WINDOWS-PREVIEW.txt and docs/guides/windows11.md.")
-        print("Prepare your own pinned offline client; use the launcher's Prepare content button.")
+        print("Run Prepare-Client.cmd to plan, prepare and verify your own offline copy, or use the launcher's Prepare content button for data only.")
         if not (ROOT / "out/content/MANIFEST.tsv").is_file():
             print("FIRST RUN: content manifest missing (expected for a fresh download).")
         print("Use a disconnected host or VM; then run Launch.cmd.")

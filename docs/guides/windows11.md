@@ -619,3 +619,38 @@ invalid content. No client patch or launch is performed, no world save is edited
 and no extracted data is distributed. If the operator uses the older preview,
 run the existing prepare_content.py command manually instead; launcher-only
 updates do not require recompiling the four executables.
+
+### Complete Windows client preparation (operator only)
+
+The repository contains all preparation tools, not the proprietary client. Obtain
+build 3720952 (V24.02) lawfully yourself with the complete resource cache. Make a
+separate ordinary copy named tq-offline, outside the project (not a symlink,
+junction or hard-linked install). Keep ResFiles alongside it. The official
+launcher may have a newer unsupported build; do not alter start.ini to fake the
+pin. Use a normal Windows user, close all game clients/helpers and servers, and
+physically disconnect external networking. The Windows port is local-only, not
+an egress jail. Never reconnect while the offline client or helpers run.
+
+From the extracted preview root run Prepare-Client.cmd. Select Plan first to
+inspect the existing build-specific tool's checks. Prepare and verify requires
+explicit confirmation to modify only the separate copy, runs plan/apply/verify,
+then unpacks local code.ccp into out/pyc and builds and verifies out/content.
+All client-derived files remain in ignored local directories. Verify checks an
+existing preparation without applying modifications. Restore uses the existing
+backup-aware revert tool; do not play offline again until prepared. No client
+is launched or downloaded, no live installation is modified by the workflow,
+and no network/registry settings are changed automatically. Ensure the client's
+resource cache configuration actually points to the complete local cache; the
+Windows launcher does not set CACHEFOLDER. See patcher.md for details.
+
+Command-line alternative (PowerShell, from project root):
+
+    .\Prepare-Client.cmd plan --client 'F:\EVE-offline\tq-offline' --confirm-disconnected
+    .\Prepare-Client.cmd prepare --client 'F:\EVE-offline\tq-offline' --confirm-disconnected --confirm-copy-write
+    .\Prepare-Client.cmd verify --client 'F:\EVE-offline\tq-offline' --confirm-disconnected
+
+Use Launch.cmd after PASS. Select the same offline folder, enable signup for
+first login and start the server. Read the extractor error if preparation stops;
+no invalid content is accepted. Keep backups and existing worlds; never upload
+out/pyc, out/content, client binaries or local logs. Real client preparation and
+gameplay on Windows still require the operator's validation.
