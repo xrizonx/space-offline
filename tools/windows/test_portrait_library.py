@@ -73,6 +73,22 @@ class PortraitTests(unittest.TestCase):
             self.assertFalse(service.alive())
             self.assertIsNone(service.failure)
 
+    def test_owned_players_are_world_scoped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            world = root / "world.dat"
+            world.write_text("eve-offline-world 2\ncharacter\t90000001\t1000\t42\tPilot\ncharacter\t90000002\t1001\t-\tUnowned\n", encoding="utf-8")
+            (root / "90000001_256.jpg").write_bytes(JPG)
+            (root / "90000002_256.jpg").write_bytes(JPG)
+            (root / "3020089_128.jpg").write_bytes(JPG)
+            library = lib.Library(root, {3020089}, lib.player_ids(world))
+            self.assertEqual(library.stats["agents"], 1)
+            self.assertEqual(library.stats["players"], 1)
+            self.assertEqual(library.find(90000001, 256, ("jpg",)), ("jpg", JPG))
+            self.assertIsNone(library.find(90000002, 256, ("jpg",)))
+            self.assertIsNone(lib.Library(root, {3020089}).find(90000001, 256, ("jpg",)))
+            self.assertEqual(lib.player_ids(root / "not-created.dat"), set())
+
     def test_bundle_ids(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

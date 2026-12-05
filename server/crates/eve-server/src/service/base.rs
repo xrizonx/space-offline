@@ -799,8 +799,8 @@ fn chat_roled(reg: &Registry) -> bool {
 /// None, qa_starter_system_id)`: ten positional arguments in this order
 /// **[V]** (`ccSvc.CreateCharacterWithDoll`, R-START §1.1; EvEJS's order
 /// is another build's). Answers the new `charID`; the client then selects
-/// it. The doll (`charInfo`, `portraitInfo`) is not stored, and
-/// `ancestryID` is always `ancestryUndefined` **[V]**.
+/// it. Recognized creator appearance/portrait rows are persisted separately
+/// in the appearance delta; ancestry remains undefined.
 ///
 /// A refused name raises its `CharNameInvalid*` key, a refused school
 /// [`crate::start::SCHOOL_ERROR_KEY`] **[A]** and a bloodline of another
@@ -834,6 +834,10 @@ fn create_character_with_doll(
     };
     match crate::start::create_with_doll(reg, user_id, &name, new) {
         Ok(id) => {
+            let saved = crate::appearance::save_creation(
+                reg, id, req.args.get(5), req.args.get(6),
+            );
+            crate::outln!("[appearance] character {id}: creator appearance {}", if saved { "stored" } else { "unrecognized or absent; not replayed" });
             crate::outln!(
                 "[start] user {user_id} created {name:?}: character {id}, school {school_id}"
             );

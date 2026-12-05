@@ -301,6 +301,8 @@ pub const KINDS: &[(&str, &str)] = &[
     // SMALL-SOCIAL: `char key -> value`, a character setting
     // (`charMgr.SaveCharacterSetting`).
     ("csetting", "char_settings"),
+    // Character creator: character ID -> version, validated appearance and portrait marshal hex.
+    ("appearance", "appearance"),
     // S1-SHARE-LINKS: `hash sq -> type owner yaml`, a stored overview profile or
     // shared setting a chat link points at.
     ("sharelink", "share_links"),

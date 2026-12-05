@@ -52,6 +52,33 @@ def agent_ids(bundle):
         return ids
 
 
+def player_ids(world):
+    """Read only owned character records from the selected, stopped world."""
+    if world is None or not Path(world).exists():
+        return set()
+    path = Path(world)
+    safe_root(path.parent)
+    if linked(path) or not path.is_file():
+        raise ValueError("Linked or nonregular world file refused")
+    result = set()
+    with path.open(encoding="utf-8", newline="") as stream:
+        header = stream.readline().split()
+        if len(header) < 2 or header[0] != "eve-offline-world" or header[1] != "2":
+            raise ValueError("Unrecognized world roster format")
+        for line in stream:
+            if not line.startswith("character\t"):
+                continue
+            fields = line.rstrip("\r\n").split("\t")
+            if len(fields) < 5:
+                raise ValueError("Malformed character record")
+            if fields[3] != "-":
+                ident, owner = int(fields[1]), int(fields[3])
+                if ident <= 0 or owner <= 0:
+                    raise ValueError("Malformed owned character ID")
+                result.add(ident)
+    return result
+
+
 def image_bytes(path, fmt):
     if linked(path) or not path.is_file():
         raise ValueError("Linked/nonregular image refused")
@@ -69,7 +96,10 @@ def image_bytes(path, fmt):
 
 
 class Library:
-    def __init__(self, root, ids):
+    def __init__(self, root, ids, pilots=()):
+        npc_ids = set(ids)
+        pilot_ids = set(pilots) - npc_ids
+        ids = npc_ids | pilot_ids
         self.root = safe_root(root)
         self.index = {}
         self.duplicates = set()
@@ -113,8 +143,11 @@ class Library:
                     continue
                 self.index[key] = path
         self.stats["images"] = len(self.index)
-        self.stats["agents"] = len({k[0] for k in self.index})
-        self.stats["missing_agents"] = len(ids) - self.stats["agents"]
+        matched = {key[0] for key in self.index}
+        self.stats["agents"] = len(matched & npc_ids)
+        self.stats["missing_agents"] = len(npc_ids - matched)
+        self.stats["players"] = len(matched & pilot_ids)
+        self.stats["missing_players"] = len(pilot_ids - matched)
 
     def find(self, aid, size, formats):
         if size not in SIZES:
@@ -231,6 +264,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--bundle", type=Path, default=ROOT / "out/content")
+    parser.add_argument("--world", type=Path, help="Stopped world file; optionally include its owned player IDs")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--serve", action="store_true")
@@ -239,7 +273,7 @@ def main():
     try:
         if not 1024 <= args.port <= 65535:
             raise ValueError("Port must be 1024..65535")
-        library = Library(args.root, agent_ids(args.bundle))
+        library = Library(args.root, agent_ids(args.bundle), player_ids(args.world))
         for key in sorted(library.stats):
             print(f"{key}: {library.stats[key]}", flush=True)
         if args.serve:

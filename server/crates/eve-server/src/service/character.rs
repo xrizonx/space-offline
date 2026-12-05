@@ -189,6 +189,7 @@ pub(crate) fn dispatch(reg: &mut Registry, req: &Request<'_>) -> Result<PyValue,
                 };
                 Ok(keyval(vec![
                     ("characterID", PyValue::Int(c.character_id)),
+                    ("characterName", PyValue::Unicode(c.name.clone())),
                     ("corporationID", PyValue::Int(c.corporation_id)),
                     ("allianceID", opt(c.alliance_id)),
                     // FW-1: the militia the pilot serves, or None;
@@ -1102,28 +1103,8 @@ pub(crate) fn dispatch(reg: &mut Registry, req: &Request<'_>) -> Result<PyValue,
             _ => Err(reg.no_method(req)),
         },
         "paperDollServer" => match req.method {
-            "GetPaperDollDataBatch" => Ok(PyValue::Dict(vec![])),
-            // Reached from `GetPortraitSettings`, which unpacks two
-            // values and swallows any exception. **[I]** -- inferred from
-            // `ccSvc`'s `data, _ = ...GetPaperDollPortraitDataFor(charID)`.
-            "GetPaperDollPortraitDataFor" => Ok(PyValue::Tuple(vec![PyValue::None, PyValue::None])),
-            // The avatar on the character sheet. `avatarHeaderPreview`
-            // calls this **synchronously**:
-            //
-            // it fetches the paper-doll data for the session's character from
-            // `paperDollServer.GetPaperDollData` `[V]`
-            //
-            // `None` means no DNA, which means no avatar is rendered --
-            // the window survives, because `PreviewCharacter` runs under
-            // `uthread.new`, but the panel is blank. That is the honest
-            // answer for now: a paperdoll DNA is a real structure we do
-            // not model, and inventing one would be a different kind of
-            // wrong from leaving it empty.
-            //
-            // **[I]** The shape when we do model it: `_FetchBatchData`'s
-            // guard is `if not charInfo or not dna: continue`, so falsy is
-            // a supported state throughout.
-            "GetPaperDollData" => Ok(PyValue::None),
+            "GetPaperDollDataBatch" | "GetPaperDollData" | "GetMyPaperDollData"
+            | "GetPaperDollPortraitDataFor" => Ok(crate::appearance::read_request(reg, req)),
             _ => Err(reg.no_method(req)),
         },
         // Player-owned structures. Both methods take the solar system id

@@ -166,18 +166,19 @@ def save_portrait_settings(folder, enabled, file=PORTRAIT_SETTINGS):
 def portrait_summary(library):
     counts = library.stats
     return (f"{counts['agents']:,} agents matched | {counts['images']:,} images | "
-            f"{counts['missing_agents']:,} missing | {counts['duplicate']:,} duplicate entries | "
+            f"{counts['missing_agents']:,} NPC missing | {counts['players']:,} players matched | "
+            f"{counts['missing_players']:,} player images missing | {counts['duplicate']:,} duplicate entries | "
             f"{counts['invalid']:,} invalid | {counts['unknown_id']:,} unmatched files")
 
 
-def prepare_portraits(folder, enabled, bundle=BUNDLE):
+def prepare_portraits(folder, enabled, bundle=BUNDLE, world=WORLD):
     """Optional feature: failure must not prevent normal game startup."""
     if not enabled:
         return None, "Portrait service disabled."
     try:
         if not folder.strip():
             raise ValueError("Choose an existing portrait folder.")
-        library = portraits.Library(folder, portraits.agent_ids(bundle))
+        library = portraits.Library(folder, portraits.agent_ids(bundle), portraits.player_ids(world))
         report = portrait_summary(library)
         if not library.index:
             return None, "No usable matched portraits. " + report
@@ -633,7 +634,9 @@ def main():
     dev_check.grid(sticky="w")
     agency_check = ttk.Checkbutton(frame, text="Agency diagnostics (private client logs and protocol captures; may contain sensitive data)", variable=agency_diagnostics)
     agency_check.grid(sticky="w")
-    portrait_panel = ttk.LabelFrame(frame, text="Agent portraits (local library)", padding=8)
+    # CarbonIO is the network layer; do not disable it or invent a cosmetic flag.
+    ttk.Checkbutton(frame, text="Hide Carbon.io overlay (awaiting verified client setting)", state="disabled").grid(sticky="w")
+    portrait_panel = ttk.LabelFrame(frame, text="Agent and player portraits (local library)", padding=8)
     portrait_panel.grid(sticky="ew", pady=(6, 0))
     portrait_panel.columnconfigure(0, weight=1)
     portrait_check = ttk.Checkbutton(portrait_panel, text="Start portrait service with game server (127.0.0.1:8091)", variable=portrait_enabled)
@@ -680,7 +683,8 @@ def main():
         def checked(result):
             _, report = result
             portrait_status.set(report)
-        work(lambda: prepare_portraits(folder, True), checked)
+        selected_world = DEV_WORLD if dev.get() else WORLD
+        work(lambda: prepare_portraits(folder, True, world=selected_world), checked)
 
     portrait_scan = ttk.Button(portrait_panel, text="Check coverage", command=check_portraits)
     portrait_scan.grid(row=1, column=3, padx=(6, 0))
@@ -692,7 +696,34 @@ def main():
 
     portrait_preview = ttk.Button(portrait_panel, text="Preview matched image", command=preview_portrait, state="disabled")
     portrait_preview.grid(row=3, column=0, sticky="w", pady=(4, 0))
-    ttk.Label(portrait_panel, text="Read-only; native in-game image routing is not yet verified.").grid(row=3, column=1, columnspan=3, sticky="w")
+    ttk.Label(portrait_panel, text="NPC rendering confirmed; local HTTP routing and player rendering require verification.").grid(row=3, column=1, columnspan=3, sticky="w")
+
+    def inspect_client_contracts():
+        if busy or server is not None or client is not None or bot is not None:
+            return
+        selected = path.get()
+        status.set("Inspecting pinned local client portrait and cosmetic symbols (read-only)...")
+        def inspect_worker():
+            clientdir = client_copy(selected)
+            archive = refuse_linked_path(clientdir / "code.ccp")
+            result = subprocess.run([sys.executable, "-I", str(ROOT / "tools/windows/client_contracts.py"), str(archive)],
+                                    cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                    timeout=180, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if result.returncode:
+                raise ValueError("Local contract inspection failed: " + result.stderr[-500:])
+            directory = ROOT / "logs/windows"
+            directory.mkdir(parents=True, exist_ok=True)
+            report = directory / ("client-contracts-" + uuid.uuid4().hex + ".txt")
+            with report.open("x", encoding="utf-8") as output:
+                output.write(result.stdout)
+            return report
+        def inspected(report):
+            status.set("Client contract report saved: " + report.name)
+            messagebox.showinfo("Client contract inspection", "Read-only report saved:\n" + str(report) + "\nReview before sharing. No client files changed.")
+        work(inspect_worker, inspected)
+
+    contract_button = ttk.Button(portrait_panel, text="Inspect client contracts", command=inspect_client_contracts)
+    contract_button.grid(row=4, column=0, sticky="w", pady=(4, 0))
 
     def start_done(options):
         nonlocal server, stopfile, ready, started, stopping, next_probe, active_dev, active_signup, control, live_log, server_log, listener_fault
@@ -771,7 +802,7 @@ def main():
                 if use_admin:
                     control_path = prepare_control_directory(dev=options[0])
             diag_path = prepare_diagnostic_directory() if capture_requested else None
-            return result, control_path, diag_path, prepare_portraits(*portrait_options)
+            return result, control_path, diag_path, prepare_portraits(*portrait_options, world=DEV_WORLD if options[0] else WORLD)
         def finished(result):
             logpath, control_path, diag_path, portrait_result = result
             if action in ("prepare", "verify"):
@@ -824,7 +855,7 @@ def main():
             server_preflight(selected, use_admin)
             control_path = prepare_control_directory(dev=options[0]) if use_admin else None
             diag_path = prepare_diagnostic_directory() if capture_requested else None
-            return (*options, control_path, diag_path, prepare_portraits(*portrait_options))
+            return (*options, control_path, diag_path, prepare_portraits(*portrait_options, world=DEV_WORLD if options[0] else WORLD))
         status.set("Verifying content bundle, private controls and optional portrait library...")
         work(prepare_server, start_done)
 
@@ -1106,7 +1137,7 @@ def main():
                 status.set("Operation failed.")
                 messagebox.showerror("Space Offline", str(exc))
         idle = server is None and not busy and client is None and bot is None and portrait_service is None
-        for widget in (portrait_check, portrait_entry, portrait_browse, portrait_remember, portrait_scan):
+        for widget in (portrait_check, portrait_entry, portrait_browse, portrait_remember, portrait_scan, contract_button):
             widget.configure(state="normal" if idle else "disabled")
         portrait_preview.configure(state="normal" if portrait_service is not None and portrait_service.alive()
                                    and not portrait_service.stopping.is_set() else "disabled")

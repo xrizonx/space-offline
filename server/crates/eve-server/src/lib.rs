@@ -76,6 +76,7 @@ pub fn load_celestials(path: &std::path::Path) -> Result<celestial::Catalogue, S
 pub mod ancient_rate;
 pub mod bulletins;
 pub mod char_settings;
+pub mod appearance;
 pub mod chat;
 pub mod chat_dir;
 pub(crate) mod clones;

@@ -82,6 +82,7 @@ def check_archive(archive, prefix, source_links=False):
                                           "tools/windows/prepare_content.py",
                                           "tools/windows/preview_setup.py",
                                           "tools/windows/launcher.py", "tools/windows/portrait_library.py",
+                                          "tools/windows/client_contracts.py",
                                           "tools/eve_patch.py", "tools/patches/3720952.json",
                                           "docs/guides/windows11.md",
                                           "docs/guides/windows-agency-compatibility.md",
