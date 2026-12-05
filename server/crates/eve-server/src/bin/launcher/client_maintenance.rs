@@ -52,7 +52,7 @@ fn audit<'a>(client:&Path,pins:&[Pin<'a>])->Result<Vec<Item<'a>>,String>{
             return Err(format!("Prepared file has no verified original backup: {rel}"));
         }
         // Never unlink a pre-existing interrupted transaction or temp file.
-        for suffix in [RESTORE_TEMP,".eveoffline-tmp"]{
+        for suffix in [RESTORE_TEMP,".eveoffline-tmp",".eveoffline-native-apply-tmp",".eveoffline-native-backup-tmp"]{
             fresh(&client.join(format!("{rel}{suffix}"))).map_err(|_|format!("Interrupted or occupied maintenance staging path: {rel}; inspect before retry"))?;
         }
         items.push(Item{pin,state,backup});

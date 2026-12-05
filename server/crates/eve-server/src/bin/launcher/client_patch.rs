@@ -239,8 +239,11 @@ pub(super) fn plan(root:&Path,client:&Path)->Result<(),String>{
     println!("Native file generation verified in memory; no files written. Preferences and registry are not included.");
     Ok(())
 }
+pub(super) fn generated(root:&Path,client:&Path,rel:&str)->Result<(Vec<u8>,bool),String>{
+    if let Some(pin)=PINS.iter().find(|p|p.rel==rel){generate(root,client,pin)}else{generate_extra(root,client,rel)}
+}
 pub(super) fn output(root:&Path,client:&Path,rel:&str)->Result<(),String>{
-    let (data,_)=if let Some(pin)=PINS.iter().find(|p|p.rel==rel){generate(root,client,pin)?}else{generate_extra(root,client,rel)?};
+    let (data,_)=generated(root,client,rel)?;
     std::io::stdout().lock().write_all(&data).map_err(|e|e.to_string())
 }
 

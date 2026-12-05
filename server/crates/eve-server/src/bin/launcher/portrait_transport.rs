@@ -39,7 +39,7 @@ pub(super) fn start(root:&Path,folder:&Path,world:&Path)->Result<Transport,Strin
         let ok=BufReader::new(output).take(128).read_line(&mut line).is_ok() && line.trim()=="READY 8091";
         let _=tx.send(ok);
     }).map_err(|e|e.to_string())?;
-    match rx.recv_timeout(Duration::from_secs(180)){
+    match eve_server::game_clock::clock::wall_channel_receive(&rx,Duration::from_secs(180)){
         Ok(true)=>Ok(child),
         _=>Err("Portrait scan or exclusive listener unavailable".into()),
     }

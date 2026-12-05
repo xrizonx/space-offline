@@ -41,8 +41,7 @@ fn exchange(root:&Path,pid:u32,dev:bool,verb:&str,args:&[&str])->Result<(),Strin
     let addr=SocketAddr::from((Ipv4Addr::LOCALHOST,8090));
     let mut stream=wall_tcp_connect(&addr,Duration::from_secs(2)).map_err(|_|"Admin connection refused")?;
     super::windows_control::owned(8090,pid)?;
-    stream.set_read_timeout(Some(Duration::from_secs(2))).map_err(|_|"Admin read timeout unavailable")?;
-    stream.set_write_timeout(Some(Duration::from_secs(2))).map_err(|_|"Admin write timeout unavailable")?;
+    eve_server::game_clock::clock::wall_socket_io(&stream,Duration::from_secs(2)).map_err(|_|"Admin socket timeout unavailable")?;
     write!(stream,"{method} {route} HTTP/1.1\r\nHost: 127.0.0.1:8090\r\nX-Admin-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).map_err(|_|"Admin request failed")?;
     let deadline=wall()+Duration::from_secs(14);
     let mut reply=Vec::new();

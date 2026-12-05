@@ -144,3 +144,7 @@ The desktop can opt into a session-owned exclusive loopback portrait listener on
 ## L7.8 embedded bot and administration controls
 
 Build 71 failed because the native patch refusal test tried to borrow a byte-string reference as mutable; the owned-array fixture now tests the same refusal and unchanged bytes. The Bots & admin tab includes server status/save, group list, spawn, restart (production), pause/resume and despawn with developer-only loadout fields. The Rust helper verifies local listener ownership and the private ACL-checked token; server action policy remains authoritative. Mutating actions report acceptance, not assumed bot counts. Use the existing dashboard for richer inspection. New controls remain preview until CI and live tests pass.
+
+## L7.9 native preparation preview
+
+The desktop Prepare / resume pinned files action requires explicit closed-process/offline-copy confirmation and uses a resumable native transaction. The operator must keep all original backups. Complete staged files are hash-verified and reused; unknown or partial stage bytes refuse and require inspection. Settings/registry and content are verified afterward, not generated. Do not run legacy preparation or restore concurrently. Real client compressor slot fit and Windows publication remain to be qualified.

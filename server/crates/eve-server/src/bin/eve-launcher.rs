@@ -40,6 +40,8 @@ mod bytecode_extract;
 mod desktop;
 #[path = "launcher/client_patch.rs"]
 mod client_patch;
+#[path = "launcher/client_transaction.rs"]
+mod client_transaction;
 #[path = "launcher/desktop_admin.rs"]
 mod desktop_admin;
 #[cfg(windows)]
@@ -376,6 +378,9 @@ fn run() -> Result<(), String> {
         if cmd == "bytecode-unpack" { return bytecode_extract::run(Path::new(root),Path::new(client),Path::new(stage)); }
     }
     if let [cmd, root, client, confirm] = args.as_slice() {
+        if cmd == "client-apply-files" {
+            return client_transaction::apply(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid confirmation")?);
+        }
         if cmd == "client-patch-generate" {
             return client_patch::output(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid pinned file")?);
         }

@@ -268,6 +268,12 @@ $passwordBox.Enabled = $false
 New-Label $play 'Production and developer modes are isolated. Open Bots & admin for controls.'
 $setup = New-Page 'Client setup'
 New-Label $setup 'Read-only Plan and Verify use the existing pinned Rust gates.'
+New-Button $setup 'prepareNative' 'Prepare / resume pinned files (native)' { Try-UI {
+    $c=Selected-Client
+    if ([Windows.Forms.MessageBox]::Show('Close all clients and servers first. Prepare only the separate tq-offline copy? Verified original backups are retained. Interrupted valid stages can be resumed. Settings and content still need separate verification.','Confirm native preparation','YesNo','Warning') -eq 'Yes') {
+        Queue-Run @((Job 'Native file transaction' @('client-apply-files',$root,$c,'confirm-closed-and-copy-write') 'mutation'),(Job 'Verify prepared files and resources' @('client-verify',$root,$c)),(Job 'Check local preferences and registry' @('client-settings-verify',$root,$c)),(Job 'Verify content provenance' @('bundle-verify-client',$root,$c)))
+    }
+} }
 New-Button $setup 'patchPlan' 'Generate and verify pinned files (dry run)' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Native binary generation check' @('client-patch-plan',$root,$c))) } }
 New-Button $setup 'planClient' 'Plan client preparation' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Inspect pinned file states' @('client-maintenance-plan',$root,$c)),(Job 'Inspect client settings' @('client-settings-plan',$root,$c))) } }
 New-Button $setup 'verifyClient' 'Verify prepared client' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Verify client and settings' @('client-launch-verify',$root,$c)),(Job 'Verify content provenance' @('bundle-verify-client',$root,$c))) } }
@@ -662,7 +668,7 @@ $timer.Add_Tick({
     if ($null -eq $script:active) { return }
     $a = $script:active
     if (-not $a.Process.HasExited) {
-        if ($script:current.Kind -ne 'restore' -and $a.Clock.Elapsed.TotalSeconds -gt 320) {
+        if ($script:current.Kind -notin @('restore','mutation') -and $a.Clock.Elapsed.TotalSeconds -gt 320) {
             try { $a.Process.Kill() } catch {}
         }
         return
@@ -732,7 +738,7 @@ $form.Add_FormClosing({
 })
 try {
     if ($smoke) {
-        if ($tabs.TabPages.Count -ne 5 -or $script:buttons.Count -ne 33) { throw 'Desktop control inventory mismatch' }
+        if ($tabs.TabPages.Count -ne 5 -or $script:buttons.Count -ne 34) { throw 'Desktop control inventory mismatch' }
         if ($loginButton.Enabled -or $closeClient.Enabled -or -not $passwordBox.UseSystemPasswordChar) { throw 'Desktop client controls unsafe at startup' }
         if ($botStart.Enabled -or $botStop.Enabled -or $dashboard.Enabled -or $modeBox.SelectedIndex -ne 0) { throw 'Unsafe initial admin state' }
         if (@($adminButtons + $botActionButtons + @($restartGroup) | Where-Object Enabled).Count -ne 0) { throw 'Admin actions enabled before ownership' }

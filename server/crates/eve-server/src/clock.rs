@@ -245,7 +245,19 @@ impl Slot {
         self.wall().saturating_duration_since(earlier)
     }
 
-    /// Real-time `SystemTime::now()`, for seeds and ids.
+    /// Bounded real-time socket I/O for operator tools; independent of game speed.
+pub fn wall_socket_io(stream: &std::net::TcpStream, duration: Duration) -> std::io::Result<()> {
+    stream.set_read_timeout(Some(duration))?;
+    stream.set_write_timeout(Some(duration))
+}
+
+/// Real-time channel deadline for operator tools.
+pub fn wall_channel_receive<T>(receiver: &std::sync::mpsc::Receiver<T>, duration: Duration)
+    -> Result<T, std::sync::mpsc::RecvTimeoutError> {
+    receiver.recv_timeout(duration)
+}
+
+/// Real-time `SystemTime::now()`, for seeds and ids.
     pub fn wall_system(&self) -> SystemTime {
         self.touch();
         SystemTime::now()
