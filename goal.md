@@ -537,3 +537,9 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 - [x] Source: industrial six-tab WinForms redesign, responsive two-column actions, approved orbital emblem cropped into a compact ICO, tagline, contextual recovery panel, wrapped CRLF logs and operation feedback. Existing handlers/mode gates retained. No browser runtime or animation. Windows CI and DPI/live usability qualification pending.
 
 - [x] Source: extend native cFSD taxonomy preview with type IDs, group links, name message IDs, optional published/volume/capacity/mass/portion fields; validate type/group closure and presence bits, reject non-finite scalars. Parse one resource at a time and record output SHA-256 plus input MD5 in version-2 staging receipt. Synthetic tests only. Localization, dogma and complete runtime bundle generation remain outstanding.
+
+### L7.15 — least-complete systems first
+
+- [x] Build 81 passed Windows development preview, package/extracted package validation and artifact upload. Full release qualification was not run.
+- [x] Source: native dogma preview reads the pinned attribute category/unit/attribute/effect tables, effect modifiers, per-type attributes/effects and nested required skill dictionaries. Bounded arena pointers, presence bits, numeric checks, reference closure and required-skill parity against typedogma. One raw resource at a time; separate pending staging then verified receipt/publication. Synthetic bounds and schema tests added. No live client bytes or runtime bundle replacement.
+- [ ] Localization protocol-0 reader, classic FSD and full content assembly/parity remain open. Next address these before expanding features. Native patch/registry/live gameplay, complete recovery and clean-machine/performance acceptance remain operator qualification gates.

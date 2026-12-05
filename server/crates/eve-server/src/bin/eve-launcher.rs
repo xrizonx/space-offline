@@ -38,6 +38,8 @@ mod client_maintenance;
 mod bytecode_extract;
 #[path = "launcher/semantic_taxonomy.rs"]
 mod semantic_taxonomy;
+#[path = "launcher/semantic_dogma.rs"]
+mod semantic_dogma;
 #[path = "launcher/desktop.rs"]
 mod desktop;
 #[path = "launcher/client_patch.rs"]
@@ -389,6 +391,9 @@ fn run() -> Result<(), String> {
         if cmd == "bytecode-unpack" { return bytecode_extract::run(Path::new(root),Path::new(client),Path::new(stage)); }
     }
     if let [cmd, root, client, confirm] = args.as_slice() {
+        if cmd == "semantic-dogma" {
+            return semantic_dogma::run(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
+        }
         if cmd == "semantic-taxonomy" {
             return semantic_taxonomy::run(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
         }

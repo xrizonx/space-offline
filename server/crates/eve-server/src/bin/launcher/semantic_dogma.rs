@@ -1,0 +1,378 @@
+//! Pinned semantic dogma extraction preview. Layouts transcribed from
+//! tools/dogma.py SCHEMAS. No client code, imports or native loader execution.
+//! Preview files are local, not accepted as a runtime bundle.
+use std::{collections::{BTreeMap,BTreeSet},fs::{self,File,OpenOptions},io::{BufRead,BufReader,BufWriter,Read,Write},path::{Path,PathBuf},ops::Range};
+use super::{unlinked,fresh,bundle_verify::{rel_path,digest}};
+const CAP:u64=128*1024*1024;
+const MAX_ROWS:usize=500_000;
+const MAX_ARRAY:usize=65_536;
+const MAX_OUTPUT:u64=256*1024*1024;
+const STEMS:[&str;8]=["groups","types","dogmaattributecategories","dogmaunits","dogmaattributes","dogmaeffects","typedogma","requiredskillsfortypes"];
+fn slice(data:&[u8],at:usize,n:usize)->Result<&[u8],String>{
+    data.get(at..at.checked_add(n).ok_or("Dogma offset overflow")?).ok_or("Truncated dogma field".into())
+}
+fn u32_at(d:&[u8],o:usize)->Result<u32,String>{Ok(u32::from_le_bytes(slice(d,o,4)?.try_into().unwrap()))}
+fn u64_at(d:&[u8],o:usize)->Result<u64,String>{Ok(u64::from_le_bytes(slice(d,o,8)?.try_into().unwrap()))}
+fn index(d:&[u8],o:usize)->Result<usize,String>{usize::try_from(u64_at(d,o)?).map_err(|_|"Dogma offset outside platform bounds".into())}
+fn finite(v:f64)->Result<f64,String>{if v.is_finite(){Ok(v)}else{Err("Non-finite dogma value".into())}}
+fn bool_at(d:&[u8],o:usize)->Result<bool,String>{match slice(d,o,1)?[0]{0=>Ok(false),1=>Ok(true),_=>Err("Invalid dogma boolean".into())}}
+fn walk(raw:&[u8],stride:usize,repeat:Option<usize>,mut visit:impl FnMut(&[u8],u32,usize,Range<usize>)->Result<(),String>)->Result<usize,String>{
+    if raw.len()<56||raw.len() as u64>CAP||stride<4{return Err("Invalid dogma container size".into());}
+    let d=&raw[32..];
+    if index(raw,24)?!=d.len(){return Err("Dogma payload size mismatch".into());}
+    let header=index(d,0)?;let rows=index(d,8)?;let buckets=index(d,16)?;
+    if !(24..=4096).contains(&header)||rows==0||rows>MAX_ROWS||buckets==0||buckets>(1<<22){return Err("Unsupported dogma header/count".into());}
+    let first=header.checked_add(buckets.checked_mul(8).ok_or("Dogma bucket table overflow")?).and_then(|n|n.checked_add(8)).ok_or("Dogma bucket table overflow")?;
+    if first>d.len()||index(d,header)?!=first{return Err("Invalid dogma first bucket".into());}
+    let mut total=0usize;
+    for b in 0..buckets{
+        let start=index(d,header+b*8)?;
+        let end=if b+1==buckets{d.len()}else{index(d,header+(b+1)*8)?.checked_sub(8).ok_or("Invalid next bucket")?};
+        if start<first||start>end||end>d.len(){return Err("Invalid dogma bucket order".into());}
+        let n=index(d,start-8)?;
+        if n>rows-total{return Err("Dogma bucket count exceeds total".into());}
+        let fixed=start.checked_add(n.checked_mul(stride).ok_or("Dogma fixed record overflow")?).ok_or("Dogma fixed record overflow")?;
+        if fixed>end{return Err("Dogma records exceed bucket".into());}
+        let mut previous=None;
+        for i in 0..n{
+            let row=start+i*stride;let id=u32_at(d,row)?;
+            if id as usize%buckets!=b||previous.is_some_and(|p|p>=id){return Err("Dogma key invariant mismatch".into());}
+            if let Some(off)=repeat{if u32_at(d,row+off)?!=id{return Err("Dogma repeated ID mismatch".into());}}
+            previous=Some(id);
+            visit(d,id,row,fixed..end)?;
+        }
+        total+=n;
+    }
+    if total!=rows{return Err("Dogma row count mismatch".into());}
+    Ok(total)
+}
+// Payload pointers are into the containing bucket's variable arena;
+// zero represents an absent/empty array, never an arbitrary memory address.
+fn array(d:&[u8],slot:usize,stride:usize,arena:&Range<usize>,cap:usize)->Result<(usize,usize),String>{
+    let p=index(d,slot)?;
+    if p==0{return Ok((0,0));}
+    if p<arena.start.saturating_add(8)||p>arena.end{return Err("Dogma pointer outside bucket arena".into());}
+    let n=index(d,p-8)?;
+    if n>cap{return Err("Dogma array count exceeds limit".into());}
+    let end=p.checked_add(n.checked_mul(stride).ok_or("Dogma array overflow")?).ok_or("Dogma array overflow")?;
+    if end>arena.end{return Err("Dogma array exceeds arena".into());}
+    Ok((p,n))
+}
+fn text(d:&[u8],slot:usize,arena:&Range<usize>)->Result<String,String>{
+    let (p,n)=array(d,slot,1,arena,65536)?;
+    if p==0{return Err("Required dogma text pointer absent".into());}
+    let s=std::str::from_utf8(slice(d,p,n)?).map_err(|_|"Invalid dogma text encoding")?;
+    // Explicit preview TSV escape convention. Runtime bundle text policy
+    // differs; no automatic publication into runtime content.
+    let mut out=String::with_capacity(s.len());
+    for c in s.chars(){match c{'\\'=>out.push_str("\\\\"),'\t'=>out.push_str("\\t"),'\r'=>out.push_str("\\r"),'\n'=>out.push_str("\\n"),c if c.is_control()=>return Err("Unsupported dogma text control".into()),c=>out.push(c)}}
+    Ok(out)
+}
+#[derive(Clone,Copy)]
+enum Scalar{Text,U32,F32,Bool}
+struct Field{name:&'static str,at:usize,kind:Scalar,bit:u32}
+struct Spec{stride:usize,presence:usize,repeat:Option<usize>,fields:&'static [Field]}
+const ATTR_CATS: Spec = Spec {stride:32,presence:24,repeat:None,fields:&[
+    Field {name:"description",at:8,kind:Scalar::Text,bit:0x1},
+    Field {name:"name",at:16,kind:Scalar::Text,bit:0},
+]};
+const UNITS: Spec = Spec {stride:32,presence:24,repeat:None,fields:&[
+    Field {name:"name",at:8,kind:Scalar::Text,bit:0},
+    Field {name:"descriptionID",at:16,kind:Scalar::U32,bit:0x1},
+]};
+const ATTRS: Spec = Spec {stride:80,presence:76,repeat:Some(24),fields:&[
+    Field {name:"description",at:8,kind:Scalar::Text,bit:0x4},
+    Field {name:"name",at:16,kind:Scalar::Text,bit:0},
+    Field {name:"attributeID",at:24,kind:Scalar::U32,bit:0},
+    Field {name:"categoryID",at:28,kind:Scalar::U32,bit:0x1},
+    Field {name:"chargeRechargeTimeID",at:32,kind:Scalar::U32,bit:0x2},
+    Field {name:"defaultValue",at:40,kind:Scalar::F32,bit:0},
+    Field {name:"displayNameID",at:44,kind:Scalar::U32,bit:0x8},
+    Field {name:"iconID",at:48,kind:Scalar::U32,bit:0x20},
+    Field {name:"minAttributeID",at:56,kind:Scalar::U32,bit:0x80},
+    Field {name:"tooltipDescriptionID",at:60,kind:Scalar::U32,bit:0x100},
+    Field {name:"tooltipTitleID",at:64,kind:Scalar::U32,bit:0x200},
+    Field {name:"displayWhenZero",at:72,kind:Scalar::Bool,bit:0x10},
+    Field {name:"highIsGood",at:73,kind:Scalar::Bool,bit:0},
+    Field {name:"published",at:74,kind:Scalar::Bool,bit:0},
+    Field {name:"stackable",at:75,kind:Scalar::Bool,bit:0},
+]};
+const EFFECTS: Spec = Spec {stride:112,presence:108,repeat:Some(64),fields:&[
+    Field {name:"effectName",at:8,kind:Scalar::Text,bit:0},
+    Field {name:"guid",at:16,kind:Scalar::Text,bit:0x80},
+    Field {name:"sfxName",at:32,kind:Scalar::Text,bit:0x4000},
+    Field {name:"descriptionID",at:40,kind:Scalar::U32,bit:0x1},
+    Field {name:"dischargeAttributeID",at:44,kind:Scalar::U32,bit:0x2},
+    Field {name:"displayNameID",at:48,kind:Scalar::U32,bit:0x4},
+    Field {name:"durationAttributeID",at:56,kind:Scalar::U32,bit:0x10},
+    Field {name:"effectCategory",at:60,kind:Scalar::U32,bit:0},
+    Field {name:"effectID",at:64,kind:Scalar::U32,bit:0},
+    Field {name:"fittingUsageChanceAttributeID",at:72,kind:Scalar::U32,bit:0x40},
+    Field {name:"iconID",at:76,kind:Scalar::U32,bit:0x100},
+    Field {name:"npcActivationChanceAttributeID",at:80,kind:Scalar::U32,bit:0x400},
+    Field {name:"rangeAttributeID",at:88,kind:Scalar::U32,bit:0x1000},
+    Field {name:"resistanceAttributeID",at:92,kind:Scalar::U32,bit:0x2000},
+    Field {name:"trackingSpeedAttributeID",at:96,kind:Scalar::U32,bit:0x8000},
+    Field {name:"isWarpSafe",at:104,kind:Scalar::Bool,bit:0},
+    Field {name:"propulsionChance",at:105,kind:Scalar::Bool,bit:0},
+    Field {name:"published",at:106,kind:Scalar::Bool,bit:0},
+    Field {name:"rangeChance",at:107,kind:Scalar::Bool,bit:0},
+]};
+
+fn field(d:&[u8],row:usize,pres:u32,f:&Field,a:&Range<usize>)->Result<String,String>{
+    if f.bit!=0&&pres&f.bit==0{return Ok(String::new());}
+    let o=row+f.at;
+    match f.kind{
+        Scalar::Text=>text(d,o,a),
+        Scalar::U32=>Ok(u32_at(d,o)?.to_string()),
+        Scalar::F32=>{let v=f32::from_bits(u32_at(d,o)?);finite(f64::from(v))?;Ok(v.to_string())},
+        Scalar::Bool=>Ok(u8::from(bool_at(d,o)?).to_string()),
+    }
+}
+struct Pin{rel:String,md5:String,size:u64}
+fn pins(client:&Path)->Result<BTreeMap<String,Pin>,String>{
+    let mut reader=BufReader::with_capacity(65536,File::open(rel_path(client,"resfileindex.txt")?).map_err(|e|e.to_string())?);
+    let mut found=BTreeMap::new();let mut line=String::new();let mut count=0;
+    loop{
+        line.clear();
+        let n=(&mut reader).take(65537).read_line(&mut line).map_err(|_|"Invalid resource index encoding")?;
+        if n==0{break;}count+=1;
+        if n>65536||count>5_000_000{return Err("Resource index exceeds limit".into());}
+        let cols:Vec<_>=line.trim().split(',').collect();
+        let Some(stem)=cols.first().and_then(|s|s.strip_prefix("res:/staticdata/")).and_then(|s|s.strip_suffix(".fsdbinary"))else{continue;};
+        if !STEMS.contains(&stem){continue;}
+        if cols.len()!=5||cols[2].len()!=32||!cols[2].bytes().all(|b|b.is_ascii_hexdigit()){return Err("Invalid dogma resource pin".into());}
+        let size=cols[3].parse::<u64>().map_err(|_|"Invalid dogma resource size")?;
+        if size==0||size>CAP{return Err("Dogma resource exceeds limit".into());}
+        if found.insert(stem.to_owned(),Pin{rel:cols[1].into(),md5:cols[2].to_ascii_lowercase(),size}).is_some(){return Err("Duplicate dogma resource".into());}
+    }
+    if found.len()!=STEMS.len(){return Err("Required dogma resource absent".into());}
+    Ok(found)
+}
+fn load(resources:&Path,pin:&Pin)->Result<Vec<u8>,String>{
+    let path=rel_path(resources,&pin.rel)?;
+    let mut bytes=Vec::new();
+    File::open(path).map_err(|_|"Dogma resource unavailable")?.take(pin.size+1).read_to_end(&mut bytes).map_err(|_|"Dogma resource read failed")?;
+    if bytes.len() as u64!=pin.size||!super::md5::digest(bytes.as_slice()).map_err(|_|"Dogma resource hash failed")?.eq_ignore_ascii_case(&pin.md5){return Err("Dogma resource size/MD5 mismatch".into());}
+    Ok(bytes)
+}
+struct Table{writer:BufWriter<File>,rows:usize,bytes:u64}
+impl Table{
+    fn new(stage:&Path,name:&str,header:&str)->Result<Self,String>{
+        let p=stage.join(name);fresh(&p)?;
+        let writer=BufWriter::new(OpenOptions::new().write(true).create_new(true).open(p).map_err(|e|e.to_string())?);
+        let mut t=Self{writer,rows:0,bytes:0};t.line(header)?;t.rows=0;Ok(t)
+    }
+    fn line(&mut self,s:&str)->Result<(),String>{
+        self.bytes=self.bytes.checked_add(s.len() as u64+1).ok_or("Dogma output overflow")?;
+        if self.bytes>MAX_OUTPUT||self.rows>=8_000_000{return Err("Dogma preview output exceeds limit".into());}
+        writeln!(self.writer,"{s}").map_err(|e|e.to_string())?;self.rows+=1;Ok(())
+    }
+    fn finish(mut self)->Result<usize,String>{
+        self.writer.flush().and_then(|_|self.writer.get_ref().sync_all()).map_err(|e|e.to_string())?;Ok(self.rows)
+    }
+}
+fn keys(raw:&[u8],stride:usize,repeat:usize)->Result<BTreeSet<u32>,String>{
+    let mut keys=BTreeSet::new();walk(raw,stride,Some(repeat),|_,id,_,_|{keys.insert(id);Ok(())})?;Ok(keys)
+}
+fn definitions(raw:&[u8],spec:&Spec,out:&mut Table,mut validate:impl FnMut(&[u8],u32,usize,u32,&Range<usize>)->Result<(),String>)->Result<BTreeSet<u32>,String>{
+    let mut keys=BTreeSet::new();
+    walk(raw,spec.stride,spec.repeat,|d,id,row,a|{
+        let pres=u32_at(d,row+spec.presence)?;
+        validate(d,id,row,pres,&a)?;
+        let mut s=id.to_string();
+        for f in spec.fields{s.push('\t');s.push_str(&field(d,row,pres,f,&a)?);}
+        out.line(&s)?;keys.insert(id);Ok(())
+    })?;
+    Ok(keys)
+}
+fn header(spec:&Spec)->String{let mut s="#key".to_owned();for f in spec.fields{s.push('\t');s.push_str(f.name);}s}
+fn reference(set:&BTreeSet<u32>,id:u32)->Result<(),String>{if set.contains(&id){Ok(())}else{Err("Dogma cross-reference mismatch".into())}}
+fn optional_ref(d:&[u8],row:usize,pres:u32,bit:u32,off:usize,set:&BTreeSet<u32>,zero_ok:bool)->Result<(),String>{
+    if pres&bit!=0{let id=u32_at(d,row+off)?;if id!=0||!zero_ok{reference(set,id)?;}}Ok(())
+}
+fn opt_u32(d:&[u8],base:usize,pres:u32,bit:u32,off:usize)->Result<String,String>{
+    if pres&bit==0{Ok(String::new())}else{Ok(u32_at(d,base+off)?.to_string())}
+}
+const SKILL_PAIRS:[(u32,u32);6]=[(182,277),(183,278),(184,279),(1285,1286),(1289,1287),(1290,1288)];
+fn skill_map(values:&BTreeMap<u32,f64>)->Result<BTreeMap<u32,u32>,String>{
+    let mut out=BTreeMap::new();
+    for (a,l) in SKILL_PAIRS{
+        let id=values.get(&a).copied().unwrap_or(0.0);if id==0.0{continue;}
+        let level=values.get(&l).copied().unwrap_or(0.0);
+        if id.fract()!=0.0||id<1.0||id>f64::from(u32::MAX)||level.fract()!=0.0||!(0.0..=5.0).contains(&level){return Err("Invalid dogma skill requirement".into());}
+        if out.insert(id as u32,level as u32).is_some(){return Err("Duplicate dogma skill requirement".into());}
+    }Ok(out)
+}
+fn skill_dict(d:&[u8],row:usize,a:&Range<usize>)->Result<BTreeMap<u32,u32>,String>{
+    let (buckets,n)=array(d,row+8,8,a,MAX_ARRAY)?;
+    let expected=index(d,row+16)?;
+    if expected>MAX_ARRAY{return Err("Skill dictionary count exceeds limit".into());}
+    let mut out=BTreeMap::new();
+    for b in 0..n{
+        let (start,count)=array(d,buckets+b*8,8,a,MAX_ARRAY)?;
+        if count>expected.saturating_sub(out.len()){return Err("Skill bucket exceeds declared total".into());}
+        let mut previous=None;
+        for i in 0..count{
+            let at=start+i*8;let id=u32_at(d,at)?;let level=u32_at(d,at+4)?;
+            if id as usize%n!=b||previous.is_some_and(|p|p>=id)||level>5||out.insert(id,level).is_some(){return Err("Invalid skill dictionary entry".into());}
+            previous=Some(id);
+        }
+    }
+    if out.len()!=expected{return Err("Skill dictionary count mismatch".into());}
+    Ok(out)
+}
+fn extract(resources:&Path,pins:&BTreeMap<String,Pin>,stage:&Path)->Result<Vec<(&'static str,&'static str,usize)>,String>{
+    let read=|s:&str|load(resources,pins.get(s).ok_or("Missing dogma pin")?);
+    let groups=keys(&read("groups")?,32,8)?;
+    let types=keys(&read("types")?,152,128)?;
+    let mut records=Vec::new();
+    let mut t=Table::new(stage,"attribute_categories.tsv",&header(&ATTR_CATS))?;
+    let cats=definitions(&read("dogmaattributecategories")?,&ATTR_CATS,&mut t,|_,_,_,_,_|Ok(()))?;
+    records.push(("attribute_categories.tsv","dogmaattributecategories",t.finish()?));
+    let mut t=Table::new(stage,"units.tsv",&header(&UNITS))?;
+    let units=definitions(&read("dogmaunits")?,&UNITS,&mut t,|_,_,_,_,_|Ok(()))?;
+    records.push(("units.tsv","dogmaunits",t.finish()?));
+    let mut t=Table::new(stage,"attributes.tsv",&header(&ATTRS))?;
+    let attrs=definitions(&read("dogmaattributes")?,&ATTRS,&mut t,|d,_,row,pres,_|{
+        optional_ref(d,row,pres,0x1,28,&cats,false)?;
+        optional_ref(d,row,pres,0x400,68,&units,false)
+    })?;
+    records.push(("attributes.tsv","dogmaattributes",t.finish()?));
+    let mut t=Table::new(stage,"effects.tsv",&header(&EFFECTS))?;
+    let mut mods=Table::new(stage,"modifiers.tsv","#effect_id\tordinal\tdomain\tfunc\treferenced_effect_id\tgroup_id\tmodified_attribute_id\tmodifying_attribute_id\toperation\tskill_type_id")?;
+    let mut effect_links=BTreeSet::new();
+    let effects=definitions(&read("dogmaeffects")?,&EFFECTS,&mut t,|d,id,row,pres,a|{
+        for (bit,off) in [(0x2,44),(0x10,56),(0x20,68),(0x40,72),(0x400,80),(0x800,84),(0x1000,88),(0x2000,92),(0x8000,96)]{
+            optional_ref(d,row,pres,bit,off,&attrs,true)?;
+        }
+        if pres&0x200!=0{
+            let (p,n)=array(d,row+24,48,a,MAX_ARRAY)?;
+            for i in 0..n{
+                let base=p+i*48;let mask=u32_at(d,base+40)?;
+                optional_ref(d,base,mask,2,20,&groups,false)?;
+                optional_ref(d,base,mask,4,24,&attrs,false)?;
+                optional_ref(d,base,mask,8,28,&attrs,false)?;
+                optional_ref(d,base,mask,32,36,&types,false)?;
+                if mask&1!=0{effect_links.insert(u32_at(d,base+16)?);}
+                let op=if mask&16!=0{(u32_at(d,base+32)? as i32).to_string()}else{String::new()};
+                mods.line(&format!("{id}\t{i}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    text(d,base,a)?,text(d,base+8,a)?,
+                    opt_u32(d,base,mask,1,16)?,opt_u32(d,base,mask,2,20)?,
+                    opt_u32(d,base,mask,4,24)?,opt_u32(d,base,mask,8,28)?,op,opt_u32(d,base,mask,32,36)?))?;
+            }
+        }Ok(())
+    })?;
+    for id in effect_links{reference(&effects,id)?;}
+    records.push(("effects.tsv","dogmaeffects",t.finish()?));
+    records.push(("modifiers.tsv","dogmaeffects",mods.finish()?));
+    let mut av=Table::new(stage,"type_attributes.tsv","#type_id\tattribute_id\tvalue")?;
+    let mut ev=Table::new(stage,"type_effects.tsv","#type_id\teffect_id\tis_default\tordinal")?;
+    let mut req=BTreeMap::new();
+    walk(&read("typedogma")?,24,None,|d,id,row,a|{
+        reference(&types,id)?;
+        let (p,n)=array(d,row+8,16,&a,MAX_ARRAY)?;
+        let mut seen=BTreeSet::new();let mut skills=BTreeMap::new();
+        for i in 0..n{
+            let at=p+i*16;let v=finite(f64::from_bits(u64_at(d,at)?))?;let key=u32_at(d,at+8)?;
+            reference(&attrs,key)?;
+            if !seen.insert(key){return Err("Duplicate type attribute".into());}
+            if SKILL_PAIRS.iter().any(|&(x,y)|key==x||key==y){skills.insert(key,v);}
+            av.line(&format!("{id}\t{key}\t{v}"))?;
+        }
+        let required=skill_map(&skills)?;
+        for key in required.keys(){reference(&types,*key)?;}
+        if !required.is_empty(){req.insert(id,required);}
+        let (p,n)=array(d,row+16,8,&a,MAX_ARRAY)?;
+        for i in 0..n{
+            let at=p+i*8;let key=u32_at(d,at)?;reference(&effects,key)?;
+            ev.line(&format!("{id}\t{key}\t{}\t{i}",u8::from(bool_at(d,at+4)?)))?;
+        }Ok(())
+    })?;
+    records.push(("type_attributes.tsv","typedogma",av.finish()?));
+    records.push(("type_effects.tsv","typedogma",ev.finish()?));
+    let mut sk=Table::new(stage,"required_skills.tsv","#type_id\tskill_type_id\tlevel")?;
+    walk(&read("requiredskillsfortypes")?,24,None,|d,id,row,a|{
+        reference(&types,id)?;
+        let actual=skill_dict(d,row,&a)?;
+        let expected=req.get(&id);
+        if expected.map_or(!actual.is_empty(),|x|x!=&actual){return Err("Required skill dictionary disagrees with typedogma".into());}
+        for (key,level) in actual{reference(&types,key)?;sk.line(&format!("{id}\t{key}\t{level}"))?;}
+        Ok(())
+    })?;
+    records.push(("required_skills.tsv","requiredskillsfortypes",sk.finish()?));
+    Ok(records)
+}
+fn stage_paths(root:&Path,id:&str)->Result<(PathBuf,PathBuf),String>{
+    if id.len()!=32||!id.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err("Invalid dogma preview ID".into());}
+    unlinked(root)?;
+    let out=root.join("out");
+    match fs::create_dir(&out){Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{},Err(e)=>return Err(e.to_string())}
+    unlinked(&out)?;
+    let final_dir=out.join(format!("semantic-dogma-{id}"));let stage=out.join(format!("semantic-dogma-{id}.pending"));
+    fresh(&final_dir)?;fresh(&stage)?;Ok((stage,final_dir))
+}
+pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
+    super::client_verify::verify_manifest(root,client)?;
+    super::client_maintenance::closed_ports()?;
+    let pins=pins(client)?;
+    let resources=client.parent().ok_or("Missing client resource parent")?.join("ResFiles");
+    unlinked(&resources)?;
+    let (stage,final_dir)=stage_paths(root,id)?;
+    fs::create_dir(&stage).map_err(|e|e.to_string())?;
+    let records=extract(&resources,&pins,&stage)?;
+    let receipt_path=stage.join("COMPLETE");
+    let mut receipt=OpenOptions::new().write(true).create_new(true).open(receipt_path).map_err(|e|e.to_string())?;
+    writeln!(receipt,"dogma-preview-1\nbuild\t3720952").map_err(|e|e.to_string())?;
+    for (stem,pin) in &pins{writeln!(receipt,"input\t{stem}\t{}\t{}",pin.size,pin.md5).map_err(|e|e.to_string())?;}
+    for (name,stem,rows) in &records{writeln!(receipt,"file\t{name}\t{rows}\t{}\t{stem}",digest(&stage,name)?).map_err(|e|e.to_string())?;}
+    receipt.sync_all().map_err(|e|e.to_string())?;drop(receipt);
+    fresh(&final_dir)?;fs::rename(&stage,&final_dir).map_err(|e|e.to_string())?;
+    println!("Native dogma preview: {} verified TSV tables, staged locally under out/semantic-dogma-{id}. Not a runtime content bundle.",records.len());
+    Ok(())
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    fn p32(b:&mut[u8],o:usize,n:u32){b[o..o+4].copy_from_slice(&n.to_le_bytes());}
+    fn p64(b:&mut[u8],o:usize,n:u64){b[o..o+8].copy_from_slice(&n.to_le_bytes());}
+    fn table(stride:usize,arena:usize)->Vec<u8>{
+        let mut b=vec![0;32+40+stride+arena];
+        let n=(b.len()-32) as u64;p64(&mut b,24,n);
+        let d=&mut b[32..];p64(d,0,24);p64(d,8,1);p64(d,16,1);p64(d,24,40);p64(d,32,1);p32(d,40,101);b
+    }
+    #[test]fn array_and_strings_stay_in_arena(){
+        let mut raw=table(24,40);let d=&mut raw[32..];
+        p64(d,48,72);p64(d,64,1);p64(d,72,3.5f64.to_bits());p32(d,80,7);
+        walk(&raw,24,None,|d,id,row,a|{
+            assert_eq!(id,101);assert_eq!(array(d,row+8,16,&a,MAX_ARRAY)?,(72,1));
+            assert_eq!(finite(f64::from_bits(u64_at(d,72)?))?,3.5);Ok(())
+        }).unwrap();
+        p64(&mut raw[32..],48,40);
+        assert!(walk(&raw,24,None,|d,_,row,a|{array(d,row+8,16,&a,MAX_ARRAY)?;Ok(())}).is_err());
+        p64(&mut raw[32..],48,72);p64(&mut raw[32..],64,u64::MAX);
+        assert!(walk(&raw,24,None,|d,_,row,a|{array(d,row+8,16,&a,MAX_ARRAY)?;Ok(())}).is_err());
+        assert!(finite(f64::NAN).is_err());
+    }
+    #[test]fn dictionary_count_and_crosscheck(){
+        let mut raw=table(24,48);let d=&mut raw[32..];
+        p64(d,48,72);p64(d,56,1);p64(d,64,1);p64(d,72,88);p64(d,80,1);p32(d,88,123);p32(d,92,4);
+        walk(&raw,24,None,|d,_,row,a|{
+            let got=skill_dict(d,row,&a)?;
+            assert_eq!(got,skill_map(&BTreeMap::from([(182,123.0),(277,4.0)]))?);
+            Ok(())
+        }).unwrap();
+        p64(&mut raw[32..],56,2);
+        assert!(walk(&raw,24,None,|d,_,row,a|{skill_dict(d,row,&a)?;Ok(())}).is_err());
+    }
+    #[test]fn scalar_layout_and_presence(){
+        let mut raw=table(80,16);let d=&mut raw[32..];p32(d,64,101);p64(d,56,128);p64(d,120,4);d[128..132].copy_from_slice(b"name");
+        walk(&raw,80,Some(24),|d,id,row,a|{
+            assert_eq!(id,101);assert_eq!(text(d,row+16,&a)?,"name");
+            let f=ATTRS.fields.iter().find(|f|f.name=="categoryID").unwrap();
+            assert_eq!(field(d,row,0,f,&a)?,"");Ok(())
+        }).unwrap();
+        p32(&mut raw[32..],64,102);
+        assert!(walk(&raw,80,Some(24),|_,_,_,_|Ok(())).is_err());
+    }
+}
