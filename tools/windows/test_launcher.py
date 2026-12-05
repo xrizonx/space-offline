@@ -12,6 +12,37 @@ SPEC.loader.exec_module(launcher)
 
 
 class LauncherTests(unittest.TestCase):
+    def test_native_readiness_does_not_bypass_failed_check(self):
+        with mock.patch.object(launcher, "native_command", return_value=mock.Mock()) as run:
+            self.assertTrue(launcher.probe_server(123, True, native=True)[0])
+            run.assert_called_once_with("server-ready", launcher.ROOT, 123, 1, timeout=37)
+        error = launcher.subprocess.CalledProcessError(2, ["server-ready"], stderr=b"Game listener ownership changed during the probe")
+        with mock.patch.object(launcher, "native_command", side_effect=error), \
+                mock.patch.object(launcher.listener, "owned") as legacy:
+            ok, reason = launcher.probe_server(123, native=True)
+            self.assertFalse(ok)
+            self.assertIn("ownership changed", reason)
+            legacy.assert_not_called()
+        with mock.patch.object(launcher, "native_command") as run:
+            self.assertFalse(launcher.probe_server(0, native=True)[0])
+            run.assert_not_called()
+
+    def test_integrated_stop_ack_race_and_retry(self):
+        session = mock.Mock()
+        child = launcher.SessionChild(session, "server")
+        def reject(*_):
+            child.stop_sent = False
+            child.stop_rejected = True
+        session.send.side_effect = reject
+        child.request_stop()
+        self.assertTrue(child.stop_rejected)
+        self.assertFalse(child.stop_sent)
+        session.send.side_effect = OSError("closed")
+        with self.assertRaises(OSError):
+            child.request_stop()
+        self.assertFalse(child.stop_sent)
+        self.assertTrue(child.stop_rejected)
+
     def test_session_shutdown_order_and_native_mismatch(self):
         import itertools
         for state in itertools.product((False, True), repeat=6):

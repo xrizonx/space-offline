@@ -524,11 +524,19 @@ class SessionChild(NativeChild):
         self.error_tail = b""
         self.code = None
         self.stop_sent = False
+        self.stop_rejected = False
+        self.unconfirmed = False
 
     def request_stop(self):
         if self.code is None and not self.stop_sent:
-            self.session.send("stop-" + self.role)
+            self.stop_rejected = False
             self.stop_sent = True
+            try:
+                self.session.send("stop-" + self.role)
+            except (OSError, ValueError):
+                self.stop_sent = False
+                self.stop_rejected = True
+                raise
 
     def terminate(self):
         self.request_stop()
@@ -555,6 +563,7 @@ class NativeSession:
         binary = BIN / "eve-launcher.exe" if binary is None else Path(binary)
         refuse_linked_path(binary)
         self.children = {}
+        self.recovery_required = False
         self.lock = threading.Lock()
         self.process = subprocess.Popen([str(binary), *map(str, command)], cwd=ROOT,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -584,8 +593,10 @@ class NativeSession:
                         child.code = value
                     elif event == "ERROR":
                         child.stop_sent = False
+                        child.stop_rejected = True
                         child.error_tail = b"Integrated session stop refused; inspect process state."
                     elif event == "STOP":
+                        child.stop_rejected = False
                         child.stop_sent = True
         except (OSError, ValueError):
             pass
@@ -597,6 +608,8 @@ class NativeSession:
                     if child.code is None:
                         child.error_tail = b"Integrated controller disconnected; child exit NOT confirmed. Check processes and logs."
                         child.handshake_error = True
+                        child.unconfirmed = True
+                        self.recovery_required = True
                         child.code = 2
 
     def close_input(self):
@@ -629,6 +642,9 @@ class NativeSession:
         try:
             self.send("start-" + role, *fields)
         except (OSError, ValueError):
+            child.unconfirmed = True
+            self.recovery_required = True
+            self.close_input()
             child.code = 2
             raise
         return child
@@ -936,6 +952,17 @@ def reachable(port=PORT):
 
 def probe_server(server_pid, admin=False, *, native=False):
     """Require ownership before opening a protocol probe; retain a reason for UI."""
+    if native:
+        if type(server_pid) is not int or server_pid <= 0:
+            return False, "Waiting for owned game listener (127.0.0.1:26000)."
+        try:
+            native_command("server-ready", ROOT, server_pid, int(admin), timeout=37)
+            return True, "Owned loopback server returned the expected game protocol greeting."
+        except subprocess.CalledProcessError as exc:
+            reason = (exc.stderr or b"").decode("utf-8", errors="replace").strip()
+            return False, reason[-300:] or "Native server readiness check refused."
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return False, "Native server readiness check unavailable or timed out."
     try:
         if not listener_owned(PORT, server_pid, native=native):
             return False, "Waiting for owned game listener (127.0.0.1:26000)."
@@ -1074,6 +1101,7 @@ def main(*, ui_smoke=False):
     native_supervisor_enabled = tk.BooleanVar(value=False)
     integrated_enabled = tk.BooleanVar(value=False)
     native_session = None
+    recovery_required = False
     native_portraits_enabled = tk.BooleanVar(value=False)
     native_client_enabled = tk.BooleanVar(value=False)
     active_native_supervisor = False
@@ -1327,7 +1355,7 @@ def main(*, ui_smoke=False):
 
     def guided_setup(action="prepare", start_after=False):
         nonlocal live_log
-        if shutdown_requested or busy or server is not None or client is not None or bot is not None or portrait_service is not None:
+        if recovery_required or native_session is not None or shutdown_requested or busy or server is not None or client is not None or bot is not None or portrait_service is not None:
             return
         selected = path.get()
         try:
@@ -1385,7 +1413,7 @@ def main(*, ui_smoke=False):
         work(setup_worker, finished)
 
     def prepare_content():
-        if busy or server is not None or bot is not None or client is not None:
+        if recovery_required or native_session is not None or busy or server is not None or bot is not None or client is not None:
             return
         selected = path.get()
         if not selected.strip():
@@ -1402,7 +1430,7 @@ def main(*, ui_smoke=False):
         work(lambda: prepare_local_content(selected, True), prepared)
 
     def start():
-        if shutdown_requested or busy or server is not None or bot is not None or client is not None or portrait_service is not None:
+        if recovery_required or native_session is not None or shutdown_requested or busy or server is not None or bot is not None or client is not None or portrait_service is not None:
             return
         if not (BIN / "eve-offline-server.exe").is_file():
             messagebox.showerror("Build required", "Run tools/windows/build.py first.")
@@ -1440,7 +1468,7 @@ def main(*, ui_smoke=False):
             messagebox.showerror("Stop failed", "Could not write the stop file. Server left running.")
 
     def play():
-        if shutdown_requested or busy or not ready or server is None or client is not None or stopping or listener_fault:
+        if recovery_required or shutdown_requested or busy or not ready or server is None or client is not None or stopping or listener_fault:
             return
         try:
             token = login_token(user.get(), password.get())
@@ -1477,7 +1505,7 @@ def main(*, ui_smoke=False):
 
     def start_bots():
         nonlocal bot, bot_stopfile, bot_stopping, bot_log, live_log
-        if shutdown_requested or busy or not ready or stopping or control is None or bot is not None:
+        if recovery_required or shutdown_requested or busy or not ready or stopping or control is None or bot is not None:
             return
         if not (BIN / "eve-bots.exe").is_file():
             messagebox.showerror("Bot worker", "Build the native bot executable first.")
@@ -1730,9 +1758,27 @@ def main(*, ui_smoke=False):
 
     def refresh():
         nonlocal server, client, bot, bot_stopfile, bot_stopping, ready, busy, stopping, stopfile, next_probe, next_listener_check, shown_log, shown_log_signature, portrait_service
-        nonlocal shown_portrait_mode, native_session
+        nonlocal shown_portrait_mode, native_session, recovery_required, shutdown_requested
+        if native_session is not None and native_session.recovery_required and not recovery_required:
+            recovery_required = True
+            ready = False
+            shutdown_requested = False
+            messagebox.showerror("Session recovery required",
+                "Native child exit could not be confirmed. Check Task Manager and logs/windows. "
+                "New sessions and client maintenance are locked in this launcher instance. "
+                "Confirm all old processes are stopped before reopening.")
         if native_session is not None and server is None and client is None and bot is None and native_session.process.poll() is not None:
             native_session = None
+        if isinstance(bot, SessionChild) and bot.stop_rejected:
+            bot.stop_rejected = False
+            bot_stopping = False
+            shutdown_requested = False
+            status.set("Bot stop refused; inspect logs and retry manually.")
+        if isinstance(server, SessionChild) and server.stop_rejected:
+            server.stop_rejected = False
+            stopping = 0.0
+            shutdown_requested = False
+            status.set("Server stop refused; inspect logs and retry manually.")
         if portrait_service is not None and not portrait_service.stopping.is_set() and portrait_service.mode != shown_portrait_mode:
             shown_portrait_mode = portrait_service.mode
             portrait_status.set("127.0.0.1:8091 | " + shown_portrait_mode + " | " + portrait_runtime_report)
@@ -1742,6 +1788,7 @@ def main(*, ui_smoke=False):
             portrait_status.set("Portrait service stopped." if failure is None else "Portrait service failed: " + failure)
         if bot is not None and bot.poll() is not None:
             code = bot.returncode
+            bot_unconfirmed = isinstance(bot, SessionChild) and bot.unconfirmed
             bot_detail = bot.error_tail.decode("utf-8", errors="replace").strip() if isinstance(bot, NativeChild) else ""
             bot = None
             bot_stopping = False
@@ -1750,15 +1797,16 @@ def main(*, ui_smoke=False):
                     bot_stopfile.unlink(missing_ok=True)
                 except OSError:
                     pass
-            status.set(f"Bot worker exited ({code}). Logs: logs/windows" + (" | " + bot_detail[-300:] if bot_detail else ""))
+            status.set(("Bot worker exit unconfirmed." if bot_unconfirmed else f"Bot worker exited ({code}).") + " Logs: logs/windows" + (" | " + bot_detail[-300:] if bot_detail else ""))
         if client is not None and client.poll() is not None:
             code = client.returncode
+            client_unconfirmed = isinstance(client, SessionChild) and client.unconfirmed
             native_detail = client.error_tail.decode("utf-8", errors="replace").strip() if isinstance(client, NativeChild) else ""
             client = None
             if not listener_fault:
                 hint = (" For a new account, stop and restart with local account creation enabled."
                         if not active_signup else " Use the server log below to diagnose login failures.")
-                status.set(f"Client exited ({code}). Close any remaining client helpers." + hint + (" | " + native_detail[-300:] if native_detail else ""))
+                status.set(("Client exit unconfirmed." if client_unconfirmed else f"Client exited ({code}).") + " Close any remaining client helpers." + hint + (" | " + native_detail[-300:] if native_detail else ""))
         if client is not None and not listener_fault:
             if server is None or server.poll() is not None:
                 local_listener_fault()
@@ -1769,6 +1817,7 @@ def main(*, ui_smoke=False):
         if server is not None:
             code = server.poll()
             if code is not None:
+                server_unconfirmed = isinstance(server, SessionChild) and server.unconfirmed
                 detail = server.error_tail.decode("utf-8", errors="replace").strip() if isinstance(server, NativeChild) else ""
                 server = None
                 if portrait_service is not None:
@@ -1783,7 +1832,7 @@ def main(*, ui_smoke=False):
                         pass
                 if bot is not None:
                     stop_bots()
-                status.set(f"Server exited ({code}). Logs: logs/windows")
+                status.set(("Server exit unconfirmed." if server_unconfirmed else f"Server exited ({code}).") + " Logs: logs/windows")
                 if code != 0:
                     messagebox.showerror("Server exited with an error",
                                          "Inspect logs/windows before restarting; a final save may not be confirmed." + ("\n" + detail if detail else ""))
@@ -1813,7 +1862,7 @@ def main(*, ui_smoke=False):
                 status.set("Operation failed.")
                 messagebox.showerror("Space Offline", str(exc))
         advance_session_stop()
-        idle = not shutdown_requested and server is None and not busy and client is None and bot is None and portrait_service is None and native_session is None
+        idle = not recovery_required and not shutdown_requested and server is None and not busy and client is None and bot is None and portrait_service is None and native_session is None
         session_stop_button.configure(text="Cancel end session" if shutdown_requested else "End session",
                                       state="normal" if shutdown_requested or (not busy and any(session_state()[i] for i in (0, 1, 3, 5))) else "disabled")
         for widget in (portrait_check, portrait_entry, portrait_browse, portrait_remember, portrait_scan, contract_button):
@@ -1836,14 +1885,14 @@ def main(*, ui_smoke=False):
         agency_folder_button.configure(state="normal" if diagnostic_dir is not None else "disabled")
         dev_check.configure(state="normal" if idle else "disabled")
         admin_check.configure(state="normal" if idle and not dev.get() else "disabled")
-        controls_ready = control is not None and ready and server is not None and not stopping
+        controls_ready = not recovery_required and control is not None and ready and server is not None and not stopping
         bots_start_button.configure(state="normal" if not shutdown_requested and controls_ready and not busy and bot is None else "disabled")
         bots_stop_button.configure(state="normal" if bot is not None and not bot_stopping else "disabled")
         admin_button.configure(state="normal" if controls_ready else "disabled")
         control_button.configure(state="normal" if controls_ready else "disabled")
         stop_button.configure(state="normal" if can_stop_server(server, stopfile, stopping, busy, client, bot) else "disabled")
-        play_button.configure(state="normal" if not shutdown_requested and ready and not listener_fault and not stopping and not busy and client is None else "disabled")
-        state_text.set("Server: " + ("stopped" if server is None else "saving" if stopping else "ready" if ready else "starting")
+        play_button.configure(state="normal" if not recovery_required and not shutdown_requested and ready and not listener_fault and not stopping and not busy and client is None else "disabled")
+        state_text.set(("RECOVERY REQUIRED | " if recovery_required else "") + "Server: " + ("stopped" if server is None else "saving" if stopping else "ready" if ready else "starting")
                        + " | Client: " + ("running" if client is not None else "closed")
                        + " | Bots: " + ("running" if bot is not None else "stopped")
                        + (" | " + ("Developer" if active_dev else "Production admin" if control is not None else "Solo")
@@ -1877,7 +1926,9 @@ def main(*, ui_smoke=False):
         if busy or client is not None or server is not None or bot is not None or portrait_service is not None or native_session is not None:
             messagebox.showinfo("Close", "Close the client, stop bots, stop the server cleanly, then close the launcher.")
         else:
-            if listener_fault:
+            if recovery_required:
+                messagebox.showwarning("Session recovery", "Check Task Manager and logs/windows. Confirm previous game processes have stopped before reopening.")
+            elif listener_fault:
                 messagebox.showwarning("Local server", "Close any remaining client helpers before restarting.")
             window.destroy()
     window.protocol("WM_DELETE_WINDOW", close)

@@ -300,6 +300,8 @@ def integrated_session_fixture(binary):
             if session.process.wait(timeout=15) != 0:
                 raise ValueError("Integrated session controller did not drain")
             session.reader.join(3)
+            if session.recovery_required:
+                raise ValueError("Clean integrated drain marked unconfirmed")
             if bot.poll() != 7 or session.server.poll() != 7 or client.poll() is None:
                 raise ValueError("Integrated session lost child exit status")
             if not (root / "bot.stop").is_file() or not (root / "server.stop").is_file():
@@ -311,6 +313,10 @@ def integrated_session_fixture(binary):
             session.process.wait(timeout=15)
             session.reader.join(3)
     print("PASS: integrated native session actual PIDs, refusal, EOF and ordered cooperative drain")
+    result = subprocess.run([str(binary), "server-ready", str(launcher.ROOT), "0", "0"],
+                            capture_output=True, timeout=12)
+    if result.returncode == 0:
+        raise ValueError("Native readiness accepted invalid PID")
 
 
 def shutdown_fixture(binary):

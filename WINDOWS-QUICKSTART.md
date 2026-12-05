@@ -132,3 +132,5 @@ Use **End session** on Play & server to request ordered shutdown. Close your cli
 The experimental Rust portrait option now runs one native HTTP response worker per session, behind the existing exclusive loopback socket. The launcher reports the engine status and falls back on worker failure. No image or save files are modified.
 
 An optional **Experimental integrated Rust session** now owns server, bot and client processes together. It retains verified preflight, refuses out-of-order server stops, and requests ordered shutdown on GUI pipe loss. The existing separate supervisors remain available. This does not yet replace the Python GUI or exclusive portrait socket.
+
+Native verification now uses the Rust readiness command. If the integrated controller cannot confirm its child exits, new sessions and maintenance are locked until the launcher is closed. Inspect Task Manager and logs and confirm old processes are stopped before reopening.

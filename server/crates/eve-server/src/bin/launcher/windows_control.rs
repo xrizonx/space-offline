@@ -4,7 +4,7 @@
 use std::path::Path;
 
 #[cfg(windows)]
-fn owned(port: u16, pid: u32) -> Result<(), String> {
+pub(super) fn owned(port: u16, pid: u32) -> Result<(), String> {
     use std::process::{Command, Stdio};
     use std::os::windows::process::CommandExt;
     use std::time::Duration;
@@ -34,7 +34,7 @@ fn owned(port: u16, pid: u32) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn owned(_port: u16, _pid: u32) -> Result<(), String> { Err("Windows listener check unavailable".into()) }
+pub(super) fn owned(_port: u16, _pid: u32) -> Result<(), String> { Err("Windows listener check unavailable".into()) }
 
 #[cfg(windows)]
 fn acl(path: &Path) -> Result<(), String> {
@@ -43,10 +43,49 @@ fn acl(path: &Path) -> Result<(), String> {
 #[cfg(not(windows))]
 fn acl(_path: &Path) -> Result<(), String> { Err("Windows private ACL helper unavailable".into()) }
 
+fn ready(root: &Path, pid: u32, admin: bool) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+    use eve_server::game_clock::clock;
+    owned(26000, pid).map_err(|_| "Waiting for owned game listener")?;
+    if admin { owned(8090, pid).map_err(|_| "Waiting for owned local dashboard listener")?; }
+    let exe = super::under(root, super::BIN).join("eve-offline-server.exe");
+    super::unlinked(&exe)?;
+    if !exe.is_file() { return Err("Native game greeting probe unavailable".into()); }
+    let mut command = Command::new(exe);
+    command.args(["--probe", super::GAME]).current_dir(root)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command.spawn().map_err(|_| "Game greeting probe could not start")?;
+    let deadline = clock::wall() + Duration::from_secs(4);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => return Err("Game greeting probe failed".into()),
+            Ok(None) if clock::wall() < deadline => clock::wall_sleep(Duration::from_millis(50)),
+            _ => {
+                // Only the newly spawned greeting probe may be terminated.
+                let _ = child.kill(); let _ = child.wait();
+                return Err("Game greeting probe timed out".into());
+            }
+        }
+    }
+    owned(26000, pid).map_err(|_| "Game listener ownership changed during the probe")?;
+    Ok(())
+}
+
 pub(super) fn run(args: &[std::ffi::OsString]) -> Option<Result<(), String>> {
     let result = || -> Result<(), String> {
         match args {
             [cmd, path] if cmd == "prepare-private" => acl(Path::new(path)),
+            [cmd, root, pid, admin] if cmd == "server-ready" => {
+                let pid = pid.to_str().and_then(|x| x.parse().ok()).ok_or("Invalid PID")?;
+                ready(Path::new(root), pid, super::flag(admin)?)
+            }
             [cmd, port, pid] if cmd == "listener-owned" => {
                 let port = port.to_str().and_then(|x| x.parse().ok()).ok_or("Invalid port")?;
                 let pid = pid.to_str().and_then(|x| x.parse().ok()).ok_or("Invalid PID")?;
@@ -56,7 +95,7 @@ pub(super) fn run(args: &[std::ffi::OsString]) -> Option<Result<(), String>> {
         }
     };
     match args.first().and_then(|v| v.to_str()) {
-        Some("prepare-private" | "listener-owned") => Some(result()),
+        Some("prepare-private" | "listener-owned" | "server-ready") => Some(result()),
         _ => None,
     }
 }

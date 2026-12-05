@@ -7,7 +7,7 @@ use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{self, TryRecvError};
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc::{self, TryRecvError}};
 use std::time::Duration;
 
 const MAX_FRAME: usize = 32768;
@@ -126,15 +126,19 @@ fn stop_role(children: &mut [Option<Owned>; 3], role: usize, output: &mut impl W
 fn session(config: Config, server: Owned) -> Result<(), String> {
     let mut children = [None, None, Some(server)];
     let (tx, rx) = mpsc::sync_channel(8);
+    let disconnected = Arc::new(AtomicBool::new(false));
+    let signal = Arc::clone(&disconnected);
     let reader = std::thread::Builder::new().name("session-control".into()).spawn(move || {
         let mut input = io::stdin().lock();
         while let Ok(Some(fields)) = read_frame(&mut input) {
             if tx.send(fields).is_err() { break; }
         }
-        // Drop sender on EOF, malformed input or closed pipe.
+        // Mark EOF before queued start commands can be accepted.
+        signal.store(true, Ordering::Release);
     });
     let mut out = io::stdout().lock();
     let mut draining = reader.is_err();
+    let mut next_retry = eve_server::game_clock::clock::wall();
     draining |= !emit(&mut out, "START", 2, i64::from(children[2].as_ref().unwrap().child.id()));
     loop {
         for role in 0..3 {
@@ -152,19 +156,31 @@ fn session(config: Config, server: Owned) -> Result<(), String> {
             }
         }
         if children.iter().all(Option::is_none) { return Ok(()); }
+        draining |= disconnected.load(Ordering::Acquire);
         // Drain on GUI loss (or failed server). One role at a time, waiting
         // for actual child exit before proceeding; marker failures retry.
         if draining {
             if let Some(role) = children.iter().position(Option::is_some) {
-                let _ = stop_role(&mut children, role, &mut out);
+                let now = eve_server::game_clock::clock::wall();
+                if now >= next_retry {
+                    let _ = stop_role(&mut children, role, &mut out);
+                    next_retry = now + Duration::from_secs(1);
+                }
             }
         } else {
             match rx.try_recv() {
                 Ok(fields) => {
+                    if disconnected.load(Ordering::Acquire) { draining = true; continue; }
                     let strings: Vec<_> = fields.iter().map(String::as_str).collect();
                     match strings.as_slice() {
                         ["start-bot", stop, log] if children[1].is_none() && children[2].as_ref().is_some_and(|c| !c.stopping) => {
-                            let result = if config.fixture { fixture_child(&config.root, 1) } else { config.bot(Path::new(stop), Path::new(log)) };
+                            let result = if config.fixture { fixture_child(&config.root, 1) } else {
+                                let pid = children[2].as_ref().unwrap().child.id();
+                                super::windows_control::owned(26000, pid).and_then(|_| {
+                                    if disconnected.load(Ordering::Acquire) { return Err("Session closing".into()); }
+                                    config.bot(Path::new(stop), Path::new(log))
+                                })
+                            };
                             match result {
                                 Ok(child) => {
                                     let pid = child.child.id();
@@ -175,7 +191,13 @@ fn session(config: Config, server: Owned) -> Result<(), String> {
                             }
                         }
                         ["start-client", directory, credential] if children[0].is_none() && children[2].as_ref().is_some_and(|c| !c.stopping) => {
-                            let result = if config.fixture { fixture_child(&config.root, 0) } else { config.client(Path::new(directory), credential) };
+                            let result = if config.fixture { fixture_child(&config.root, 0) } else {
+                                let pid = children[2].as_ref().unwrap().child.id();
+                                super::windows_control::owned(26000, pid).and_then(|_| {
+                                    if disconnected.load(Ordering::Acquire) { return Err("Session closing".into()); }
+                                    config.client(Path::new(directory), credential)
+                                })
+                            };
                             match result {
                                 Ok(child) => {
                                     let pid = child.child.id();

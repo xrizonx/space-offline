@@ -337,6 +337,7 @@ fn run() -> Result<(), String> {
         println!("prefs-write ROOT client|portrait FOLDER ENABLED");
         println!("prepare-private DIRECTORY");
         println!("listener-owned PORT PID");
+        println!("server-ready ROOT PID ADMIN");
         println!("supervise-client ROOT OFFLINE_CLIENT DIAGNOSTICS_OR_EMPTY (credential via stdin)");
         println!("log-tail PATH LIMIT");
         println!("shutdown-next CLIENT BOTS BOTS_STOPPING SERVER SERVER_STOPPING PORTRAITS");
