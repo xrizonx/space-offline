@@ -826,6 +826,11 @@ def main():
             result = subprocess.run([str(binary),"desktop-admin",str(launcher.ROOT),"0",mode,verb,*fields],capture_output=True,timeout=10)
             if result.returncode == 0 or result.stdout:
                 raise ValueError("Desktop admin accepted an invalid action")
+        for cmd in ("client-prefs-apply", "client-prefs-restore", "client-apply-files"):
+            with tempfile.TemporaryDirectory() as tmp:
+                result = subprocess.run([str(binary),cmd,str(launcher.ROOT),tmp,"invalid-confirmation"],capture_output=True,timeout=10)
+                if result.returncode == 0 or list(Path(tmp).iterdir()):
+                    raise ValueError("Native mutation accepted invalid confirmation")
         desktop = (launcher.ROOT / "tools/windows/native_desktop.ps1").read_text(encoding="utf-8")
         if desktop.count("$timer.Add_Tick(") != 1 or desktop.count("$form.Add_FormClosing(") != 1:
             raise ValueError("Duplicate desktop event handlers")

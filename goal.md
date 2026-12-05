@@ -498,3 +498,9 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 
 - [x] Source: one saved non-secret bot preset per world mode, portrait listener ownership health check and browser preview by numeric ID, stopped-world hashed snapshots and verified restore with safety snapshot, bounded log inventory, explicit lossless archive and drive space report. No scheduled deletion. World snapshot covers world.dat only. CI and live testing pending.
 - [ ] Settings/cache mutation and recovery, content extraction and embedded image preview still outstanding.
+
+### L7.10 completion focus / build 73 repair
+
+- [x] Build 73 E0425: previous helper insertion matched the method-level wall_system comment inside impl Slot; move both helpers to module scope before module-level wall_system. Retain clock lint and bounded durations.
+- [x] Source: native offline profile receipt transaction, prepares selected settings only, original and prepared hashes, no-op if already correct, recovery from complete staging, restore only unchanged owned values (whole-file comparison), refuses legacy receipts or external edits. Added tests and GUI preparation chain/restore button. Registry and semantic content extraction remain separate; no claim of full one-click preparation.
+- [x] Source: targeted diagnostics on file, preferences, registry or bundle failure; remove normal redundant backup-stage hardlink after exclusive original publication. CI and Windows live mutation qualification pending.

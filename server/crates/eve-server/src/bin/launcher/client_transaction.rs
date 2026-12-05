@@ -99,6 +99,8 @@ pub(super) fn apply(root:&Path,client:&Path,confirm:&str)->Result<(),String>{
         if item.stock_now&&!exists(&item.backup)?{
             fresh(&item.backup)?;
             fs::hard_link(&item.backup_stage,&item.backup).map_err(|e|format!("Cannot publish original backup: {e}"))?;
+            // Do not leave a duplicate hard link during normal operation.
+            fs::remove_file(&item.backup_stage).map_err(|e|format!("Original published; preserve both names and inspect: {e}"))?;
             verified(client,&format!("{}{BACKUP}",item.rel),item.stock,false)?;
         }
     }

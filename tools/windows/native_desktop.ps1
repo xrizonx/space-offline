@@ -277,8 +277,14 @@ $setup = New-Page 'Client setup'
 New-Label $setup 'Read-only Plan and Verify use the existing pinned Rust gates.'
 New-Button $setup 'prepareNative' 'Prepare / resume pinned files (native)' { Try-UI {
     $c=Selected-Client
-    if ([Windows.Forms.MessageBox]::Show('Close all clients and servers first. Prepare only the separate tq-offline copy? Verified original backups are retained. Interrupted valid stages can be resumed. Settings and content still need separate verification.','Confirm native preparation','YesNo','Warning') -eq 'Yes') {
-        Queue-Run @((Job 'Native file transaction' @('client-apply-files',$root,$c,'confirm-closed-and-copy-write') 'mutation'),(Job 'Verify prepared files and resources' @('client-verify',$root,$c)),(Job 'Check local preferences and registry' @('client-settings-verify',$root,$c)),(Job 'Verify content provenance' @('bundle-verify-client',$root,$c)))
+    if ([Windows.Forms.MessageBox]::Show('Close all clients and servers first. Prepare only the separate tq-offline copy? Verified original backups are retained. Interrupted valid stages can be resumed. Native preferences will be prepared too. Registry and content still need separate verification.','Confirm native preparation','YesNo','Warning') -eq 'Yes') {
+        Queue-Run @((Job 'Native file transaction' @('client-apply-files',$root,$c,'confirm-closed-and-copy-write') 'mutation'),(Job 'Verify prepared files and resources' @('client-verify',$root,$c)),(Job 'Prepare selected offline preferences' @('client-prefs-apply',$root,$c,'confirm-closed-and-copy-write') 'mutation'),(Job 'Check local preferences and registry' @('client-settings-verify',$root,$c)),(Job 'Verify content provenance' @('bundle-verify-client',$root,$c)))
+    }
+} }
+New-Button $setup 'restorePrefs' 'Restore native preference receipts' { Try-UI {
+    $c=Selected-Client
+    if ([Windows.Forms.MessageBox]::Show('Close all clients and servers. Restore preferences from native receipts? External changes cause refusal; legacy receipts require the existing tool.','Confirm preference restore','YesNo','Warning') -eq 'Yes') {
+        Queue-Run @((Job 'Restore selected offline preferences' @('client-prefs-restore',$root,$c,'confirm-closed-and-copy-write') 'mutation'))
     }
 } }
 New-Button $setup 'patchPlan' 'Generate and verify pinned files (dry run)' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Native binary generation check' @('client-patch-plan',$root,$c))) } }
@@ -805,6 +811,10 @@ $timer.Add_Tick({
         $script:queue.Clear()
         Set-Busy $false
         $status.Text = "Native command refused (exit $code); subsequent checks were not run."
+        if ($script:current.Argv[0] -eq 'client-apply-files') { Add-Log 'Recovery: preserve original backups and staging files. Retry native preparation only with all clients and servers stopped; unknown bytes require inspection.' }
+        elseif ($script:current.Argv[0] -like 'client-prefs-*') { Add-Log 'Recovery: retain native and legacy receipts. Do not overwrite external settings changes. Use the same native action to resume valid stages.' }
+        elseif ($script:current.Argv[0] -eq 'client-settings-verify') { Add-Log 'Settings check: confirm the current-user CACHEFOLDER points to the selected offline client parent; use the established Prepare-Client tool for registry setup.' }
+        elseif ($script:current.Argv[0] -eq 'bundle-verify-client') { Add-Log 'Content check: the local extracted bundle must match the selected client. Use established client preparation to regenerate it.' }
     } else {
         try { Start-Next } catch { $script:queue.Clear(); Set-Busy $false; $status.Text = 'Operation failed.'; Add-Log $_.Exception.Message }
     }
@@ -823,7 +833,7 @@ $form.Add_FormClosing({
 })
 try {
     if ($smoke) {
-        if ($tabs.TabPages.Count -ne 6 -or $script:buttons.Count -ne 44) { throw 'Desktop control inventory mismatch' }
+        if ($tabs.TabPages.Count -ne 6 -or $script:buttons.Count -ne 45) { throw 'Desktop control inventory mismatch' }
         if ($loginButton.Enabled -or $closeClient.Enabled -or -not $passwordBox.UseSystemPasswordChar) { throw 'Desktop client controls unsafe at startup' }
         if ($botStart.Enabled -or $botStop.Enabled -or $dashboard.Enabled -or $modeBox.SelectedIndex -ne 0) { throw 'Unsafe initial admin state' }
         if (@($adminButtons + $botActionButtons + @($restartGroup) | Where-Object Enabled).Count -ne 0) { throw 'Admin actions enabled before ownership' }

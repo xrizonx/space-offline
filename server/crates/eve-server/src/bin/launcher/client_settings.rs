@@ -54,7 +54,7 @@ fn inspect_prefs(data: &[u8], strict: bool) -> Result<(), String> {
 // Pure bounded byte transformation. Preserve unrelated lines and their
 // original line endings; append missing required keys in manifest order.
 // The caller owns the receipt and atomic publication, not this function.
-fn rewrite_prefs(data: &[u8]) -> Result<Vec<u8>, String> {
+pub(super) fn rewrite_prefs(data: &[u8]) -> Result<Vec<u8>, String> {
     if data.len() as u64 > MAX_PREFS { return Err("Client preferences exceed limit".into()); }
     inspect_prefs(data, false)?;
     let mut out = Vec::with_capacity(data.len().saturating_add(256));
@@ -121,7 +121,7 @@ fn missing_path_safe(path: &Path) -> Result<(), String> {
     Err("No existing settings parent".into())
 }
 
-fn inspect_profile(profile: &Path, strict: bool) -> Result<usize,String> {
+pub(super) fn inspect_profile(profile: &Path, strict: bool) -> Result<usize,String> {
     if !strict {
         match fs::symlink_metadata(profile) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -204,7 +204,7 @@ fn profile_folder(client: &Path) -> Result<String,String> {
 }
 
 #[cfg(windows)]
-fn selected_profile(client:&Path)->Result<PathBuf,String>{
+pub(super) fn selected_profile(client:&Path)->Result<PathBuf,String>{
     let local=std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
         .filter(|p|p.is_absolute()).ok_or("LOCALAPPDATA unavailable")?;
     Ok(local.join("CCP").join("EVE").join(profile_folder(client)?))
