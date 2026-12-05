@@ -114,3 +114,7 @@ The optional native Prepare path now invokes a bounded Rust preference byte tran
 ## L7.1 desktop renderer preview
 
 Build 64 succeeded. Launch-Native.cmd opens a separate dark Windows desktop window via Rust and a fixed WinForms OS adapter. Its available preference, read-only verification and log operations do not require Python. The five pages state unavailable live features. Use Launch.cmd for gameplay and Prepare-Client.cmd for preparation/restore. The adapter honors local PowerShell execution policy; do not weaken system policy. This is not the final native GUI or Python-free distribution. A real control-construction smoke is included.
+
+## L7.2 desktop server preview
+
+The new desktop window can request a solo production server session after native pinned content/source and local port preflight. Rust owns the process and cooperative shutdown; the GUI never force-kills the server. Readiness is a separate owned-listener/greeting check. The UI loads remembered folders on first show, stops its timer when idle, and reads only a bounded tail when the server log metadata changes. A failed/unconfirmed exit blocks desktop restart. Full live testing is still required. Use the legacy launcher for client login, admin/dev, bots and portraits.

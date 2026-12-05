@@ -443,3 +443,10 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 - [x] Source: separate Python-free Windows desktop preview, Rust entrypoint and fixed WinForms adapter; dark five-tab layout, client/portrait preferences, read-only native Plan/Verify and content verification, bounded log tail. Async operation queue with fail-closed sequencing. No game processes, credentials or client writes in this preview. No new crates or unsafe code.
 - [x] Source: real control-construction and argument encoding smoke added to mandatory native launcher smoke. Existing Launch.cmd remains unchanged; Launch-Native.cmd is experimental. CI pending.
 - [ ] Integrate live session, bot/dashboard and portrait controls; native patch writes/restore and domain extraction parity. PowerShell/.NET renderer is not a pure Rust widget toolkit. Full package still needs Python. Final acceptance pending.
+
+### L7.2 desktop solo server ownership and responsiveness
+
+- [x] Source: desktop production solo server start with pinned manifest and full native bundle/source preflight, closed port checks, validated session identifier and managed marker/log paths. Rust integrated supervisor remains sole process owner. GUI EOF requests cooperative shutdown; no force-stop of server. Readiness via native owned-listener and greeting probe; explicit recovery state on unconfirmed/nonzero server exit.
+- [x] Source: load remembered folders on first show, disable incompatible controls during a session, show bounded server log only on metadata change, stop UI timer while idle, 500 ms active session polling and five-second readiness backoff. No extra crates or Python in these desktop actions.
+- [x] Source: invalid identifier path/refusal unit and executable fixture; existing synthetic session lifecycle tests retained. Build 65 still in progress at development start; new cumulative qualification pending. No real server/client run performed by the new GUI.
+- [ ] Client login, developer/production admin, bots, portrait runtime, native patch write/restore and extraction parity remain outstanding. Measure CPU/RAM/SSD before declaring performance targets met.

@@ -128,7 +128,7 @@ fn client_sources(root: &Path, client: &Path, sources: &BTreeMap<&str,&str>) -> 
     Ok(())
 }
 
-fn verify(root: &Path, client: Option<&Path>, full: bool) -> Result<usize,String> {
+pub(super) fn verify(root: &Path, client: Option<&Path>, full: bool) -> Result<usize,String> {
     let root=std::path::absolute(root).map_err(|e|e.to_string())?;
     let bundle=under(&root,"out/content");
     unlinked(&bundle)?;

@@ -229,6 +229,45 @@ fn session(config: Config, server: Owned) -> Result<(), String> {
     }
 }
 
+fn desktop_paths(root: &Path, id: &str) -> Result<(PathBuf, PathBuf), String> {
+    if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Invalid desktop session identifier".into());
+    }
+    Ok((super::under(root,"var/windows").join(format!("launcher-{id}.stop")),
+        super::under(root,"logs/windows").join(format!("server-{id}.log"))))
+}
+
+#[cfg(windows)]
+fn desktop_start(root: &Path, client: &Path, signup: bool, id: &str) -> Result<(), String> {
+    let root = std::path::absolute(root).map_err(|e|e.to_string())?;
+    unlinked(&root)?;
+    let (stop, log) = desktop_paths(&root,id)?;
+    // All verification precedes directory creation and any owned child.
+    super::client_runtime::check_client(&root,client)?;
+    super::client_verify::verify_manifest(&root,client)?;
+    super::client_maintenance::closed_ports()?;
+    super::bundle_verify::verify(&root,Some(client),true)?;
+    super::client_maintenance::closed_ports()?;
+    for rel in ["var","var/windows","logs","logs/windows"] {
+        let path=super::under(&root,rel);
+        match std::fs::create_dir(&path) {
+            Ok(()) => {},
+            Err(e) if e.kind()==io::ErrorKind::AlreadyExists => {},
+            Err(e) => return Err(e.to_string()),
+        }
+        unlinked(&path)?;
+        if !path.is_dir() {return Err("Desktop runtime directory is not a directory".into());}
+    }
+    managed_paths(&root,&stop,&log,false,false)?;
+    let args=server_plan(&root,&stop,signup,false,None,None)?;
+    let config=Config { root:root.clone(),dev:false,control:None,diagnostics:None,fixture:false };
+    session(config,logged(&root,&args,&stop,&log)?)
+}
+#[cfg(not(windows))]
+fn desktop_start(_root: &Path,_client: &Path,_signup:bool,_id:&str)->Result<(),String>{
+    Err("Windows desktop session required".into())
+}
+
 pub(super) fn run(args: &[OsString]) -> Option<Result<(), String>> {
     let result = || -> Result<(), String> {
         match args {
@@ -243,6 +282,9 @@ pub(super) fn run(args: &[OsString]) -> Option<Result<(), String>> {
                     diagnostics: diagnostics.map(Path::to_path_buf), fixture: false };
                 session(config, logged(root, &args, stop, log)?)
             }
+            [cmd,root,client,signup,id] if cmd=="desktop-session" => {
+                desktop_start(Path::new(root),Path::new(client),flag(signup)?,id.to_str().ok_or("Invalid desktop session identifier")?)
+            }
             [cmd, root] if cmd == "session-fixture" => {
                 let root = Path::new(root);
                 unlinked(root)?;
@@ -253,7 +295,7 @@ pub(super) fn run(args: &[OsString]) -> Option<Result<(), String>> {
         }
     };
     match args.first().and_then(|x| x.to_str()) {
-        Some("session-supervisor" | "session-fixture") => Some(result()),
+        Some("session-supervisor" | "session-fixture" | "desktop-session") => Some(result()),
         _ => None,
     }
 }
@@ -261,6 +303,14 @@ pub(super) fn run(args: &[OsString]) -> Option<Result<(), String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_session_paths_are_bounded_and_separate() {
+        let root=Path::new("install");
+        let (stop,log)=desktop_paths(root,"0123456789abcdef0123456789abcdef").unwrap();
+        assert_eq!(stop,super::super::under(root,"var/windows/launcher-0123456789abcdef0123456789abcdef.stop"));
+        assert_eq!(log,super::super::under(root,"logs/windows/server-0123456789abcdef0123456789abcdef.log"));
+        assert!(desktop_paths(root,"../escape").is_err());
+    }
     #[test]
     fn bounded_commands_and_truncation() {
         let mut input = Vec::new();

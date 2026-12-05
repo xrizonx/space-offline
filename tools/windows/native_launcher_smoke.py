@@ -738,6 +738,11 @@ def main():
     maintenance_refusal_fixture(binary)
     bytecode_extraction_fixture(binary)
     if sys.platform == "win32":
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run([str(binary), "desktop-session", tmp, tmp, "1", "../bad"],
+                                    input=b"", capture_output=True, timeout=10)
+            if result.returncode == 0 or list(Path(tmp).iterdir()):
+                raise ValueError("Invalid desktop session wrote runtime files")
         subprocess.run([str(binary), "desktop-gui-smoke", str(launcher.ROOT)], cwd=launcher.ROOT, check=True, timeout=40)
         subprocess.run([sys.executable, "-I", str(launcher.ROOT / "tools/windows/launcher.py"), "--ui-smoke"],
                        cwd=launcher.ROOT, check=True, timeout=30)

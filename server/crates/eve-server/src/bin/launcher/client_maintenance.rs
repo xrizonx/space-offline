@@ -60,7 +60,7 @@ fn audit<'a>(client:&Path,pins:&[Pin<'a>])->Result<Vec<Item<'a>>,String>{
     Ok(items)
 }
 
-fn closed_ports()->Result<(),String>{
+pub(super) fn closed_ports()->Result<(),String>{
     for port in [26000,5222,8443,8090]{
         let addr=SocketAddr::from((Ipv4Addr::LOCALHOST,port));
         match eve_server::game_clock::clock::wall_tcp_connect(&addr,Duration::from_millis(400)){
