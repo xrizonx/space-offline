@@ -314,6 +314,56 @@ fn extract(resources:&Path,pins:&BTreeMap<String,Pin>,stage:&Path)->Result<Vec<(
     records.push(("required_skills.tsv","requiredskillsfortypes",sk.finish()?));
     Ok(records)
 }
+const SKILL_STATS:[u32;3]=[275,180,181];
+pub(super) struct SkillInputs{
+    pub(super) defaults:[f64;3],
+    pub(super) values:BTreeMap<u32,[Option<f64>;3]>,
+    pub(super) required:BTreeMap<u32,BTreeMap<u32,u32>>,
+    pub(super) pins:Vec<(String,String)>,
+}
+/// Decode only the dogma fields needed by the runtime skills format.
+/// Other values remain in the source bytes; no full type dogma graph.
+pub(super) fn skill_inputs(client:&Path,wanted:&BTreeSet<u32>,all_types:&BTreeSet<u32>)->Result<SkillInputs,String>{
+    let pins=pins(client)?;
+    let resources=client.parent().ok_or("Missing client resource parent")?.join("ResFiles");
+    unlinked(&resources)?;
+    let read=|stem:&str|load(&resources,pins.get(stem).ok_or("Missing skill resource pin")?);
+    let mut defaults=[0.0;3];
+    walk(&read("dogmaattributes")?,ATTRS.stride,ATTRS.repeat,|d,id,row,_|{
+        if let Some(i)=SKILL_STATS.iter().position(|&x|x==id){
+            defaults[i]=finite(f64::from(f32::from_bits(u32_at(d,row+40)?)))?;
+        }
+        Ok(())
+    })?;
+    let mut values=BTreeMap::new();
+    let mut required_from_attributes=BTreeMap::new();
+    walk(&read("typedogma")?,24,None,|d,id,row,a|{
+        if !wanted.contains(&id){return Ok(());}
+        let mut stats=[None;3];let mut skill_values=BTreeMap::new();let mut seen=BTreeSet::new();
+        let (p,n)=array(d,row+8,16,&a,MAX_ARRAY)?;
+        for i in 0..n{
+            let at=p+i*16;let key=u32_at(d,at+8)?;
+            if !seen.insert(key){return Err("Duplicate skill attribute".into());}
+            if let Some(j)=SKILL_STATS.iter().position(|&x|x==key){stats[j]=Some(finite(f64::from_bits(u64_at(d,at)?))?);}
+            if SKILL_PAIRS.iter().any(|&(x,y)|key==x||key==y){skill_values.insert(key,finite(f64::from_bits(u64_at(d,at)?))?);}
+        }
+        let map=skill_map(&skill_values)?;
+        if !map.is_empty(){required_from_attributes.insert(id,map);}
+        values.insert(id,stats);Ok(())
+    })?;
+    let mut required=BTreeMap::new();
+    walk(&read("requiredskillsfortypes")?,24,None,|d,id,row,a|{
+        if !wanted.contains(&id){return Ok(());}
+        let map=skill_dict(d,row,&a)?;
+        for key in map.keys(){reference(all_types,*key)?;}
+        let expected=required_from_attributes.remove(&id).unwrap_or_default();
+        if map!=expected{return Err("Skill requirements disagree with typedogma".into());}
+        required.insert(id,map);Ok(())
+    })?;
+    if !required_from_attributes.is_empty(){return Err("Required skill dictionary missing a type".into());}
+    let sources=["dogmaattributes","typedogma","requiredskillsfortypes"].iter().map(|s|Ok(((*s).to_owned(),pins.get(*s).ok_or("Missing skill source")?.md5.clone()))).collect::<Result<Vec<_>,String>>()?;
+    Ok(SkillInputs{defaults,values,required,pins:sources})
+}
 fn stage_paths(root:&Path,id:&str)->Result<(PathBuf,PathBuf),String>{
     if id.len()!=32||!id.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err("Invalid dogma preview ID".into());}
     unlinked(root)?;

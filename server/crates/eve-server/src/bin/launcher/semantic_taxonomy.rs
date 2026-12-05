@@ -192,6 +192,64 @@ fn run_impl(root:&Path,client:&Path,id:&str,localized:bool)->Result<(),String>{
     if let Some((resolved,missing))=name_counts{println!("English taxonomy names: {resolved} resolved, {missing} missing or empty. No invented fallback names.");}
     Ok(())
 }
+// Runtime-format skill section: mirror tools/skills.py's selected published
+// category, fallback defaults and name truncation. Do not publish out/content.
+fn skill_name(id:u32,mid:u32,names:&BTreeMap<u32,String>)->String{
+    let value=names.get(&mid).map(|s|s.replace('\n'," ").chars().take(80).collect::<String>()).filter(|s|!s.is_empty()).unwrap_or_else(||format!("type {id}"));
+    value.replace('\t'," ").replace('\r'," ")
+}
+fn skill_line(row:&Row,stats:[f64;3],required:&BTreeMap<u32,u32>,name:&str)->Result<String,String>{
+    let d=row.details.as_ref().ok_or("Missing skill type details")?;
+    let group=row.parent.ok_or("Missing skill group")?;
+    let volume=d.volume.unwrap_or(0.0);
+    if stats.iter().any(|x|!x.is_finite())||!volume.is_finite()||name.contains(['\r','\n','\t']){
+        return Err("Invalid skill runtime row".into());
+    }
+    let req=required.iter().map(|(id,level)|format!("{id}={level}")).collect::<Vec<_>>().join(";");
+    Ok(format!("skill\t{}\t{group}\t{}\t{}\t{}\t{volume}\t{req}\t{name}",row.id,stats[0],stats[1],stats[2]))
+}
+pub(super) fn run_skills(root:&Path,client:&Path,id:&str)->Result<(),String>{
+    if id.len()!=32||!id.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err("Invalid skills stage ID".into());}
+    super::client_verify::verify_manifest(root,client)?;
+    super::client_maintenance::closed_ports()?;
+    let mut parsed=read_resources(client)?;
+    let (group_md5,groups)=parsed.remove(GROUPS).ok_or("Groups resource missing")?;
+    let (type_md5,types)=parsed.remove(TYPES).ok_or("Types resource missing")?;
+    let category_groups=groups.iter().filter(|r|r.parent==Some(16)).map(|r|r.id).collect::<BTreeSet<_>>();
+    let all_types=types.iter().map(|r|r.id).collect::<BTreeSet<_>>();
+    let skills=types.iter().filter(|r|r.parent.is_some_and(|g|category_groups.contains(&g))&&r.details.as_ref().and_then(|d|d.published)==Some(true)).collect::<Vec<_>>();
+    if skills.is_empty(){return Err("No published skill types found".into());}
+    let wanted=skills.iter().map(|r|r.id).collect::<BTreeSet<_>>();
+    let messages=skills.iter().map(|r|r.name_id).collect::<BTreeSet<_>>();
+    let (names,loc_md5,_)=super::semantic_localization::selected_messages(client,&messages)?;
+    let dogma=super::semantic_dogma::skill_inputs(client,&wanted,&all_types)?;
+    unlinked(root)?;
+    let out=root.join("out");
+    match fs::create_dir(&out){Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{},Err(e)=>return Err(e.to_string())}
+    unlinked(&out)?;
+    let name=format!("semantic-skills-{id}");
+    let final_dir=out.join(&name);let stage=out.join(format!("{name}.pending"));
+    fresh(&final_dir)?;fresh(&stage)?;fs::create_dir(&stage).map_err(|e|e.to_string())?;
+    let folder=stage.join("types");fs::create_dir(&folder).map_err(|e|e.to_string())?;
+    let mut w=std::io::BufWriter::new(OpenOptions::new().write(true).create_new(true).open(folder.join("skills.tsv")).map_err(|e|e.to_string())?);
+    writeln!(w,"# eve-offline skills, native Rust preview from the player's own\n# client install. CCP's data: never commit this file.").map_err(|e|e.to_string())?;
+    let empty=BTreeMap::new();
+    for row in &skills{
+        let values=dogma.values.get(&row.id).copied().unwrap_or([None;3]);
+        let stats=std::array::from_fn(|i|values[i].unwrap_or(dogma.defaults[i]));
+        let req=dogma.required.get(&row.id).unwrap_or(&empty);
+        writeln!(w,"{}",skill_line(row,stats,req,&skill_name(row.id,row.name_id,&names))?).map_err(|e|e.to_string())?;
+    }
+    w.flush().and_then(|_|w.get_ref().sync_all()).map_err(|e|e.to_string())?;drop(w);
+    let mut receipt=OpenOptions::new().write(true).create_new(true).open(stage.join("COMPLETE")).map_err(|e|e.to_string())?;
+    writeln!(receipt,"runtime-skills-preview-1\nbuild\t3720952\nfile\ttypes/skills.tsv\t{}\t{}",skills.len(),super::bundle_verify::digest(&stage,"types/skills.tsv")?).map_err(|e|e.to_string())?;
+    for (stem,md5) in dogma.pins.iter().chain([("groups".to_owned(),group_md5),("types".to_owned(),type_md5),("en-us".to_owned(),loc_md5)].iter()){
+        writeln!(receipt,"input\t{stem}\t{md5}").map_err(|e|e.to_string())?;
+    }
+    receipt.sync_all().map_err(|e|e.to_string())?;drop(receipt);
+    fresh(&final_dir)?;fs::rename(&stage,&final_dir).map_err(|e|e.to_string())?;
+    println!("Native runtime-format skills preview: {} rows. out/{name}; independent parity required before runtime publication.",skills.len());Ok(())
+}
 fn write_names(stage:&Path,categories:&[Row],groups:&[Row],types:&[Row],names:&BTreeMap<u32,String>)->Result<(usize,usize),String>{
     let path=stage.join("names.tsv");fresh(&path)?;
     let mut out=std::io::BufWriter::new(OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|e.to_string())?);
@@ -239,6 +297,13 @@ mod tests{
             }
         }
         raw
+    }
+    #[test]fn skill_runtime_format(){
+        let row=Row{id:990001,parent:Some(9999),name_id:1,details:Some(TypeFields{published:Some(true),volume:Some(0.5),capacity:None,mass:None,portion:None})};
+        let req=BTreeMap::from([(990002,3)]);
+        assert_eq!(skill_line(&row,[2.0,180.0,181.0],&req,"Synthetic Skill").unwrap(),"skill\t990001\t9999\t2\t180\t181\t0.5\t990002=3\tSynthetic Skill");
+        assert_eq!(skill_name(990001,1,&BTreeMap::from([(1,"One\tTwo\nThree".into())])),"One Two Three");
+        assert_eq!(skill_name(990001,1,&BTreeMap::new()),"type 990001");
     }
     #[test]fn localized_join_reports_missing_and_escapes(){
         let stage=std::env::temp_dir().join(format!("so-semantic-name-test-{}",std::process::id()));

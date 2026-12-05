@@ -5,7 +5,6 @@ Reports counts/failure categories only; no extracted text or rows in stdout.
 Run from an already prepared, locally owned pinned client. Keep data local.
 """
 import argparse
-import csv
 import json
 import math
 import os
@@ -58,6 +57,14 @@ def skill_rows(dogma):
         for skill,level in sorted(row["skills"].items()):
             yield str(key),str(skill),str(level)
 
+def skill_equal(a,b):
+    return len(a)==len(b)==9 and a[:3]==b[:3] and a[7:]==b[7:] and all(
+        math.isfinite(float(x)) and float(x)==float(y) for x,y in zip(a[3:7],b[3:7]))
+def runtime_skill_rows(lines):
+    for line in lines:
+        line=line.rstrip("\r\n")
+        if line and not line.startswith("#"):
+            yield tuple(line.split("\t"))
 def classic_rows(client, resource):
     table = client.load(resource)
     for key,row in table.items():
@@ -97,13 +104,14 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client",type=Path)
     parser.add_argument("--self-test",action="store_true")
-    parser.add_argument("--section",choices=("all","dogma","localization","classic","stock","existing"),default="all")
+    parser.add_argument("--section",choices=("all","dogma","localization","classic","stock","existing","skills"),default="all")
     args=parser.parse_args()
     if args.self_test:
         assert escape("a\tb\\c\n")=="a\\tb\\\\c\\n"
         assert same_json({"a":1,"b":[True]},{"b":[True],"a":1})
         assert not same_json(True,1)
         assert numbers(("1","2","3.5"),("1","2","3.5"))
+        assert skill_equal(("skill","990001","9999","2","180","181","0.5","","Synthetic"),("skill","990001","9999","2.0","180","181","0.5","","Synthetic"))
         print("PASS: parity comparator synthetic fixture")
         return 0
     if args.client is None or os.name!="nt":
@@ -116,7 +124,7 @@ def main():
     import dogma
     import loctable
     local=fsd.Client(str(client),str(client.parent/"ResFiles"))
-    checks=("existing","stock","localization","dogma","classic") if args.section=="all" else (args.section,)
+    checks=("existing","stock","localization","dogma","skills","classic") if args.section=="all" else (args.section,)
     failed=0
     for section in checks:
         try:
@@ -140,6 +148,14 @@ def main():
                 compare(rows(stage/"type_attributes.tsv","#type_id\tattribute_id\tvalue"),typedogma_rows(d,"attrs"),"Type attributes",numbers)
                 compare(rows(stage/"type_effects.tsv","#type_id\teffect_id\tis_default\tordinal"),typedogma_rows(d,"effects"),"Type effects")
                 compare(rows(stage/"required_skills.tsv","#type_id\tskill_type_id\tlevel"),skill_rows(d),"Required skills")
+            elif section=="skills":
+                import skills
+                id=uuid.uuid4().hex
+                native(binary,"semantic-skills",client,id)
+                expected,_=skills.extract(str(client),str(client.parent/"ResFiles"))
+                path=ROOT/"out"/f"semantic-skills-{id}"/"types"/"skills.tsv"
+                with path.open(encoding="utf-8") as stream:
+                    compare(runtime_skill_rows(stream),runtime_skill_rows(expected.splitlines()),"Runtime skills",skill_equal)
             elif section=="classic":
                 id=uuid.uuid4().hex
                 native(binary,"semantic-classic",client,id)
