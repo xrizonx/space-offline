@@ -140,3 +140,7 @@ Desktop session monitoring samples server/bot/client working set and CPU every f
 ## L7.7 optional portrait listener and file generation
 
 The desktop can opt into a session-owned exclusive loopback portrait listener on port 8091. The fixed Windows adapter forwards bounded requests to the Rust roster worker; coverage is indexed before server startup. Failure leaves normal startup available, and closing the session requests adapter shutdown. Live client image binding still requires acceptance. Native patch dry run now includes start.ini and code.ccp in addition to pinned binaries. The existing Rust compressor must fit each archive slot, otherwise generation refuses; no client writes occur. Embedded bot configuration, transaction publication and full settings recovery remain pending.
+
+## L7.8 embedded bot and administration controls
+
+Build 71 failed because the native patch refusal test tried to borrow a byte-string reference as mutable; the owned-array fixture now tests the same refusal and unchanged bytes. The Bots & admin tab includes server status/save, group list, spawn, restart (production), pause/resume and despawn with developer-only loadout fields. The Rust helper verifies local listener ownership and the private ACL-checked token; server action policy remains authoritative. Mutating actions report acceptance, not assumed bot counts. Use the existing dashboard for richer inspection. New controls remain preview until CI and live tests pass.

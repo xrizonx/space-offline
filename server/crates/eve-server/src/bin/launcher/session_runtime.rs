@@ -257,11 +257,16 @@ fn desktop_mode(mode: &str) -> Result<(bool,bool), String> {
 }
 
 #[cfg(windows)]
-fn desktop_control(root: &Path, dev: bool) -> Result<PathBuf,String> {
+pub(super) fn desktop_control_path(root: &Path, dev: bool) -> Result<PathBuf,String> {
     let canonical = std::fs::canonicalize(root).map_err(|e|e.to_string())?;
     let identity = super::client_verify::sha(canonical.to_string_lossy().to_lowercase().as_bytes());
     let parent = eve_server::private_acl::control_root().map_err(|e|e.to_string())?;
     let path = parent.join(format!("SpaceOffline-Control-desktop-{}-{}", if dev {"dev"} else {"prod"}, &identity[..16]));
+    Ok(path)
+}
+#[cfg(windows)]
+fn desktop_control(root:&Path,dev:bool)->Result<PathBuf,String>{
+    let path=desktop_control_path(root,dev)?;
     eve_server::private_acl::prepare_dir(&path).map_err(|e|e.to_string())?;
     Ok(path)
 }

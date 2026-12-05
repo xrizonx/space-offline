@@ -822,6 +822,10 @@ def main():
                                     capture_output=True, timeout=10)
             if result.returncode == 0 or list(Path(tmp).iterdir()):
                 raise ValueError("Native patch plan accepted or changed an invalid client")
+        for mode, verb, fields in (("solo","save",[]),("admin","spawn",["Miner","red","mine","3","role","Hulk"]),("admin","despawn",["all"]),("dev","spawn",["Miner","red","mine","1001","role","Hulk"])):
+            result = subprocess.run([str(binary),"desktop-admin",str(launcher.ROOT),"0",mode,verb,*fields],capture_output=True,timeout=10)
+            if result.returncode == 0 or result.stdout:
+                raise ValueError("Desktop admin accepted an invalid action")
         desktop = (launcher.ROOT / "tools/windows/native_desktop.ps1").read_text(encoding="utf-8")
         if desktop.count("$timer.Add_Tick(") != 1 or desktop.count("$form.Add_FormClosing(") != 1:
             raise ValueError("Duplicate desktop event handlers")

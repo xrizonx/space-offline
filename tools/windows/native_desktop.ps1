@@ -150,6 +150,11 @@ function Set-Busy([bool]$busy) {
     $botStart.Enabled = $adminReady -and $script:botPid -eq 0 -and -not $script:botPending
     $botStop.Enabled = $adminReady -and $script:botPid -ne 0 -and -not $script:botPending
     $dashboard.Enabled = $adminReady
+    foreach ($b in $adminButtons) { $b.Enabled = $adminReady }
+    foreach ($b in $botActionButtons) { $b.Enabled = $adminReady -and $script:botPid -ne 0 -and -not $script:botPending }
+    $restartGroup.Enabled = $adminReady -and $script:mode -eq 'admin' -and $script:botPid -ne 0 -and -not $script:botPending
+    foreach ($field in $devFields) { $field.Enabled = $adminReady -and $script:mode -eq 'dev' }
+    $groupBox.Enabled = $adminReady
     $serverLogButton.Enabled = -not [string]::IsNullOrEmpty($script:serverLogPath)
     $botLogButton.Enabled = -not [string]::IsNullOrEmpty($script:botLogPath)
     $copyLog.Enabled = $log.TextLength -gt 0
@@ -285,7 +290,66 @@ $dashboard = $script:buttons[$script:buttons.Count-1]
 $botStart.Enabled = $false
 $botStop.Enabled = $false
 $dashboard.Enabled = $false
-New-Label $bots 'Bot roles, counts and other available actions are managed by the server dashboard. Developer actions remain unavailable in production.'
+New-Label $bots 'Group name (production: 3-16 letters). Developer-only fields are enabled only for the isolated developer world.'
+$groupBox = New-PathBox $bots 'groupName'
+$groupBox.Width = 220
+$groupBox.MaxLength = 48
+$groupBox.Text = 'Miner'
+New-Label $bots 'Developer loadout: side, role, count, skills, ship, optional system ID'
+$devRow = New-Object Windows.Forms.FlowLayoutPanel
+$devRow.AutoSize = $true
+$devRow.WrapContents = $true
+$devRow.Width = 850
+$bots.Controls.Add($devRow)
+$devFields = @()
+foreach ($spec in @(@('side','red'),@('role','mine'),@('count','3'),@('skills','role'),@('ship','Hulk'),@('system',''))) {
+    $field = New-Object Windows.Forms.TextBox
+    $field.Name = $spec[0]
+    $field.Text = $spec[1]
+    $field.Width = 105
+    $field.MaxLength = 48
+    $field.Enabled = $false
+    $devRow.Controls.Add($field)
+    $devFields += $field
+}
+$adminButtons = @()
+$botActionButtons = @()
+New-Button $bots 'adminStatus' 'Refresh server status' { Try-UI { Queue-Admin 'status' @() } }
+$adminButtons += $script:buttons[$script:buttons.Count-1]
+New-Button $bots 'saveWorld' 'Save world now' { Try-UI { Queue-Admin 'save' @() } }
+$adminButtons += $script:buttons[$script:buttons.Count-1]
+New-Button $bots 'listGroups' 'List bot groups' { Try-UI { Queue-Admin 'list' @() } }
+$botActionButtons += $script:buttons[$script:buttons.Count-1]
+New-Button $bots 'spawnGroup' 'Spawn group / production miner' { Try-UI {
+    $fields = @($groupBox.Text.Trim())
+    if ($script:mode -eq 'dev') {
+        $fields += @($devFields[0..4] | ForEach-Object { $_.Text.Trim() })
+        if ($devFields[5].Text.Trim()) { $fields += $devFields[5].Text.Trim() }
+    }
+    Queue-Admin 'spawn' $fields
+} }
+$botActionButtons += $script:buttons[$script:buttons.Count-1]
+New-Button $bots 'restartGroup' 'Restart existing production miner' { Try-UI {
+    if ([Windows.Forms.MessageBox]::Show('Restart an offline existing miner, preserving its character and assets?','Confirm restart','YesNo','Warning') -eq 'Yes') { Queue-Admin 'restart' @($groupBox.Text.Trim()) }
+} }
+$restartGroup = $script:buttons[$script:buttons.Count-1]
+New-Button $bots 'pauseGroup' 'Pause group' { Try-UI { Queue-Admin 'pause' @($groupBox.Text.Trim()) } }
+$botActionButtons += $script:buttons[$script:buttons.Count-1]
+New-Button $bots 'resumeGroup' 'Resume group' { Try-UI { Queue-Admin 'resume' @($groupBox.Text.Trim()) } }
+$botActionButtons += $script:buttons[$script:buttons.Count-1]
+New-Button $bots 'despawnGroup' 'Despawn selected group' { Try-UI {
+    if ([Windows.Forms.MessageBox]::Show('Despawn this group? Developer units may be removed.','Confirm despawn','YesNo','Warning') -eq 'Yes') { Queue-Admin 'despawn' @($groupBox.Text.Trim()) }
+} }
+$botActionButtons += $script:buttons[$script:buttons.Count-1]
+foreach ($b in ($adminButtons + $botActionButtons + @($restartGroup))) { $b.Enabled = $false }
+$groupBox.Enabled = $false
+$adminResult = New-Object Windows.Forms.TextBox
+$adminResult.Multiline = $true
+$adminResult.ReadOnly = $true
+$adminResult.ScrollBars = 'Vertical'
+$adminResult.Size = New-Object Drawing.Size(780,150)
+$bots.Controls.Add($adminResult)
+New-Label $bots 'Actions use the server API and its existing permissions/rate limits. No admin token is displayed or stored by the GUI.'
 $portraits = New-Page 'Portraits'
 New-Label $portraits 'Remember an existing local portrait library (no images are copied).'
 $portraitPath = New-PathBox $portraits 'portraitPath'
@@ -438,6 +502,11 @@ function Stop-Bots {
         $status.Text = 'Waiting for cooperative bot shutdown...'
         Set-Busy $false
     } catch { Stop-Session }
+}
+function Queue-Admin([string]$verb,[string[]]$fields) {
+    if ($null -eq $script:session -or -not $script:ready -or $script:stopping -or $script:mode -eq 'solo' -or $null -ne $script:active) { throw 'Verified administration session required.' }
+    $argv = @('desktop-admin',$root,$script:serverPid.ToString(),$script:mode,$verb) + $fields
+    Queue-Run @((Job "Admin: $verb" $argv 'admin-action'))
 }
 function Open-Dashboard {
     if (-not $dashboard.Enabled) { return }
@@ -617,6 +686,11 @@ $timer.Add_Tick({
                 $script:nextProbe = [DateTime]::UtcNow.AddSeconds(5)
                 $status.Text = 'Listener ownership check failed; new play and admin actions blocked pending re-verification.'
             }
+        } elseif ($script:current.Kind -eq 'admin-action') {
+            $message = if ($code -eq 0) { $out } else { $err }
+            if ($message.Length -gt 16000) { $message = $message.Substring(0,16000) }
+            $adminResult.Text = $message
+            $status.Text = if ($code -eq 0) { 'Administration request completed.' } else { 'Administration request refused. Refresh before retrying.' }
         } elseif ($script:current.Kind -eq 'dashboard') {
             if ($code -eq 0 -and $null -ne $script:session -and $script:ready -and -not $script:stopping -and $script:mode -ne 'solo' -and $script:current.Argv[1] -eq $script:serverPid.ToString()) {
                 Start-Process 'http://127.0.0.1:8090/'
@@ -633,7 +707,7 @@ $timer.Add_Tick({
     } catch { $code = 1; Add-Log $_.Exception.Message }
     $a.Process.Dispose()
     $script:active = $null
-    if ($script:current.Kind -eq 'ready' -or $script:current.Kind -eq 'dashboard' -or $script:current.Kind -eq 'ownership') {
+    if ($script:current.Kind -eq 'ready' -or $script:current.Kind -eq 'dashboard' -or $script:current.Kind -eq 'ownership' -or $script:current.Kind -eq 'admin-action') {
         $script:queue.Clear()
         Set-Busy $false
     } elseif ($code -ne 0) {
@@ -658,9 +732,10 @@ $form.Add_FormClosing({
 })
 try {
     if ($smoke) {
-        if ($tabs.TabPages.Count -ne 5 -or $script:buttons.Count -ne 25) { throw 'Desktop control inventory mismatch' }
+        if ($tabs.TabPages.Count -ne 5 -or $script:buttons.Count -ne 33) { throw 'Desktop control inventory mismatch' }
         if ($loginButton.Enabled -or $closeClient.Enabled -or -not $passwordBox.UseSystemPasswordChar) { throw 'Desktop client controls unsafe at startup' }
         if ($botStart.Enabled -or $botStop.Enabled -or $dashboard.Enabled -or $modeBox.SelectedIndex -ne 0) { throw 'Unsafe initial admin state' }
+        if (@($adminButtons + $botActionButtons + @($restartGroup) | Where-Object Enabled).Count -ne 0) { throw 'Admin actions enabled before ownership' }
         if (-not $log.ReadOnly -or $null -ne $script:active) { throw 'Unexpected desktop startup state' }
         if ((Quote-Arg '') -ne '""' -or (Quote-Arg 'a b') -ne '"a b"' -or (Quote-Arg 'C:\a\') -ne '"C:\a\\"') { throw 'Desktop argv encoding mismatch' }
         [Console]::WriteLine('PASS: Windows desktop renderer controls and argv policy')

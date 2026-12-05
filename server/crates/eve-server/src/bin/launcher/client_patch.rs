@@ -269,6 +269,8 @@ mod tests {
         assert!(apply(&pin,&mut data).unwrap());
         assert_eq!(&data,b"abXYef");
         assert!(!apply(&pin,&mut data).unwrap());
-        assert!(apply(&pin,&mut *b"abcdeg").is_err());
+        let mut wrong = *b"abcdeg";
+        assert!(apply(&pin,&mut wrong).is_err());
+        assert_eq!(&wrong,b"abcdeg");
     }
 }

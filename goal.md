@@ -484,3 +484,9 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 - [ ] Safe transactional file application, native preference/registry recovery, embedded bot configuration and full gameplay testing remain open. Build 70 was in progress when development began.
 
 - [x] Added Windows synthetic desktop portrait transport smoke (exclusive port, GET/HEAD/404 and EOF shutdown); execution pending CI.
+
+### L7.8 build 71 repair and embedded bot/admin controls
+
+- [x] Build 71 failed at cargo check --all-targets, E0596 in the synthetic client_patch test: mutable borrow of a byte-string reference. Replaced with an owned mutable array and assert refusal leaves it unchanged. No test removed.
+- [x] Source: Rust authenticated fixed-loopback desktop admin bridge, private ACL check before token read, owned listener checks, response cap and timeout, production/developer action validation. GUI status, save, list, spawn, restart (production), pause/resume and selected-group despawn. Developer role, side, count, skills, ship and optional system fields; no credentials in GUI or argv. Existing server action policy retained. Tests added for invalid actions and initial controls.
+- [ ] CI and actual live admin requests pending. Native transactional publication, preferences/cache recovery, semantic extraction, portrait live binding and performance qualification remain open.

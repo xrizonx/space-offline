@@ -40,6 +40,8 @@ mod bytecode_extract;
 mod desktop;
 #[path = "launcher/client_patch.rs"]
 mod client_patch;
+#[path = "launcher/desktop_admin.rs"]
+mod desktop_admin;
 #[cfg(windows)]
 #[path = "launcher/portrait_transport.rs"]
 mod portrait_transport;
@@ -390,6 +392,7 @@ fn run() -> Result<(), String> {
     }
     if args.len() == 1 && args[0] == "client-prefs-transform" { return client_settings::transform_pipe(); }
     if let Some(result) = client_settings::fixture(&args) { return result; }
+    if let Some(result) = desktop_admin::run(&args) { return result; }
     if let Some(result) = session_runtime::run(&args) { return result; }
     if let Some(result) = preferences::run(&args) { return result; }
     if let Some(result) = windows_control::run(&args) { return result; }
