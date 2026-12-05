@@ -6,6 +6,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 import re
 import stat
+import socket
+import threading
 from urllib.parse import urlsplit, parse_qs
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -180,6 +182,51 @@ def handler(library):
     return Handler
 
 
+class LocalHTTPServer(HTTPServer):
+    """Exclusive loopback listener; do not share or take over another service."""
+    allow_reuse_address = False
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+class PortraitService:
+    """Launcher-owned service, no subprocess and no writes to the collection."""
+    def __init__(self, library, port=8091):
+        if not library.index:
+            raise ValueError("No usable matched portraits")
+        self.server = LocalHTTPServer(("127.0.0.1", port), handler(library))
+        self.server.timeout = 0.25
+        self.port = self.server.server_port
+        self.stopping = threading.Event()
+        self.failure = None
+        aid, size, fmt = next(iter(library.index))
+        self.sample_url = f"http://127.0.0.1:{self.port}/Character/{aid}_{size or 128}.{fmt}"
+        self.thread = threading.Thread(target=self._run, name="local-portraits", daemon=True)
+        try:
+            self.thread.start()
+        except BaseException:
+            self.server.server_close()
+            raise
+
+    def _run(self):
+        try:
+            while not self.stopping.is_set():
+                self.server.handle_request()
+        except Exception as exc:
+            self.failure = str(exc)
+        finally:
+            self.server.server_close()
+
+    def stop(self):
+        self.stopping.set()
+
+    def alive(self):
+        return self.thread.is_alive()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
@@ -198,7 +245,7 @@ def main():
         if args.serve:
             if not library.index:
                 raise ValueError("No usable matched portraits")
-            with HTTPServer(("127.0.0.1", args.port), handler(library)) as server:
+            with LocalHTTPServer(("127.0.0.1", args.port), handler(library)) as server:
                 print(f"Read-only portrait service: http://127.0.0.1:{args.port}/ (Ctrl+C to stop)", flush=True)
                 try:
                     server.serve_forever()

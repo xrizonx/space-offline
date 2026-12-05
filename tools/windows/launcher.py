@@ -20,6 +20,8 @@ BUNDLE = ROOT / "out/content"
 WORLD = ROOT / "var/windows/world.dat"
 DEV_WORLD = ROOT / "var/windows/dev/world.dat"
 SETTINGS = ROOT / "var/windows/launcher-settings.json"
+PORTRAIT_SETTINGS = ROOT / "var/windows/portrait-settings.json"
+PORTRAIT_PORT = 8091
 ADMIN_PORT = 8090
 HOST = "127.0.0.1"
 PORT = 26000
@@ -39,6 +41,10 @@ _listener_spec = importlib.util.spec_from_file_location(
     "space_offline_listener", Path(__file__).with_name("listener.py"))
 listener = importlib.util.module_from_spec(_listener_spec)
 _listener_spec.loader.exec_module(listener)
+_portrait_spec = importlib.util.spec_from_file_location(
+    "space_offline_portraits", Path(__file__).with_name("portrait_library.py"))
+portraits = importlib.util.module_from_spec(_portrait_spec)
+_portrait_spec.loader.exec_module(portraits)
 
 
 def pinned_build(root=ROOT):
@@ -128,6 +134,56 @@ def save_settings(client_folder, file=SETTINGS):
         tmp.replace(file)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def load_portrait_settings(file=PORTRAIT_SETTINGS):
+    try:
+        data = json.loads(file.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("schema") == 1:
+            folder, enabled = data.get("folder"), data.get("enabled")
+            if isinstance(folder, str) and len(folder) <= 4096 and type(enabled) is bool:
+                return folder, enabled and bool(folder.strip())
+    except (OSError, ValueError):
+        pass
+    return "", False
+
+
+def save_portrait_settings(folder, enabled, file=PORTRAIT_SETTINGS):
+    if not isinstance(folder, str) or len(folder) > 4096 or type(enabled) is not bool:
+        raise ValueError("Invalid portrait preferences")
+    if enabled and not folder.strip():
+        raise ValueError("Select a portrait folder before enabling the service.")
+    file.parent.mkdir(parents=True, exist_ok=True)
+    tmp = file.with_name(file.name + "." + uuid.uuid4().hex + ".tmp")
+    try:
+        tmp.write_text(json.dumps({"schema": 1, "folder": folder, "enabled": enabled},
+                                  ensure_ascii=False) + "\n", encoding="utf-8")
+        tmp.replace(file)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def portrait_summary(library):
+    counts = library.stats
+    return (f"{counts['agents']:,} agents matched | {counts['images']:,} images | "
+            f"{counts['missing_agents']:,} missing | {counts['duplicate']:,} duplicate entries | "
+            f"{counts['invalid']:,} invalid | {counts['unknown_id']:,} unmatched files")
+
+
+def prepare_portraits(folder, enabled, bundle=BUNDLE):
+    """Optional feature: failure must not prevent normal game startup."""
+    if not enabled:
+        return None, "Portrait service disabled."
+    try:
+        if not folder.strip():
+            raise ValueError("Choose an existing portrait folder.")
+        library = portraits.Library(folder, portraits.agent_ids(bundle))
+        report = portrait_summary(library)
+        if not library.index:
+            return None, "No usable matched portraits. " + report
+        return library, report
+    except (OSError, ValueError) as exc:
+        return None, "Portraits unavailable: " + str(exc)
 
 
 def control_directory(root=ROOT, parent=None, dev=True):
@@ -496,8 +552,8 @@ def main():
 
     window = tk.Tk()
     window.title("Space Offline | xrizonx Windows preview (2026-12-04)")
-    window.geometry("940x790")
-    window.minsize(850, 720)
+    window.geometry("1000x900")
+    window.minsize(900, 780)
     frame = ttk.Frame(window, padding=18)
     frame.pack(fill="both", expand=True)
     frame.columnconfigure(0, weight=1)
@@ -510,6 +566,11 @@ def main():
     dev = tk.BooleanVar(value=False)
     production_admin = tk.BooleanVar(value=False)
     agency_diagnostics = tk.BooleanVar(value=False)
+    saved_portrait_folder, saved_portrait_enabled = load_portrait_settings()
+    portrait_path = tk.StringVar(value=saved_portrait_folder)
+    portrait_enabled = tk.BooleanVar(value=saved_portrait_enabled)
+    portrait_status = tk.StringVar(value="Portraits: not checked; native client image binding is experimental.")
+    portrait_service = None
     diagnostic_dir = None
     status = tk.StringVar(value="First run: select your offline client, then choose Setup & start server.")
     state_text = tk.StringVar(value="Server: stopped | Client: closed")
@@ -572,6 +633,29 @@ def main():
     dev_check.grid(sticky="w")
     agency_check = ttk.Checkbutton(frame, text="Agency diagnostics (private client logs and protocol captures; may contain sensitive data)", variable=agency_diagnostics)
     agency_check.grid(sticky="w")
+    portrait_panel = ttk.LabelFrame(frame, text="Agent portraits (local library)", padding=8)
+    portrait_panel.grid(sticky="ew", pady=(6, 0))
+    portrait_panel.columnconfigure(0, weight=1)
+    portrait_check = ttk.Checkbutton(portrait_panel, text="Start portrait service with game server (127.0.0.1:8091)", variable=portrait_enabled)
+    portrait_check.grid(row=0, column=0, columnspan=4, sticky="w")
+    portrait_entry = ttk.Entry(portrait_panel, textvariable=portrait_path)
+    portrait_entry.grid(row=1, column=0, sticky="ew")
+    def browse_portraits():
+        selected = filedialog.askdirectory(title="Select your existing agent portrait collection")
+        if selected:
+            portrait_path.set(selected)
+            portrait_status.set("Portrait folder selected. Check coverage or start the server.")
+    portrait_browse = ttk.Button(portrait_panel, text="Browse", command=browse_portraits)
+    portrait_browse.grid(row=1, column=1, padx=(6, 0))
+    def remember_portraits():
+        try:
+            save_portrait_settings(portrait_path.get(), portrait_enabled.get())
+            portrait_status.set("Portrait preferences saved. Images are not copied.")
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Portrait preferences", str(exc))
+    portrait_remember = ttk.Button(portrait_panel, text="Remember", command=remember_portraits)
+    portrait_remember.grid(row=1, column=2, padx=(6, 0))
+    ttk.Label(portrait_panel, textvariable=portrait_status, wraplength=850).grid(row=2, column=0, columnspan=4, sticky="w", pady=(4, 0))
     ttk.Label(frame, text="LAN/WAN adapters may remain connected. Only the local game listener is checked. "
                          "This is not a network jail; use separate client files and local-only credentials.",
               wraplength=650).grid(sticky="w", pady=(6, 0))
@@ -588,10 +672,32 @@ def main():
                 results.put((done, None, str(exc)))
         threading.Thread(target=worker, daemon=True).start()
 
+    def check_portraits():
+        if busy or server is not None or portrait_service is not None:
+            return
+        folder = portrait_path.get()
+        portrait_status.set("Checking portrait coverage against installed agents...")
+        def checked(result):
+            _, report = result
+            portrait_status.set(report)
+        work(lambda: prepare_portraits(folder, True), checked)
+
+    portrait_scan = ttk.Button(portrait_panel, text="Check coverage", command=check_portraits)
+    portrait_scan.grid(row=1, column=3, padx=(6, 0))
+
+    def preview_portrait():
+        if portrait_service is not None and portrait_service.alive() and not portrait_service.stopping.is_set():
+            import webbrowser
+            webbrowser.open(portrait_service.sample_url)
+
+    portrait_preview = ttk.Button(portrait_panel, text="Preview matched image", command=preview_portrait, state="disabled")
+    portrait_preview.grid(row=3, column=0, sticky="w", pady=(4, 0))
+    ttk.Label(portrait_panel, text="Read-only; native in-game image routing is not yet verified.").grid(row=3, column=1, columnspan=3, sticky="w")
+
     def start_done(options):
         nonlocal server, stopfile, ready, started, stopping, next_probe, active_dev, active_signup, control, live_log, server_log, listener_fault
-        nonlocal diagnostic_dir
-        requested_dev, requested_signup, selected_control, selected_diagnostics = options
+        nonlocal diagnostic_dir, portrait_service
+        requested_dev, requested_signup, selected_control, selected_diagnostics, portrait_result = options
         ports = (PORT, 5222, 8443, ADMIN_PORT) if selected_control is not None else (PORT, 5222, 8443)
         if any(reachable(port) for port in ports):
             raise ValueError("A required local game, chat, gateway or dashboard port is occupied.")
@@ -608,6 +714,14 @@ def main():
                                       cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
                                       creationflags=subprocess.CREATE_NO_WINDOW)
         active_dev, active_signup, control = requested_dev, requested_signup, selected_control
+        library, report = portrait_result
+        portrait_status.set(report)
+        if library is not None:
+            try:
+                portrait_service = portraits.PortraitService(library, PORTRAIT_PORT)
+                portrait_status.set("Running at 127.0.0.1:8091 | " + report)
+            except (OSError, ValueError, RuntimeError) as exc:
+                portrait_status.set("Portrait service not started: " + str(exc) + " (game server unaffected)")
         listener_fault = False
         ready = False
         stopping = 0.0
@@ -645,6 +759,7 @@ def main():
         options = (dev.get(), signup.get())
         use_admin = options[0] or production_admin.get()
         capture_requested = agency_diagnostics.get() and start_after
+        portrait_options = (portrait_path.get(), portrait_enabled.get() and start_after)
         live_log = ROOT / "logs/windows" / ("setup-" + uuid.uuid4().hex + ".log")
         selected_log = live_log
         status.set(f"{action.capitalize()} running; progress is shown below.")
@@ -656,16 +771,16 @@ def main():
                 if use_admin:
                     control_path = prepare_control_directory(dev=options[0])
             diag_path = prepare_diagnostic_directory() if capture_requested else None
-            return result, control_path, diag_path
+            return result, control_path, diag_path, prepare_portraits(*portrait_options)
         def finished(result):
-            logpath, control_path, diag_path = result
+            logpath, control_path, diag_path, portrait_result = result
             if action in ("prepare", "verify"):
                 try:
                     save_settings(selected)
                 except (OSError, ValueError):
                     messagebox.showwarning("Settings", "Setup passed, but the folder preference could not be saved.")
             if start_after:
-                start_done((*options, control_path, diag_path))
+                start_done((*options, control_path, diag_path, portrait_result))
             else:
                 status.set(f"{action.capitalize()} completed. Log: {logpath.name}")
                 messagebox.showinfo("Client setup", f"{action.capitalize()} completed.\nLog: {logpath}")
@@ -704,12 +819,13 @@ def main():
         use_admin = options[0] or production_admin.get()
         selected = path.get()
         capture_requested = agency_diagnostics.get()
+        portrait_options = (portrait_path.get(), portrait_enabled.get())
         def prepare_server():
             server_preflight(selected, use_admin)
             control_path = prepare_control_directory(dev=options[0]) if use_admin else None
             diag_path = prepare_diagnostic_directory() if capture_requested else None
-            return (*options, control_path, diag_path)
-        status.set("Verifying content bundle and private server controls if selected...")
+            return (*options, control_path, diag_path, prepare_portraits(*portrait_options))
+        status.set("Verifying content bundle, private controls and optional portrait library...")
         work(prepare_server, start_done)
 
     def stop():
@@ -918,7 +1034,11 @@ def main():
             local_listener_fault()
 
     def refresh():
-        nonlocal server, client, bot, bot_stopfile, bot_stopping, ready, busy, stopping, stopfile, next_probe, next_listener_check, shown_log
+        nonlocal server, client, bot, bot_stopfile, bot_stopping, ready, busy, stopping, stopfile, next_probe, next_listener_check, shown_log, portrait_service
+        if portrait_service is not None and not portrait_service.alive():
+            failure = portrait_service.failure
+            portrait_service = None
+            portrait_status.set("Portrait service stopped." if failure is None else "Portrait service failed: " + failure)
         if bot is not None and bot.poll() is not None:
             code = bot.returncode
             bot = None
@@ -947,6 +1067,9 @@ def main():
             code = server.poll()
             if code is not None:
                 server = None
+                if portrait_service is not None:
+                    portrait_service.stop()
+                    portrait_status.set("Stopping portrait service...")
                 ready = False
                 stopping = 0.0
                 if stopfile is not None:
@@ -982,7 +1105,11 @@ def main():
             except (OSError, ValueError, RuntimeError) as exc:
                 status.set("Operation failed.")
                 messagebox.showerror("Space Offline", str(exc))
-        idle = server is None and not busy and client is None and bot is None
+        idle = server is None and not busy and client is None and bot is None and portrait_service is None
+        for widget in (portrait_check, portrait_entry, portrait_browse, portrait_remember, portrait_scan):
+            widget.configure(state="normal" if idle else "disabled")
+        portrait_preview.configure(state="normal" if portrait_service is not None and portrait_service.alive()
+                                   and not portrait_service.stopping.is_set() else "disabled")
         for widget in (wizard_button, prepare_button, plan_button, verify_button, restore_button,
                        content_button, browse_button, remember_button, path_entry):
             widget.configure(state="normal" if idle else "disabled")
@@ -1024,7 +1151,7 @@ def main():
         window.after(500, refresh)
 
     def close():
-        if busy or client is not None or server is not None or bot is not None:
+        if busy or client is not None or server is not None or bot is not None or portrait_service is not None:
             messagebox.showinfo("Close", "Close the client, stop bots, stop the server cleanly, then close the launcher.")
         else:
             if listener_fault:

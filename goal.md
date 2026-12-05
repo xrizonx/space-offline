@@ -279,3 +279,8 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 - [x] Source: operator client log on pinned 3720952 at 2026-12-05 07:03:11 UTC identifies AttributeError isLocatorAgent in Agency agentContentPiece.IsLocatorAgent while constructing the native card. Add the exact field as a boolean alias of isLocator to every pool, epic-arc placeholder and station fallback row. Preserve all existing fields, types, order and mission logic. Pin both field names and locator true/false in focused Rust tests. Native rendering retest pending.
 - [x] Source: optional local read-only portrait library, validates numeric NPC character IDs against the installed agent bundle, supports ID and ID_size JPEG/PNG files and local legacy/modern URL routes, bound only to 127.0.0.1; no client data committed and no remote fetch. Tests and operator documentation added. Native image-server/cache binding remains unverified; do not mark portraits fixed until the pinned client actually renders the reused image.
 - [ ] R1.1 remaining independent Flatbuffer content checkpoint failures; no speculative empty success.
+
+### R1.2.1 launcher integration
+
+- [x] Source: optional launcher portrait panel, persisted folder/opt-in only, background coverage scan, automatic launcher-owned loopback HTTP service, preview sample, lifecycle/error reporting, package file checks and synthetic preference/lifecycle regressions. Service failure is nonfatal to gameplay; native image routing remains outstanding.
+- [x] CI correction: run 47493139035 failed targeted discovery because both new agent tests are in service::agents::pool_tests, not service::agents::tests. Correct the names; retain mandatory execution. New preview and native test results pending.

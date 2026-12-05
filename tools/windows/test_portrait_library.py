@@ -43,6 +43,36 @@ class PortraitTests(unittest.TestCase):
             self.assertEqual(library.stats["duplicate"], 1)
             self.assertIsNone(library.find(3020089, 128, ("jpg",)))
 
+    def test_launcher_service_lifecycle_and_exclusive_port(self):
+        import http.client
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "3020089_128.jpg").write_bytes(JPG)
+            library = lib.Library(root, {3020089})
+            service = lib.PortraitService(library, 0)
+            try:
+                self.assertEqual(service.server.server_address[0], "127.0.0.1")
+                self.assertTrue(service.alive())
+                with self.assertRaises(OSError):
+                    lib.PortraitService(library, service.port)
+                conn = http.client.HTTPConnection("127.0.0.1", service.port, timeout=3)
+                try:
+                    conn.request("GET", "/Character/3020089_128.jpg")
+                    response = conn.getresponse()
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.read(), JPG)
+                    conn.request("GET", "/Character/9999999_128.jpg")
+                    response = conn.getresponse()
+                    self.assertEqual(response.status, 404)
+                    response.read()
+                finally:
+                    conn.close()
+            finally:
+                service.stop()
+                service.thread.join(7)
+            self.assertFalse(service.alive())
+            self.assertIsNone(service.failure)
+
     def test_bundle_ids(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

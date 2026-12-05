@@ -24,7 +24,7 @@ def main():
             raise ValueError("Invalid native build receipt")
         for name in ("Launch.cmd", "Setup.cmd", "Prepare-Client.cmd", "WINDOWS-QUICKSTART.md",
                      "tools/windows/client_setup.py", "tools/windows/cachefolder.py", "tools/windows/prepare_content.py",
-                     "tools/windows/prepare_bytecode.py", "tools/windows/launcher.py",
+                     "tools/windows/prepare_bytecode.py", "tools/windows/launcher.py", "tools/windows/portrait_library.py",
                      "tools/eve_patch.py", "tools/patches/3720952.json", "docs/guides/windows11.md",
                      "docs/guides/windows-agency-compatibility.md"):
             if not (ROOT / name).is_file():

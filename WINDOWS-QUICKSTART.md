@@ -104,3 +104,5 @@ On GitHub Actions, ordinary pushes run targeted checks only; they intentionally 
 ### Agency locator field and local portraits
 
 The 3720952 native agent card error `AttributeError: isLocatorAgent` has a server-side alias fix. Retest in a fresh client session; no re-extraction or save reset for the field change. For an existing local portrait collection, see the [Agency guide](docs/guides/windows-agency-compatibility.md) for the read-only local library check and optional HTTP service. The native client portrait binding is not yet verified.
+
+The **Agent portraits (local library)** launcher panel now supports Browse, Check coverage, Remember, automatic server-linked service start/stop, and Preview matched image. No separate terminal required. Port 8091 is loopback only. See the Agency guide for supported filenames and native-client integration limitations.

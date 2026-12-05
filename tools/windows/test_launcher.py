@@ -126,6 +126,26 @@ class LauncherTests(unittest.TestCase):
             file.write_text("broken")
             self.assertEqual(launcher.load_settings(file), "")
 
+    def test_portrait_preferences_and_optional_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "portrait.json"
+            self.assertEqual(launcher.load_portrait_settings(file), ("", False))
+            launcher.save_portrait_settings("portrait folder", True, file)
+            self.assertEqual(launcher.load_portrait_settings(file), ("portrait folder", True))
+            self.assertEqual(launcher.json.loads(file.read_text()),
+                             {"schema": 1, "folder": "portrait folder", "enabled": True})
+            with self.assertRaises(ValueError):
+                launcher.save_portrait_settings("", True, file)
+            file.write_text("broken")
+            self.assertEqual(launcher.load_portrait_settings(file), ("", False))
+            self.assertEqual(launcher.prepare_portraits("", False), (None, "Portrait service disabled."))
+            library, report = launcher.prepare_portraits("", True)
+            self.assertIsNone(library)
+            self.assertIn("Choose an existing portrait folder", report)
+            library, report = launcher.prepare_portraits("missing", True, Path(tmp) / "missing")
+            self.assertIsNone(library)
+            self.assertIn("unavailable", report)
+
     def test_copy_and_build(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
