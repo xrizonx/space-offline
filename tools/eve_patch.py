@@ -1269,9 +1269,29 @@ def native_prefs_path(path, *, allow_missing=False):
             raise Refuse("native preference parent is not a directory")
 
 
+def native_file_transform(c, rel, entry):
+    """Opt-in Rust file generation; existing audited Python writer stays owner."""
+    binary = REPO / "out/windows-build/x86_64-pc-windows-msvc/release/eve-launcher.exe"
+    try:
+        result = subprocess.run([str(binary), "client-patch-generate", str(REPO),
+                                 str(c.client), rel], stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, cwd=REPO, timeout=180,
+                                check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        raise Refuse("native file generation refused; no fallback write") from None
+    if len(result.stdout) > 64 * 1024 * 1024 or not is_patched(entry, result.stdout):
+        raise Refuse("native file generation did not match pinned prepared contract")
+    return result.stdout
+
+
 def cmd_apply(c):
     write_guards(c)
+    native_files = getattr(c.args, "native_files", False)
     native_prefs = getattr(c.args, "native_prefs", False)
+    if native_files and (os.name != "nt" or c.build != "3720952" or
+                         c.server != "127.0.0.1" or c.client.name.lower() != "tq-offline" or
+                         c.args.prefs or c.only or c.tiers != set(TIERS)):
+        raise Refuse("native files require the complete pinned Windows offline profile")
     if native_prefs and (os.name != "nt" or c.build != "3720952" or
                          c.server != "127.0.0.1" or c.client.name.lower() != "tq-offline" or
                          c.args.prefs or c.only or c.tiers != set(TIERS)):
@@ -1312,7 +1332,7 @@ def cmd_apply(c):
                 raise Refuse(f"{a[1]} changed under us", 2)
             if sha256_file(backup_of(p)) != e["sha256_stock"] if backup_of(p).exists() else False:
                 raise Refuse(f"{a[1]}: backup is not stock", 2)
-            out = transform(e, data)
+            out = native_file_transform(c, a[1], e) if native_files else transform(e, data)
             if not is_patched(e, out):
                 raise Refuse(f"{a[1]}: result is not the manifest's patched form", 2)
             made[a[1]] = out
@@ -1514,6 +1534,7 @@ def parser():
     ap.add_argument("--resfiles", help="the ResFiles directory (default: ../ResFiles beside the install)")
     ap.add_argument("--no-resfiles", action="store_true", help="skip the ResFiles completeness check")
     ap.add_argument("--native-prefs", action="store_true", help="experimental Windows pinned native preference transform on apply")
+    ap.add_argument("--native-files", action="store_true", help="experimental Rust generation for complete pinned Windows offline patch; existing writer retains publication")
     ap.add_argument("--allow-real", action="store_true", help="allow writing an install named tq")
     ap.add_argument("--server", help="our server address (revert ignores it and reverts every prefs.ini it finds): launch-env (default from the manifest); apply/verify/plan/status pick that server's settings folder (default tranquility)")
     ap.add_argument("--json", action="store_true", help="launch-env: JSON instead of lines")

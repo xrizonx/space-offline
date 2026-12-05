@@ -263,7 +263,7 @@ $passwordBox.Enabled = $false
 New-Label $play 'Production and developer modes are isolated. Open Bots & admin for controls.'
 $setup = New-Page 'Client setup'
 New-Label $setup 'Read-only Plan and Verify use the existing pinned Rust gates.'
-New-Button $setup 'patchPlan' 'Generate and verify pinned binaries (dry run)' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Native binary generation check' @('client-patch-plan',$root,$c))) } }
+New-Button $setup 'patchPlan' 'Generate and verify pinned files (dry run)' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Native binary generation check' @('client-patch-plan',$root,$c))) } }
 New-Button $setup 'planClient' 'Plan client preparation' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Inspect pinned file states' @('client-maintenance-plan',$root,$c)),(Job 'Inspect client settings' @('client-settings-plan',$root,$c))) } }
 New-Button $setup 'verifyClient' 'Verify prepared client' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Verify client and settings' @('client-launch-verify',$root,$c)),(Job 'Verify content provenance' @('bundle-verify-client',$root,$c))) } }
 New-Button $setup 'restoreOriginals' 'Restore original client files (native)' { Try-UI {
@@ -290,7 +290,7 @@ $portraits = New-Page 'Portraits'
 New-Label $portraits 'Remember an existing local portrait library (no images are copied).'
 $portraitPath = New-PathBox $portraits 'portraitPath'
 $portraitEnabled = New-Object Windows.Forms.CheckBox
-$portraitEnabled.Text = 'Enable remembered portrait preference'
+$portraitEnabled.Text = 'Start optional local portrait service with server'
 $portraitEnabled.AutoSize = $true
 $portraits.Controls.Add($portraitEnabled)
 New-Button $portraits 'browsePortraits' 'Browse portrait library' { Browse-Folder $portraitPath }
@@ -301,7 +301,11 @@ New-Button $portraits 'scanPortraits' 'Check local portrait coverage (Rust)' { T
     $worldFile = if ($modeBox.SelectedIndex -eq 2) { 'var/windows/dev/world.dat' } else { 'var/windows/world.dat' }
     Queue-Run @((Job 'Native portrait coverage scan' @('portrait-summary',$portraitPath.Text,(Join-Path $root 'out/content'),(Join-Path $root $worldFile))))
 } }
-New-Label $portraits 'Coverage scan is read-only and uses the selected stopped world. Exclusive portrait HTTP transport is not yet integrated.'
+$portraitStatus = New-Object Windows.Forms.Label
+$portraitStatus.AutoSize = $true
+$portraitStatus.Text = 'Portrait service stopped'
+$portraits.Controls.Add($portraitStatus)
+New-Label $portraits 'Optional exclusive 127.0.0.1:8091 service starts with the selected world. Coverage is indexed once before startup; missing images do not prevent normal gameplay.'
 $diagnostics = New-Page 'Runtime & diagnostics'
 New-Label $diagnostics 'Select a log to read its last 12,000 bytes. Output is local and may be sensitive.'
 $logPath = New-PathBox $diagnostics 'logPath'
@@ -341,7 +345,9 @@ function Start-Session {
     $info.StandardOutputEncoding = New-Object Text.UTF8Encoding($false)
     $info.StandardErrorEncoding = New-Object Text.UTF8Encoding($false)
     $mode = @('solo','admin','dev')[$modeBox.SelectedIndex]
-    $argv = @('desktop-session',$root,$client,([int]$signup.Checked).ToString(),$id,$mode)
+    $portraitFolder = if ($portraitEnabled.Checked) { $portraitPath.Text } else { '' }
+    $argv = @('desktop-session',$root,$client,([int]$signup.Checked).ToString(),$id,$mode,$portraitFolder)
+    $portraitStatus.Text = if ($portraitEnabled.Checked) { 'Indexing selected stopped world...' } else { 'Disabled' }
     $info.Arguments = (($argv | ForEach-Object { Quote-Arg ([string]$_) }) -join ' ')
     $proc = New-Object Diagnostics.Process
     $proc.StartInfo = $info
@@ -453,7 +459,11 @@ function Refresh-Session {
     for ($i=0; $i -lt 16 -and $null -ne $s.Line -and $s.Line.IsCompleted; $i++) {
         $line = $s.Line.GetAwaiter().GetResult()
         if ($null -eq $line) { $s.Line = $null; break }
-        if ($line -match '^START server ([0-9]+)$') {
+        if ($line -eq 'PORTRAIT READY 8091') {
+            $portraitStatus.Text = 'Local portrait listener ready on 127.0.0.1:8091'
+        } elseif ($line -eq 'PORTRAIT UNAVAILABLE 0') {
+            $portraitStatus.Text = 'Portrait service unavailable; normal startup continues.'
+        } elseif ($line -match '^START server ([0-9]+)$') {
             $script:serverPid = [uint32]$Matches[1]
             if (-not $script:stopping) { $status.Text = "Server PID $script:serverPid - waiting for owned listener and game greeting." }
         } elseif ($line -match '^EXIT server (-?[0-9]+)$') {
@@ -511,6 +521,7 @@ function Refresh-Session {
         $script:serverPid = 0
         $script:uptime = $null
         $runtimeStats.Text = 'Server stopped | Bots stopped'
+        $portraitStatus.Text = 'Portrait service stopped'
         $script:ready = $false
         Set-Busy ($null -ne $script:active)
         $status.Text = if ($script:recovery) { 'Recovery required - server exit was not clean. Inspect logs before using Launch.cmd.' } elseif ($code -ne 0) { 'Native startup refused. Inspect output.' } else { 'Server stopped.' }

@@ -136,3 +136,7 @@ Run `Setup-Build.cmd -CheckOnly` for prerequisite probes. Run `Setup-Build.cmd -
 ## L7.6 monitoring and native patch dry run
 
 Desktop session monitoring samples server/bot/client working set and CPU every five seconds while active, verifies listener ownership periodically, and supports current/last session server and bot log tails. The portrait page can scan coverage of the selected stopped world using Rust without launching HTTP. Client setup's native binary dry run generates and checks four pinned binary results in memory without writing to the client. Full preparation still uses the existing tools. These are source changes pending CI/live testing.
+
+## L7.7 optional portrait listener and file generation
+
+The desktop can opt into a session-owned exclusive loopback portrait listener on port 8091. The fixed Windows adapter forwards bounded requests to the Rust roster worker; coverage is indexed before server startup. Failure leaves normal startup available, and closing the session requests adapter shutdown. Live client image binding still requires acceptance. Native patch dry run now includes start.ini and code.ccp in addition to pinned binaries. The existing Rust compressor must fit each archive slot, otherwise generation refuses; no client writes occur. Embedded bot configuration, transaction publication and full settings recovery remain pending.

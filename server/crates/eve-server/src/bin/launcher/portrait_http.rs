@@ -185,13 +185,24 @@ pub(super) fn serve_pipe(root: &Path) -> Result<(), String> {
     let data = frame(&mut input, MAX_INDEX)?.ok_or("Missing portrait index")?;
     let index = supplied_index(root, &data)?;
     drop(data);
-    reply(&mut output, b"READY portrait-worker-1")?;
-    while let Some(request) = frame(&mut input, MAX_REQUEST)? {
+    serve_index(&index,&mut input,&mut output)
+}
+
+fn serve_index(index:&Index,input:&mut impl Read,output:&mut impl Write)->Result<(),String>{
+    reply(output, b"READY portrait-worker-1")?;
+    while let Some(request) = frame(input, MAX_REQUEST)? {
         let mut response = Vec::new();
-        handle(&index, &request, &mut response).map_err(|e| e.to_string())?;
-        reply(&mut output, &response)?;
+        handle(index, &request, &mut response).map_err(|e| e.to_string())?;
+        reply(output, &response)?;
     }
     Ok(())
+}
+
+pub(super) fn serve_roster(root:&Path,bundle:&Path,world:&Path)->Result<(),String>{
+    let root=std::path::absolute(root).map_err(|e|e.to_string())?;
+    let index=super::portrait_index::scan(&root,&super::portrait_index::agents(bundle)?,&super::portrait_index::players(world)?)?;
+    if index.images.is_empty(){return Err("No usable portrait images".into());}
+    serve_index(&index,&mut std::io::stdin().lock(),&mut std::io::stdout().lock())
 }
 
 // One-shot, transport-free command for package smoke tests and a future

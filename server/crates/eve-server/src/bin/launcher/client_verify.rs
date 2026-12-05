@@ -171,6 +171,10 @@ pub(super) fn verify_manifest(root: &Path, client: &Path)->Result<(),String> {
     if bytes!=MANIFEST {return Err("Pinned client manifest differs from compiled contract".into());}
     Ok(())
 }
+pub(super) fn canonical_bytes(data:&[u8])->Result<String,String>{
+    if data.len()!=ARCHIVE_SIZE{return Err("Archive size mismatch".into());}
+    canonical(data,MEMBERS)
+}
 pub(super) fn canonical_file(path:&Path)->Result<String,String> {
     canonical(&read_archive(path,ARCHIVE_SIZE)?,MEMBERS)
 }

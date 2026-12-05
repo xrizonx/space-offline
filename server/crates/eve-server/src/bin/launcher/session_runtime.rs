@@ -267,7 +267,7 @@ fn desktop_control(root: &Path, dev: bool) -> Result<PathBuf,String> {
 }
 
 #[cfg(windows)]
-fn desktop_start(root: &Path, client: &Path, signup: bool, id: &str, mode: &str) -> Result<(), String> {
+fn desktop_start(root: &Path, client: &Path, signup: bool, id: &str, mode: &str, portrait: Option<&Path>) -> Result<(), String> {
     let root = std::path::absolute(root).map_err(|e|e.to_string())?;
     unlinked(&root)?;
     let (dev,admin) = desktop_mode(mode)?;
@@ -292,12 +292,17 @@ fn desktop_start(root: &Path, client: &Path, signup: bool, id: &str, mode: &str)
     managed_paths(&root,&stop,&log,dev,false)?;
     let control = if admin { Some(desktop_control(&root,dev)?) } else { None };
     super::client_maintenance::closed_ports()?;
+    let _portrait=portrait.and_then(|folder|match super::portrait_transport::start(&root,folder,&super::world(&root,dev)){
+        Ok(service)=>{println!("PORTRAIT READY 8091");Some(service)},
+        Err(_)=>{println!("PORTRAIT UNAVAILABLE 0");None}
+    });
+    super::client_maintenance::closed_ports()?;
     let args=server_plan(&root,&stop,signup,dev,control.as_deref(),None)?;
     let config=Config { root:root.clone(),dev,control,diagnostics:None,fixture:false,desktop_client:Some(client.to_path_buf()) };
     session(config,logged(&root,&args,&stop,&log)?)
 }
 #[cfg(not(windows))]
-fn desktop_start(_root: &Path,_client: &Path,_signup:bool,_id:&str,_mode:&str)->Result<(),String>{
+fn desktop_start(_root: &Path,_client: &Path,_signup:bool,_id:&str,_mode:&str,_portrait:Option<&Path>)->Result<(),String>{
     Err("Windows desktop session required".into())
 }
 
@@ -316,10 +321,13 @@ pub(super) fn run(args: &[OsString]) -> Option<Result<(), String>> {
                 session(config, logged(root, &args, stop, log)?)
             }
             [cmd,root,client,signup,id] if cmd=="desktop-session" => {
-                desktop_start(Path::new(root),Path::new(client),flag(signup)?,id.to_str().ok_or("Invalid desktop session identifier")?,"solo")
+                desktop_start(Path::new(root),Path::new(client),flag(signup)?,id.to_str().ok_or("Invalid desktop session identifier")?,"solo",None)
             }
             [cmd,root,client,signup,id,mode] if cmd=="desktop-session" => {
-                desktop_start(Path::new(root),Path::new(client),flag(signup)?,id.to_str().ok_or("Invalid desktop session identifier")?,mode.to_str().ok_or("Invalid mode")?)
+                desktop_start(Path::new(root),Path::new(client),flag(signup)?,id.to_str().ok_or("Invalid desktop session identifier")?,mode.to_str().ok_or("Invalid mode")?,None)
+            }
+            [cmd,root,client,signup,id,mode,portrait] if cmd=="desktop-session" => {
+                desktop_start(Path::new(root),Path::new(client),flag(signup)?,id.to_str().ok_or("Invalid desktop session identifier")?,mode.to_str().ok_or("Invalid mode")?,optional_path(portrait))
             }
             [cmd, root] if cmd == "session-fixture" => {
                 let root = Path::new(root);

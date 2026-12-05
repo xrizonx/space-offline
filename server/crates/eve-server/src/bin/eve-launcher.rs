@@ -40,6 +40,9 @@ mod bytecode_extract;
 mod desktop;
 #[path = "launcher/client_patch.rs"]
 mod client_patch;
+#[cfg(windows)]
+#[path = "launcher/portrait_transport.rs"]
+mod portrait_transport;
 
 const HOST: &str = "127.0.0.1";
 const GAME: &str = "127.0.0.1:26000";
@@ -331,6 +334,9 @@ fn run() -> Result<(), String> {
         }
     }
     if let [cmd, root, bundle, world] = args.as_slice() {
+        if cmd == "portrait-roster-worker" {
+            return portrait_http::serve_roster(Path::new(root),Path::new(bundle),Path::new(world));
+        }
         if cmd == "portrait-summary" {
             return portrait_index::summary(Path::new(root), Path::new(bundle), Path::new(world));
         }

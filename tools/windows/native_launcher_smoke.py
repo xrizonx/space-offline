@@ -284,6 +284,75 @@ def persistent_portrait_fixture(binary):
     print("PASS: persistent Rust portrait HTTP, exclusive port, reuse, mutation, fallback and EOF shutdown")
 
 
+def desktop_portrait_transport_fixture(binary):
+    import http.client
+    import os
+    import socket
+    import threading
+    import queue
+    with tempfile.TemporaryDirectory(prefix="desktop portraits ") as tmp:
+        root = Path(tmp)
+        folder = root / "images"
+        folder.mkdir()
+        agents = root / "bundle" / "agents"
+        agents.mkdir(parents=True)
+        (agents / "agents.tsv").write_text("agent_id\n3020089\n", encoding="utf-8")
+        jpg = b"\xff\xd8\xffsynthetic\xff\xd9"
+        (folder / "3020089_128.jpg").write_bytes(jpg)
+        env = os.environ.copy()
+        env.update(SPACE_OFFLINE_PORTRAIT_BINARY=str(binary),
+                   SPACE_OFFLINE_PORTRAIT_FOLDER=str(folder),
+                   SPACE_OFFLINE_PORTRAIT_BUNDLE=str(root / "bundle"),
+                   SPACE_OFFLINE_PORTRAIT_WORLD=str(root / "missing-world"))
+        shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        script = launcher.ROOT / "tools/windows/native_portrait_transport.ps1"
+        proc = subprocess.Popen([str(shell), "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(script)],
+                                env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        try:
+            results = queue.Queue(maxsize=1)
+            reader = threading.Thread(target=lambda: results.put(proc.stdout.readline(128)), daemon=True)
+            reader.start()
+            if results.get(timeout=25).strip() != b"READY 8091":
+                raise ValueError("Desktop portrait listener did not become ready")
+            with socket.socket() as other:
+                other.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                try:
+                    other.bind(("127.0.0.1", 8091))
+                except OSError:
+                    pass
+                else:
+                    raise ValueError("Desktop portrait listener not exclusive")
+            for method, url, expected, body in (
+                ("GET", "/Character/3020089_128.jpg", 200, jpg),
+                ("HEAD", "/Character/3020089_128.jpg", 200, b""),
+                ("GET", "/Character/9999999_128.jpg", 404, None),
+            ):
+                conn = http.client.HTTPConnection("127.0.0.1",8091,timeout=6)
+                try:
+                    conn.request(method,url)
+                    response=conn.getresponse()
+                    data=response.read()
+                    if response.status != expected or (body is not None and data != body):
+                        raise ValueError("Desktop portrait response mismatch")
+                finally:
+                    conn.close()
+            proc.stdin.close()
+            if proc.wait(timeout=10) != 0:
+                raise ValueError("Desktop portrait shutdown failed")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+            if not proc.stdin.closed:
+                proc.stdin.close()
+            proc.stdout.close()
+        with socket.socket() as probe:
+            probe.settimeout(1)
+            if probe.connect_ex(("127.0.0.1",8091)) == 0:
+                raise ValueError("Desktop portrait port remained active")
+    print("PASS: desktop portrait exclusive listener, GET/HEAD, missing image and EOF")
+
+
 def integrated_session_fixture(binary):
     with tempfile.TemporaryDirectory(prefix="integrated session ") as tmp:
         root = Path(tmp)
@@ -738,6 +807,7 @@ def main():
     maintenance_refusal_fixture(binary)
     bytecode_extraction_fixture(binary)
     if sys.platform == "win32":
+        desktop_portrait_transport_fixture(binary)
         with tempfile.TemporaryDirectory() as tmp:
             result = subprocess.run([str(binary), "desktop-session", tmp, tmp, "1", "../bad"],
                                     input=b"", capture_output=True, timeout=10)

@@ -476,3 +476,11 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 - [x] Source: read-only native portrait coverage counts in desktop for selected stopped production/developer world. Actual exclusive HTTP listener integration remains pending.
 - [x] Source: pinned native binary transform for four binary files; whole-file stock/result and local window hashes verified in memory; no file publication. Desktop dry-run, CLI output and synthetic gate/refusal tests. INI/archive generation, transaction writes, registry and full extraction remain open.
 - [ ] CI and real Windows/gameplay qualification pending. Bot/dashboard actions use existing server web UI; embedded configuration and portrait transport parity remain incomplete.
+
+### L7.7 optional native portrait transport and full file generation dry run
+
+- [x] Source: Rust roster-indexed persistent portrait worker behind fixed exclusive Windows loopback .NET socket adapter (8091), bounded sequential request/reply, startup readiness, optional failure fallback, session-owned EOF shutdown. Desktop opt-in and status. No image copying, no external crate or unsafe Rust. Native Windows transport fixture and live client binding still needed.
+- [x] Source: pinned INI transform and native CCP archive generation using existing Rust deflate/inflate engine, verified stock/member/canonical hashes and slot limits. Fixed overlapping binary window handling; exact whole-file hash remains mandatory. No publication; compression fit against actual pinned client not yet measured. Refuse rather than enlarge slots.
+- [ ] Safe transactional file application, native preference/registry recovery, embedded bot configuration and full gameplay testing remain open. Build 70 was in progress when development began.
+
+- [x] Added Windows synthetic desktop portrait transport smoke (exclusive port, GET/HEAD/404 and EOF shutdown); execution pending CI.

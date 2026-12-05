@@ -40,10 +40,17 @@ fn apply(pin: &Pin, data: &mut [u8]) -> Result<bool,String> {
     for site in pin.sites {
         data.get_mut(site.offset..site.offset+site.bytes.len()).ok_or("Invalid patch site")?.copy_from_slice(site.bytes);
     }
+    // Adjacent patch windows may overlap. The exact final whole-file hash
+    // is authoritative; check each replacement itself rather than comparing
+    // a per-site window which may describe only its individual edit.
     for site in pin.sites {
+        if data.get(site.offset..site.offset+site.bytes.len())!=Some(site.bytes) {
+            return Err("Prepared replacement mismatch".into());
+        }
         let begin=site.offset-site.window;
         let end=site.offset+site.bytes.len()+site.window;
-        if sha(&data[begin..end])!=site.patched { return Err("Prepared patch window mismatch".into()); }
+        if !pin.sites.iter().any(|other| other.offset!=site.offset && other.offset<end && other.offset+other.bytes.len()>begin)
+            && sha(&data[begin..end])!=site.patched { return Err("Prepared isolated window mismatch".into()); }
     }
     if sha(data)!=pin.patched {return Err("Prepared file hash mismatch".into());}
     Ok(true)
@@ -57,24 +64,198 @@ fn generate(root:&Path,client:&Path,pin:&Pin)->Result<(Vec<u8>,bool),String>{
     let changed=apply(pin,&mut data)?;
     Ok((data,changed))
 }
+
+const INI_STOCK: &str = "37d10cbd7bfbb5d69b1f234afd72661bffe0a06b490083d6e712594d13ea2899";
+const INI_PATCHED: &str = "474f46c83c735c316294d450571a9d3e8264c6c8b2c9419034dbbdcdf223a5d9";
+const ARCHIVE_STOCK: &str = "bb7e901a198af51c8a5578e8689cc9bb8eab1497e97f80db165606aa9ba5c236";
+const ARCHIVE_PATCHED: &str = "198d353c15365848f6964deb3609f368cec47bf957528c0a5490bdca98b1a4b8";
+const ARCHIVE_SIZE: usize = 32383830;
+struct StringSite { offset:usize, old:usize, replacement:&'static [u8] }
+struct ArchiveMember { name:&'static str, slot:usize, stock:&'static str, patched:&'static str, sites:&'static [StringSite] }
+const ARCHIVE_MEMBERS:&[ArchiveMember]=&[
+    ArchiveMember { name: "autoexec_client_core.pyj", slot: 4263, stock: "e04f9d0671f013ef721e9719d302d57d0aa4007e7bdd867af9051f0e10def680", patched: "d9daabcbc95e43cb33604d7aaa3eaff4ec2532487d0d324b8c54a1272db1c988", sites: &[
+        StringSite { offset: 5970, old: 38, replacement: b"http://127.0.0.1:9/" },
+        StringSite { offset: 556, old: 58, replacement: b"http://0@127.0.0.1:9/0" },
+    ] },
+    ArchiveMember { name: "carbon/common/lib/autoexec_client_core.pyj", slot: 4263, stock: "e04f9d0671f013ef721e9719d302d57d0aa4007e7bdd867af9051f0e10def680", patched: "d9daabcbc95e43cb33604d7aaa3eaff4ec2532487d0d324b8c54a1272db1c988", sites: &[
+        StringSite { offset: 5970, old: 38, replacement: b"http://127.0.0.1:9/" },
+        StringSite { offset: 556, old: 58, replacement: b"http://0@127.0.0.1:9/0" },
+    ] },
+    ArchiveMember { name: "remotefilecache/__init__.pyj", slot: 2678, stock: "92674a2607fa88c1b62c8cc0cca825a2527478fa699938e15b2938fe117cf3f7", patched: "028ccda6aa49c127574873b3c95c4e7112129c4082e3868426f42606f5d0e093", sites: &[
+        StringSite { offset: 2851, old: 38, replacement: b"http://127.0.0.1:9/" },
+        StringSite { offset: 2663, old: 33, replacement: b"http://127.0.0.1:9/" },
+    ] },
+    ArchiveMember { name: "monolithipify/__init__.pyj", slot: 578, stock: "a4e002b1cc14e9f8c25112fd54f6c179b53edf62166b10790a61aebede5446ee", patched: "78822afe9d3671411343b33624aa81fbb44fc5997293700352b8ee9dcedc08b6", sites: &[
+        StringSite { offset: 128, old: 21, replacement: b"http://0.0.0.0:9/" },
+    ] },
+    ArchiveMember { name: "charactercreator/client/characterCreationMetrics.pyj", slot: 3056, stock: "47c3ae4d7cf7ef2e104db5ae59fb35a89846e6c78c6857c6877d54c19d418c3d", patched: "e603d95f5f4e430ac3b41715d98675ae79aeaf065c4a5ac7ba768fa80810c3eb", sites: &[
+        StringSite { offset: 7819, old: 40, replacement: b"http://127.0.0.1:9/" },
+    ] },
+    ArchiveMember { name: "eve/client/script/ui/services/bugReporting.pyj", slot: 21882, stock: "f88558eb61fd21d956cf04a620f823e4af2f28987dfe94a0059fb75aa6758946", patched: "44d539980f597c035c5bc6382943a07c4ff5f8d6ce877d685c7b4dc0ec818dae", sites: &[
+        StringSite { offset: 2080, old: 36, replacement: b"http://127.0.0.1:9/v1" },
+    ] },
+    ArchiveMember { name: "victoriametrics/metrics_reporter.pyj", slot: 1844, stock: "1c5f7c70d488c6f274ae707192df41790439cd2842db917d62bd847f25a384a1", patched: "a380e9229749a231b473aeccaa01561b77df5d34e4e3d67efe3f54d24afd6149", sites: &[
+        StringSite { offset: 281, old: 52, replacement: b"http://127.0.0.1:9/?" },
+    ] },
+    ArchiveMember { name: "publicGateway/grpc/connectionConfig.pyj", slot: 993, stock: "6d47517388dec2e72a5833a6a3173f2478cf271293a6d049cd2d24ba72d8ae77", patched: "b6a18b7346638358c5d2313844df5b1d2962a5baf1f3b368a4a65f9786e2efa2", sites: &[
+        StringSite { offset: 1374, old: 11, replacement: b"gateway.invalid" },
+        StringSite { offset: 975, old: 11, replacement: b"gateway.invalid" },
+    ] },
+];
+
+fn trim(mut b:&[u8])->&[u8]{
+    while b.first().is_some_and(u8::is_ascii_whitespace){b=&b[1..];}
+    while b.last().is_some_and(u8::is_ascii_whitespace){b=&b[..b.len()-1];}
+    b
+}
+fn ini_transform(data:&[u8])->Result<Vec<u8>,String>{
+    let mut out=Vec::with_capacity(data.len());
+    let mut main=false;
+    let mut hits=0;
+    for line in data.split_inclusive(|&b|b==b'\n'){
+        let lf=line.ends_with(b"\n");
+        let body=if lf {line.strip_suffix(b"\n").unwrap().strip_suffix(b"\r").unwrap_or(&line[..line.len()-1])}else{line};
+        let clean=trim(body);
+        if clean.starts_with(b"[") && clean.ends_with(b"]"){
+            main=trim(&clean[1..clean.len()-1]).eq_ignore_ascii_case(b"main");
+            out.extend_from_slice(body);
+        }else if main && body.splitn(2,|&b|b==b'=').next().is_some_and(|k|trim(k).eq_ignore_ascii_case(b"cryptoPack")) && body.contains(&b'='){
+            hits+=1;out.extend_from_slice(b"cryptoPack = Placebo");
+        }else{out.extend_from_slice(body);}
+        if lf{out.push(b'\n');}
+    }
+    if hits!=1{return Err("INI main.cryptoPack must occur once".into());}
+    Ok(out)
+}
+fn patch_raw(raw:&mut Vec<u8>,sites:&[StringSite])->Result<(),String>{
+    let mut prior=raw.len();
+    for s in sites{
+        let head=s.offset.checked_add(5).ok_or("Marshal header overflow")?;
+        let end=head.checked_add(s.old).ok_or("Marshal string overflow")?;
+        if end>prior || end>raw.len() || !matches!(raw.get(s.offset),Some(b's'|b't')) ||
+            u32::from_le_bytes(raw[s.offset+1..head].try_into().unwrap()) as usize!=s.old{
+            return Err("Pinned marshal string mismatch".into());
+        }
+        raw.splice(head..end,s.replacement.iter().copied());
+        raw[s.offset+1..head].copy_from_slice(&(s.replacement.len() as u32).to_le_bytes());
+        prior=s.offset;
+    }
+    Ok(())
+}
+fn archive_transform(data:&mut [u8])->Result<(),String>{
+    use super::client_verify::{le16,le32,span,crc32};
+    // Exact stock hash checked before interpreting the directory.
+    let end=data.windows(4).rposition(|w|w==b"PK\x05\x06").ok_or("Missing archive end")?;
+    let count=le16(data,end+10)?;
+    let mut cd=le32(data,end+16)?;
+    let cd_end=cd.checked_add(le32(data,end+12)?).ok_or("Directory overflow")?;
+    if cd_end>end || end+22!=data.len(){return Err("Invalid archive end".into());}
+    let mut records=std::collections::BTreeMap::new();
+    for _ in 0..count{
+        if span(data,cd,4)?!=b"PK\x01\x02"{return Err("Invalid central header".into());}
+        let nl=le16(data,cd+28)?;
+        let name=span(data,cd+46,nl)?;
+        for m in ARCHIVE_MEMBERS {
+            if name==m.name.as_bytes() && records.insert(m.name,cd).is_some(){return Err("Duplicate archive member".into());}
+        }
+        cd=cd.checked_add(46+nl+le16(data,cd+30)?+le16(data,cd+32)?).ok_or("Directory offset overflow")?;
+        if cd>cd_end{return Err("Truncated central record".into());}
+    }
+    if cd!=cd_end{return Err("Directory length mismatch".into());}
+    for m in ARCHIVE_MEMBERS{
+        let cd=*records.get(m.name).ok_or("Pinned member missing")?;
+        let lo=le32(data,cd+42)?;
+        if span(data,lo,4)?!=b"PK\x03\x04" || le16(data,lo+6)?!=0 || le16(data,lo+8)?!=0 || le16(data,cd+8)?!=0 || le16(data,cd+10)?!=0{return Err("Unsupported archive header".into());}
+        let nl=le16(data,lo+26)?;
+        if span(data,lo+30,nl)?!=m.name.as_bytes(){return Err("Local member mismatch".into());}
+        let body=lo.checked_add(30+nl+le16(data,lo+28)?).ok_or("Member offset overflow")?;
+        let cs=le32(data,cd+20)?;
+        if cs!=m.slot || le32(data,cd+24)?!=cs || le32(data,lo+18)?!=cs || le32(data,lo+22)?!=cs{return Err("Pinned member slot mismatch".into());}
+        let compressed=span(data,body,cs)?;
+        let crc=crc32(compressed) as usize;
+        if le32(data,cd+16)?!=crc || le32(data,lo+14)?!=crc{return Err("Member CRC mismatch".into());}
+        let mut raw=eve_inflate::inflate_zlib_capped(compressed,16*1024*1024).map_err(|_|"Invalid stock compressed member")?;
+        if sha(&raw)!=m.stock{return Err("Stock member hash mismatch".into());}
+        patch_raw(&mut raw,m.sites)?;
+        if sha(&raw)!=m.patched{return Err("Patched member hash mismatch".into());}
+        let packed=eve_inflate::deflate_zlib(&raw);
+        if packed.len()>m.slot{return Err(format!("Native compressor cannot fit pinned member {}; no files written",m.name));}
+        if eve_inflate::inflate_zlib_capped(&packed,16*1024*1024).map_err(|_|"Native compression roundtrip failed")?!=raw{return Err("Native compression roundtrip mismatch".into());}
+        data[body..body+cs].fill(0);
+        data[body..body+packed.len()].copy_from_slice(&packed);
+        let crc=crc32(&packed).to_le_bytes();
+        let size=(packed.len() as u32).to_le_bytes();
+        for base in [lo+14,cd+16]{
+            data[base..base+4].copy_from_slice(&crc);
+            data[base+4..base+8].copy_from_slice(&size);
+            data[base+8..base+12].copy_from_slice(&size);
+        }
+    }
+    Ok(())
+}
+fn read_bounded(root:&Path,client:&Path,rel:&str,max:usize)->Result<Vec<u8>,String>{
+    verify_manifest(root,client)?;
+    let mut data=Vec::new();
+    std::fs::File::open(rel_path(client,rel)?).map_err(|e|e.to_string())?.take(max as u64+1).read_to_end(&mut data).map_err(|e|e.to_string())?;
+    if data.len()>max{return Err("Pinned input exceeds bound".into());}
+    Ok(data)
+}
+fn generate_extra(root:&Path,client:&Path,rel:&str)->Result<(Vec<u8>,bool),String>{
+    match rel{
+        "start.ini"=>{
+            let data=read_bounded(root,client,rel,65536)?;
+            let hash=sha(&data);
+            if hash==INI_PATCHED{return Ok((data,false));}
+            if hash!=INI_STOCK{return Err("Stock INI hash mismatch".into());}
+            let data=ini_transform(&data)?;
+            if sha(&data)!=INI_PATCHED{return Err("Prepared INI hash mismatch".into());}
+            Ok((data,true))
+        }
+        "code.ccp"=>{
+            let mut data=read_bounded(root,client,rel,ARCHIVE_SIZE)?;
+            if data.len()!=ARCHIVE_SIZE{return Err("Pinned archive size mismatch".into());}
+            if sha(&data)!=ARCHIVE_STOCK{
+                if super::client_verify::canonical_bytes(&data)?==ARCHIVE_PATCHED{return Ok((data,false));}
+                return Err("Stock archive hash mismatch".into());
+            }
+            archive_transform(&mut data)?;
+            if super::client_verify::canonical_bytes(&data)?!=ARCHIVE_PATCHED{return Err("Prepared canonical archive hash mismatch".into());}
+            Ok((data,true))
+        }
+        _=>Err("Unsupported pinned file".into()),
+    }
+}
+
 pub(super) fn plan(root:&Path,client:&Path)->Result<(),String>{
     // At most one pinned file buffer alive at a time.
     for pin in PINS {
         let (_,changed)=generate(root,client,pin)?;
         println!("{}: {}",pin.rel,if changed {"native output matches pinned patched hash"} else {"already prepared"});
     }
-    println!("Binary patch generation verified in memory; no files written. Archive, INI, preferences and registry are not included.");
+    for rel in ["start.ini","code.ccp"]{
+        let (_,changed)=generate_extra(root,client,rel)?;
+        println!("{rel}: {}",if changed {"native generation verified"}else{"already prepared"});
+    }
+    println!("Native file generation verified in memory; no files written. Preferences and registry are not included.");
     Ok(())
 }
 pub(super) fn output(root:&Path,client:&Path,rel:&str)->Result<(),String>{
-    let pin=PINS.iter().find(|p|p.rel==rel).ok_or("Unsupported pinned binary")?;
-    let (data,_)=generate(root,client,pin)?;
+    let (data,_)=if let Some(pin)=PINS.iter().find(|p|p.rel==rel){generate(root,client,pin)?}else{generate_extra(root,client,rel)?};
     std::io::stdout().lock().write_all(&data).map_err(|e|e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ini_and_marshal_transform() {
+        assert_eq!(ini_transform(b"[main]\r\ncryptoPack=Other\r\n[other]\r\ncryptoPack=Keep\n").unwrap(),b"[main]\ncryptoPack = Placebo\n[other]\ncryptoPack=Keep\n");
+        assert!(ini_transform(b"[main]\ncryptoPack=a\ncryptoPack=b\n").is_err());
+        let mut raw=b"s\x03\0\0\0abc".to_vec();
+        patch_raw(&mut raw,&[StringSite{offset:0,old:3,replacement:b"xy"}]).unwrap();
+        assert_eq!(raw,b"s\x02\0\0\0xy");
+        assert!(patch_raw(&mut raw,&[StringSite{offset:0,old:3,replacement:b"x"}]).is_err());
+    }
     #[test]
     fn exact_hash_and_window_gate() {
         let mut data=*b"abcdef";
