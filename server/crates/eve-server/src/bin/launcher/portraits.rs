@@ -36,7 +36,7 @@ fn number(value: &str, max: usize, leading_zero: bool) -> Option<u64> {
     value.parse().ok()
 }
 
-fn parse_name(path: &Path) -> Option<Key> {
+pub(super) fn parse_name(path: &Path) -> Option<Key> {
     let name = path.file_name()?.to_str()?;
     let (stem, ext) = name.rsplit_once('.')?;
     let fmt = match ext.to_ascii_lowercase().as_str() {

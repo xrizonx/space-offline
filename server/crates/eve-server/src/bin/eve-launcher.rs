@@ -313,6 +313,9 @@ fn run() -> Result<(), String> {
             return portrait_http::fixture(Path::new(root), Path::new(bundle), Path::new(world));
         }
     }
+    if let [cmd, root] = args.as_slice() {
+        if cmd == "portrait-worker" { return portrait_http::serve_pipe(Path::new(root)); }
+    }
     if args.first().is_some_and(|arg| arg == "shutdown-next") { return session::run(&args[1..]); }
     if let Some(result) = preferences::run(&args) { return result; }
     if let Some(result) = windows_control::run(&args) { return result; }
@@ -335,6 +338,7 @@ fn run() -> Result<(), String> {
         println!("log-tail PATH LIMIT");
         println!("shutdown-next CLIENT BOTS BOTS_STOPPING SERVER SERVER_STOPPING PORTRAITS");
         println!("portrait-http-fixture ROOT BUNDLE STOPPED_WORLD (HTTP request on stdin)");
+        println!("portrait-worker ROOT (private framed index and requests on stdin)");
         return Ok(());
     }
     let output = encode(&plan(&args)?)?;

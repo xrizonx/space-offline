@@ -201,6 +201,75 @@ def native_http_fixture(binary):
     print("PASS: native portrait HTTP GET/HEAD, player fallback, missing image and method refusal")
 
 
+def persistent_portrait_fixture(binary):
+    import http.client
+    with tempfile.TemporaryDirectory(prefix="persistent portrait ") as tmp:
+        folder = Path(tmp)
+        jpg = b"\xff\xd8\xffsynthetic\xff\xd9"
+        png = b"\x89PNG\r\n\x1a\nsyntheticIEND\xaeB\x60\x82"
+        (folder / "3020089_128.jpg").write_bytes(jpg)
+        (folder / "90000001.png").write_bytes(png)
+        library = launcher.portraits.Library(folder, {3020089}, {90000001})
+        def wait_active(service):
+            deadline = time.monotonic() + 10
+            while service.mode == "Native HTTP engine starting" and service.alive() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if service.mode != "Native HTTP engine active":
+                raise ValueError("Persistent native portrait worker did not initialize")
+            return service.engine.process
+        service = launcher.portraits.PortraitService(library, 0, native_binary=binary)
+        try:
+            process = wait_active(service)
+            try:
+                other = launcher.portraits.PortraitService(library, service.port)
+            except OSError:
+                pass
+            else:
+                other.stop()
+                other.thread.join(7)
+                raise ValueError("Native portrait adapter lost exclusive port")
+            def request(method, path, expected, body=None):
+                conn = http.client.HTTPConnection("127.0.0.1", service.port, timeout=12)
+                try:
+                    conn.request(method, path)
+                    response = conn.getresponse()
+                    data = response.read()
+                    if response.status != expected or (body is not None and data != body):
+                        raise ValueError("Persistent portrait response mismatch")
+                    return response.getheader("Content-Length")
+                finally:
+                    conn.close()
+            request("GET", "/Character/3020089_128.jpg", 200, jpg)
+            request("GET", "/characters/90000001/portrait?size=256", 200, png)
+            if request("HEAD", "/Character/3020089_128.jpg", 200, b"") != str(len(jpg)):
+                raise ValueError("Native HEAD length mismatch")
+            request("GET", "/Character/9999999_128.jpg", 404)
+            if service.engine.process is not process or process.poll() is not None:
+                raise ValueError("Native worker was not reused")
+            (folder / "3020089_128.jpg").write_bytes(b"invalid")
+            request("GET", "/Character/3020089_128.jpg", 404)
+            (folder / "3020089_128.jpg").write_bytes(jpg)
+            process.kill()
+            process.wait(timeout=5)
+            request("GET", "/Character/3020089_128.jpg", 200, jpg)
+            if "fallback" not in service.mode:
+                raise ValueError("Native worker failure not reported")
+        finally:
+            service.stop()
+            service.thread.join(25)
+        if service.alive() or service.failure is not None:
+            raise ValueError("Portrait service failed to shut down")
+        service = launcher.portraits.PortraitService(library, 0, native_binary=binary)
+        try:
+            process = wait_active(service)
+        finally:
+            service.stop()
+            service.thread.join(25)
+        if service.alive() or service.failure is not None or process.poll() != 0:
+            raise ValueError("Native portrait EOF shutdown failed")
+    print("PASS: persistent Rust portrait HTTP, exclusive port, reuse, mutation, fallback and EOF shutdown")
+
+
 def shutdown_fixture(binary):
     for state, expected in [
         ((1, 1, 0, 1, 0, 1), "close-client"),
@@ -250,6 +319,7 @@ def main():
     listener_fixture(binary)
     client_runtime_fixture(binary)
     native_http_fixture(binary)
+    persistent_portrait_fixture(binary)
     shutdown_fixture(binary)
     if sys.platform == "win32":
         subprocess.run([sys.executable, "-I", str(launcher.ROOT / "tools/windows/launcher.py"), "--ui-smoke"],

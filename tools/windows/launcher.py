@@ -957,6 +957,8 @@ def main(*, ui_smoke=False):
     portrait_enabled = tk.BooleanVar(value=saved_portrait_enabled)
     portrait_status = tk.StringVar(value="Portraits: not checked; native client image binding is experimental.")
     portrait_service = None
+    portrait_runtime_report = ""
+    shown_portrait_mode = None
     diagnostic_dir = None
     status = tk.StringVar(value="First run: select your offline client, then choose Setup & start server.")
     state_text = tk.StringVar(value="Server: stopped | Client: closed")
@@ -1043,7 +1045,7 @@ def main(*, ui_smoke=False):
     native_check.grid(sticky="w")
     native_supervisor_check = ttk.Checkbutton(runtime_page, text="Experimental Rust process supervisor (server and bots)", variable=native_supervisor_enabled)
     native_supervisor_check.grid(sticky="w")
-    native_portraits_check = ttk.Checkbutton(runtime_page, text="Experimental Rust portrait index (read-only, legacy HTTP listener)", variable=native_portraits_enabled)
+    native_portraits_check = ttk.Checkbutton(runtime_page, text="Experimental Rust portrait index & HTTP engine (exclusive local socket)", variable=native_portraits_enabled)
     native_portraits_check.grid(sticky="w")
     native_controls_check = ttk.Checkbutton(runtime_page, text="Experimental Rust settings and Windows verification", variable=native_controls_enabled)
     native_controls_check.grid(sticky="w")
@@ -1146,6 +1148,7 @@ def main(*, ui_smoke=False):
     def start_done(options):
         nonlocal server, stopfile, ready, started, stopping, next_probe, active_dev, active_signup, control, live_log, server_log, listener_fault
         nonlocal diagnostic_dir, portrait_service, active_native_core, active_native_supervisor, active_native_controls
+        nonlocal portrait_runtime_report, shown_portrait_mode
         requested_dev, requested_signup, selected_control, selected_diagnostics, portrait_result = options
         ports = (PORT, 5222, 8443, ADMIN_PORT) if selected_control is not None else (PORT, 5222, 8443)
         if any(reachable(port) for port in ports):
@@ -1175,8 +1178,11 @@ def main(*, ui_smoke=False):
         portrait_status.set(report)
         if library is not None:
             try:
-                portrait_service = portraits.PortraitService(library, PORTRAIT_PORT)
-                portrait_status.set("Running at 127.0.0.1:8091 | " + report)
+                binary = BIN / "eve-launcher.exe" if native_portraits_enabled.get() else None
+                portrait_service = portraits.PortraitService(library, PORTRAIT_PORT, native_binary=binary)
+                portrait_runtime_report = report
+                shown_portrait_mode = None
+                portrait_status.set("Starting local portrait service | " + report)
             except (OSError, ValueError, RuntimeError) as exc:
                 portrait_status.set("Portrait service not started: " + str(exc) + " (game server unaffected)")
         listener_fault = False
@@ -1590,6 +1596,10 @@ def main(*, ui_smoke=False):
 
     def refresh():
         nonlocal server, client, bot, bot_stopfile, bot_stopping, ready, busy, stopping, stopfile, next_probe, next_listener_check, shown_log, shown_log_signature, portrait_service
+        nonlocal shown_portrait_mode
+        if portrait_service is not None and not portrait_service.stopping.is_set() and portrait_service.mode != shown_portrait_mode:
+            shown_portrait_mode = portrait_service.mode
+            portrait_status.set("127.0.0.1:8091 | " + shown_portrait_mode + " | " + portrait_runtime_report)
         if portrait_service is not None and not portrait_service.alive():
             failure = portrait_service.failure
             portrait_service = None

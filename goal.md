@@ -349,3 +349,10 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 - [x] Source: dark GUI End session action uses existing owned process callbacks, waits for user to close client normally, stops/waits for bots, saves/stops server, releases portraits, and refuses new starts during the sequence. Cancel only cancels future steps (not requested stops). Native policy is compared with legacy reference in background on state changes, mismatch pauses and allows manual controls; stale result refused. Retain all earlier controls and fail-closed listener checks. No force-stop or automatic world reset. Ordered GUI-requested stop is not whole-session crash recovery.
 - [x] Source: exhaustive 64-state Python/Rust policy comparison unit fixture, mismatch rejection, updated package smoke and dark GUI inventory for new control. Build/runtime acceptance pending; no live test requested until full migration.
 - [ ] Native GUI renderer, exclusive native HTTP transport, standalone integrated supervisor, client preparation and full acceptance remain open.
+
+### L4.3 persistent native portrait HTTP engine
+
+- [x] Verified Build 51 (47501859911): success; validated preview artifact 15925153260. Build 50 cancelled. Windows port 5063de7 remains shared baseline.
+- [x] Source: persistent Rust portrait response worker behind existing exclusive loopback socket. Reuses selected-world index once, validates keys and relative paths, bounded request/response frames, rechecks images per request, EOF shutdown, timeout and failure fallback before writing response. GUI shows engine status. No per-image process or scan; no world writes or credentials.
+- [x] Source: package fixture for real HTTP NPC/player GET, HEAD, missing ID, mutation, exclusive port, worker reuse, failure fallback and EOF. Rust frame bounds test. CI pending; no in-game rendering or benchmark claim.
+- [ ] Fully native exclusive socket, standalone integrated runtime, native GUI renderer and client preparation migration. Preserve current Python fallback until qualified. Consolidated acceptance deferred.

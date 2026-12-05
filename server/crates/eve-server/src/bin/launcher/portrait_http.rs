@@ -116,6 +116,84 @@ pub(super) fn handle(index: &Index, request: &[u8], output: &mut impl Write) -> 
     error(output, "404 Not Found", head)
 }
 
+// One private framed index per session; subsequent requests cannot add paths.
+const MAX_INDEX: usize = 32 * 1024 * 1024;
+const MAX_REPLY: usize = MAX_IMAGE as usize + 1024;
+
+fn frame(input: &mut impl Read, max: usize) -> Result<Option<Vec<u8>>, String> {
+    let mut prefix = [0_u8; 4];
+    if input.read(&mut prefix[..1]).map_err(|e| e.to_string())? == 0 {
+        return Ok(None);
+    }
+    input.read_exact(&mut prefix[1..]).map_err(|_| "Incomplete portrait frame length")?;
+    let n = u32::from_le_bytes(prefix) as usize;
+    if n == 0 || n > max { return Err("Portrait frame exceeds limit".into()); }
+    let mut data = vec![0_u8; n];
+    input.read_exact(&mut data).map_err(|_| "Incomplete portrait frame")?;
+    Ok(Some(data))
+}
+
+fn reply(output: &mut impl Write, data: &[u8]) -> Result<(), String> {
+    if data.is_empty() || data.len() > MAX_REPLY { return Err("Invalid portrait reply length".into()); }
+    output.write_all(&(data.len() as u32).to_le_bytes())
+        .and_then(|_| output.write_all(data))
+        .and_then(|_| output.flush()).map_err(|e| e.to_string())
+}
+
+fn supplied_index(root: &Path, data: &[u8]) -> Result<Index, String> {
+    use std::path::Component;
+    let root = std::path::absolute(root).map_err(|e| e.to_string())?;
+    super::unlinked(&root)?;
+    if !root.is_dir() { return Err("Portrait root is not a directory".into()); }
+    let text = std::str::from_utf8(data).map_err(|_| "Invalid portrait index encoding")?;
+    let text = text.strip_suffix('\0').ok_or("Incomplete portrait index")?;
+    let mut fields = text.split('\0');
+    if fields.next() != Some("portrait-worker-1") { return Err("Unknown portrait worker protocol".into()); }
+    let mut index = Index::default();
+    while let Some(raw_id) = fields.next() {
+        let raw_size = fields.next().ok_or("Incomplete image key")?;
+        let fmt = match fields.next() {
+            Some("jpg") => "jpg", Some("png") => "png",
+            _ => return Err("Invalid image format".into()),
+        };
+        let rel = fields.next().ok_or("Missing image path")?;
+        let id = decimal(raw_id, 19, true).ok_or("Invalid image ID")?;
+        let size = decimal(raw_size, 4, false).ok_or("Invalid image size")? as u16;
+        if size != 0 && !SIZES.contains(&size) { return Err("Unsupported image size".into()); }
+        let size = (size != 0).then_some(size);
+        let relative = Path::new(rel);
+        if rel.is_empty() || rel.contains(':') ||
+            relative.components().any(|c| !matches!(c, Component::Normal(_))) {
+            return Err("Invalid relative portrait path".into());
+        }
+        let path = root.join(relative);
+        let key = (id, size, fmt);
+        if super::portrait_index::parse_name(&path) != Some(key) {
+            return Err("Portrait path does not match image key".into());
+        }
+        if index.images.len() >= 200_000 || index.images.insert(key, path).is_some() {
+            return Err("Duplicate or oversized portrait index".into());
+        }
+    }
+    if index.images.is_empty() { return Err("Empty portrait index".into()); }
+    Ok(index)
+}
+
+pub(super) fn serve_pipe(root: &Path) -> Result<(), String> {
+    let mut input = std::io::stdin().lock();
+    let mut output = std::io::stdout().lock();
+    let data = frame(&mut input, MAX_INDEX)?.ok_or("Missing portrait index")?;
+    let index = supplied_index(root, &data)?;
+    drop(data);
+    reply(&mut output, b"READY portrait-worker-1")?;
+    while let Some(request) = frame(&mut input, MAX_REQUEST)? {
+        let mut response = Vec::new();
+        handle(&index, &request, &mut response).map_err(|e| e.to_string())?;
+        reply(&mut output, &response)?;
+    }
+    Ok(())
+}
+
 // One-shot, transport-free command for package smoke tests and a future
 // exclusive adapter. Never opens an HTTP port or receives a credential.
 pub(super) fn fixture(root: &Path, bundle: &Path, world: &Path) -> Result<(), String> {
@@ -129,6 +207,13 @@ pub(super) fn fixture(root: &Path, bundle: &Path, world: &Path) -> Result<(), St
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn frame_limits_and_truncation() {
+        assert_eq!(frame(&mut &b""[..], 8).unwrap(), None);
+        assert!(frame(&mut &b"\x09\x00\x00\x00"[..], 8).is_err());
+        assert!(frame(&mut &b"\x03\x00\x00\x00ab"[..], 8).is_err());
+        assert_eq!(frame(&mut &b"\x03\x00\x00\x00abc"[..], 8).unwrap(), Some(b"abc".to_vec()));
+    }
     #[test]
     fn routes_are_numeric_and_bounded() {
         assert_eq!(route("/Character/3020089_128.JPEG"), Some(Route { id: 3020089, size: 128, format: Some("jpg") }));

@@ -184,7 +184,113 @@ def resolve_request(library, raw):
     return None
 
 
-def handler(library):
+class NativePortraitEngine:
+    """Persistent read-only Rust worker behind the existing exclusive socket."""
+    MAX_INDEX = 32 * 1024 * 1024
+    MAX_REPLY = MAX_BYTES + 1024
+
+    def __init__(self, library, binary):
+        self.library = library
+        self.binary = Path(binary)
+        self.process = None
+        self.mode = "Native HTTP engine starting"
+
+    def _read_exact(self, length):
+        data = self.process.stdout.read(length)
+        if len(data) != length:
+            raise ValueError("Native portrait response pipe closed")
+        return data
+
+    def _exchange(self, payload, *, timeout=8):
+        process = self.process
+        if process is None or process.poll() is not None:
+            raise ValueError("Native portrait worker unavailable")
+        if not payload or len(payload) > self.MAX_INDEX:
+            raise ValueError("Native portrait frame exceeds limit")
+        # Watchdog may stop only the owned, read-only worker, never the game.
+        def expired():
+            try:
+                process.kill()
+            except OSError:
+                pass
+        watchdog = threading.Timer(timeout, expired)
+        watchdog.daemon = True
+        watchdog.start()
+        try:
+            process.stdin.write(len(payload).to_bytes(4, "little"))
+            process.stdin.write(payload)
+            process.stdin.flush()
+            length = int.from_bytes(self._read_exact(4), "little")
+            if not 1 <= length <= self.MAX_REPLY:
+                raise ValueError("Native portrait reply exceeds limit")
+            return self._read_exact(length)
+        finally:
+            watchdog.cancel()
+            watchdog.join()
+
+    def start(self):
+        import subprocess
+        try:
+            if linked(self.binary) or not self.binary.is_file():
+                raise ValueError("Native portrait executable unavailable")
+            fields = bytearray(b"portrait-worker-1\0")
+            for (aid, size, fmt), path in self.library.index.items():
+                rel = str(path.relative_to(self.library.root))
+                record = "\0".join((str(aid), str(size or 0), fmt, rel)).encode("utf-8") + b"\0"
+                if len(fields) + len(record) > self.MAX_INDEX:
+                    raise ValueError("Native portrait index exceeds limit")
+                fields.extend(record)
+            self.process = subprocess.Popen([str(self.binary), "portrait-worker", str(self.library.root)],
+                                            cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                            stderr=subprocess.DEVNULL,
+                                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if self._exchange(fields, timeout=20) != b"READY portrait-worker-1":
+                raise ValueError("Native portrait handshake refused")
+            self.mode = "Native HTTP engine active"
+        except (OSError, ValueError, subprocess.SubprocessError):
+            self.fallback()
+
+    def response(self, method, target):
+        if self.mode != "Native HTTP engine active":
+            return None
+        try:
+            if (method not in ("GET", "HEAD") or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in target)
+                    or len(target) > 4096):
+                return None
+            request = f"{method} {target} HTTP/1.1\r\n\r\n".encode("utf-8")
+            response = self._exchange(request)
+            if not response.startswith((b"HTTP/1.1 200 ", b"HTTP/1.1 404 ", b"HTTP/1.1 400 ",
+                                        b"HTTP/1.1 431 ", b"HTTP/1.1 405 ")) or b"\r\n\r\n" not in response:
+                raise ValueError("Invalid native HTTP response")
+            return response
+        except (OSError, ValueError):
+            self.fallback()
+            return None
+
+    def fallback(self):
+        self.close()
+        self.mode = "Native HTTP engine unavailable; legacy fallback"
+
+    def close(self):
+        import subprocess
+        process = self.process
+        self.process = None
+        if process is None:
+            return
+        try:
+            process.stdin.close()
+        except OSError:
+            pass
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=3)
+        finally:
+            process.stdout.close()
+
+
+def handler(library, engine=None):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass  # no request-level console spam
@@ -193,6 +299,15 @@ def handler(library):
         def do_HEAD(self):
             self.answer(False)
         def answer(self, body):
+            if engine is not None:
+                response = engine.response("GET" if body else "HEAD", self.path)
+                if response is not None:
+                    self.close_connection = True
+                    try:
+                        self.wfile.write(response)
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+                        pass
+                    return
             result = resolve_request(library, self.path)
             if result is None:
                 self.send_error(404)
@@ -226,11 +341,12 @@ class LocalHTTPServer(HTTPServer):
 
 
 class PortraitService:
-    """Launcher-owned service, no subprocess and no writes to the collection."""
-    def __init__(self, library, port=8091):
+    """Launcher-owned exclusive socket with optional read-only Rust engine."""
+    def __init__(self, library, port=8091, *, native_binary=None):
         if not library.index:
             raise ValueError("No usable matched portraits")
-        self.server = LocalHTTPServer(("127.0.0.1", port), handler(library))
+        self.engine = NativePortraitEngine(library, native_binary) if native_binary is not None else None
+        self.server = LocalHTTPServer(("127.0.0.1", port), handler(library, self.engine))
         self.server.timeout = 0.25
         self.port = self.server.server_port
         self.stopping = threading.Event()
@@ -244,14 +360,25 @@ class PortraitService:
             self.server.server_close()
             raise
 
+    @property
+    def mode(self):
+        return self.engine.mode if self.engine is not None else "Legacy HTTP engine"
+
     def _run(self):
         try:
+            if self.engine is not None:
+                self.engine.start()
             while not self.stopping.is_set():
                 self.server.handle_request()
         except Exception as exc:
             self.failure = str(exc)
         finally:
             self.server.server_close()
+            if self.engine is not None:
+                try:
+                    self.engine.close()
+                except Exception as exc:
+                    self.failure = "Portrait worker cleanup failed: " + str(exc)
 
     def stop(self):
         self.stopping.set()
