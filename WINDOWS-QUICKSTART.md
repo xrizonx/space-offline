@@ -138,3 +138,5 @@ Native verification now uses the Rust readiness command. If the integrated contr
 Native verification now includes read-only Rust content bundle integrity checks before server startup. Client source provenance and client preparation continue using the established tools. Native integrity failure blocks startup.
 
 Native verification also validates selected-client source provenance before starting the server and before play, including archive fingerprint, unpacked bytecode and resource index. The exact client patch verification and maintenance tools remain unchanged.
+
+Native verification now checks prepared client files, original backups, canonical archive contents and resource file sizes. Existing client preference and CACHEFOLDER checks remain mandatory; preparation/repair/restore tools are unchanged.

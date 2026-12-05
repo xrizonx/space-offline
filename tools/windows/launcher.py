@@ -905,12 +905,20 @@ def verify_bundle(*, allow_preparing=False):
         raise ValueError("Content manifest verification failed; re-extract and run --check.")
 
 
-def prepare_launch(path):
+def prepare_launch(path, *, native=False):
     client = client_copy(path)
     patcher = [sys.executable, "-I", str(ROOT / "tools/eve_patch.py")]
     flags = ["--client", str(client), "--server", HOST]
     # Read-only. Applying or reverting the patch is always the operator's job.
-    verify = subprocess.run(patcher + ["verify"] + flags, cwd=ROOT,
+    if native:
+        try:
+            native_command("client-verify", ROOT, client, timeout=300)
+        except subprocess.CalledProcessError as exc:
+            reason = (exc.stderr or b"").decode("utf-8", errors="replace").strip()
+            raise ValueError("Native client file/cache verification refused: " + (reason[-400:] or "check client preparation")) from None
+        except (OSError, subprocess.SubprocessError):
+            raise ValueError("Native client verification unavailable or timed out.") from None
+    verify = subprocess.run(patcher + ["verify-launch-settings" if native else "verify"] + flags, cwd=ROOT,
                             capture_output=True, text=True, encoding="utf-8",
                             errors="replace", creationflags=subprocess.CREATE_NO_WINDOW)
     if verify.returncode:
@@ -927,7 +935,7 @@ def prepare_launch(path):
 
 def verified_launch(path, server_pid=None, *, native=False):
     """Read-only client verification and local listener ownership checks."""
-    client, block = prepare_launch(path)
+    client, block = prepare_launch(path, native=True) if native else prepare_launch(path)
     if native:
         verify_native_bundle(client=client, full=False)
     else:

@@ -463,6 +463,59 @@ def client_provenance_fixture(binary):
     print("PASS: native selected-client provenance, archive SHA-256, bytecode MD5, resource index and path refusal")
 
 
+def canonical_archive_fixture(binary):
+    import hashlib
+    import io
+    import struct
+    import zipfile
+    import zlib
+    raw = b"synthetic member only\n" * 100
+    name = "example.pyj"
+    raw_hash = hashlib.sha256(raw).hexdigest()
+    slot = 4096
+    with tempfile.TemporaryDirectory(prefix="native canonical archive ") as tmp:
+        path = Path(tmp) / "fixture.ccp"
+        def build(level):
+            compressed = zlib.compress(raw, level)
+            stream = io.BytesIO()
+            with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_STORED) as archive:
+                archive.writestr(name, compressed + b"\0" * (slot-len(compressed)))
+            data = bytearray(stream.getvalue())
+            cd = data.index(b"PK\x01\x02")
+            body = 30 + len(name)
+            crc = zlib.crc32(compressed)
+            struct.pack_into("<III", data, 14, crc, len(compressed), len(compressed))
+            struct.pack_into("<III", data, cd+16, crc, len(compressed), len(compressed))
+            canonical = bytearray(data)
+            canonical[14:26] = b"\0"*12
+            canonical[cd+16:cd+28] = b"\0"*12
+            canonical[body:body+slot] = b"\0"*slot
+            expected = hashlib.sha256(canonical + bytes.fromhex(raw_hash)).hexdigest()
+            return data, expected, body, len(compressed)
+        expected = None
+        for level in (1, 9):
+            data, checksum, body, length = build(level)
+            if expected is not None and expected != checksum:
+                raise ValueError("Synthetic canonical fixture differs by compression level")
+            expected = checksum
+            path.write_bytes(data)
+            launcher.native_command("archive-fixture", path, name, slot, raw_hash, expected, binary=binary)
+            for offset in (body, body+length, 14, 10):
+                mutated = bytearray(data)
+                mutated[offset] ^= 1
+                path.write_bytes(mutated)
+                result = subprocess.run([str(binary), "archive-fixture", str(path), name, str(slot), raw_hash, expected],
+                                        capture_output=True, timeout=10)
+                if result.returncode == 0:
+                    raise ValueError("Native canonical archive accepted mutation")
+        # Production pins must never accept stock, unknown, missing or synthetic files.
+        result = subprocess.run([str(binary), "client-verify", str(launcher.ROOT), str(Path(tmp))],
+                                capture_output=True, timeout=10)
+        if result.returncode == 0:
+            raise ValueError("Native client verifier accepted unpinned folder")
+    print("PASS: canonical archive compression parity, CRC/padding/header/hash refusal and pinned-client gate")
+
+
 def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
     stop = launcher.ROOT / "var/windows/marker with spaces.stop"
@@ -501,6 +554,7 @@ def main():
     shutdown_fixture(binary)
     bundle_integrity_fixture(binary)
     client_provenance_fixture(binary)
+    canonical_archive_fixture(binary)
     if sys.platform == "win32":
         subprocess.run([sys.executable, "-I", str(launcher.ROOT / "tools/windows/launcher.py"), "--ui-smoke"],
                        cwd=launcher.ROOT, check=True, timeout=30)

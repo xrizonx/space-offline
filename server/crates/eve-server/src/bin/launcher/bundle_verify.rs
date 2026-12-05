@@ -14,7 +14,7 @@ const READERS: [&str;9] = ["fsd","dogma","pyd_schema","loctable","celestials","a
 fn hex(s: &str, n: usize) -> bool {
     s.len()==n && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
-fn rel_path(root: &Path, rel: &str) -> Result<PathBuf,String> {
+pub(super) fn rel_path(root: &Path, rel: &str) -> Result<PathBuf,String> {
     if rel.is_empty() || rel.contains(['\\', ':']) || rel.split('/').any(|part|
         part.is_empty() || part=="." || part==".." || part.ends_with([' ', '.']) ||
         part.chars().any(|c| c.is_control())) {
@@ -28,7 +28,7 @@ fn rel_path(root: &Path, rel: &str) -> Result<PathBuf,String> {
 fn open(root: &Path, rel: &str) -> Result<File,String> {
     File::open(rel_path(root,rel)?).map_err(|e|e.to_string())
 }
-fn digest(root: &Path, rel: &str) -> Result<String,String> {
+pub(super) fn digest(root: &Path, rel: &str) -> Result<String,String> {
     let mut h=Sha256::new(); h.reader(open(root,rel)?).map_err(|e|e.to_string())?;
     Ok(h.finish())
 }

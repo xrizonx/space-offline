@@ -12,6 +12,14 @@ SPEC.loader.exec_module(launcher)
 
 
 class LauncherTests(unittest.TestCase):
+    def test_native_client_verify_refuses_before_settings(self):
+        with mock.patch.object(launcher, "client_copy", return_value=Path("fixture")), \
+                mock.patch.object(launcher, "native_command", side_effect=OSError("missing verifier")), \
+                mock.patch.object(launcher.subprocess, "run") as legacy:
+            with self.assertRaisesRegex(ValueError, "Native client verification"):
+                launcher.prepare_launch("fixture", native=True)
+            legacy.assert_not_called()
+
     def test_native_provenance_command_selection(self):
         with mock.patch.object(launcher, "native_command") as command:
             launcher.verify_native_bundle(client=Path("fixture"))

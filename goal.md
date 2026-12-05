@@ -382,3 +382,9 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 - [x] Source: independent hashlib fixture verifies both startup and prelaunch modes, archive/bytecode mutations, missing provenance/cache, duplicate index and traversal. CI pending.
 - [x] Restore branch-scoped cancel-in-progress at owner request. New cumulative run should supersede active and queued earlier revisions; verify actual run status rather than claiming direct cancel. Completed build 51 retained, Windows port baseline unchanged.
 - [ ] Native GUI toolkit and exclusive socket, exact canonical client patch/prefs verifier and setup/extraction integration, parity/benchmarks and final acceptance remain open. No new crates or unsafe code. Do not claim full completion.
+
+### L5.3 native prepared-client files and canonical archive verification
+
+- [x] Source: pinned compiled client manifest, exact SHA-256 verification of five non-archive prepared targets and every original backup, canonical code.ccp verification using existing eve-inflate (bounded zlib, local/central header checks, CRC, zero slot padding, raw hashes, canonical range hashing). Native full resource index file-size verification. Native launch path uses these read-only gates and existing separate prefs/CACHEFOLDER checks; no patching or restore changed. Legacy full verifier remains available. No new dependencies or unsafe code.
+- [x] Source: synthetic zlib compression-level canonical parity, corruption refusal and native-gate failure test. CI pending. Keep latest-only branch concurrency per owner; build 56 running at start, cumulative update supersedes it. Windows port baseline unchanged.
+- [ ] Native prefs/CACHEFOLDER verification, prepare/repair/restore, content extraction integration, native GUI and exclusive socket adapter, benchmark and final acceptance remain open. Native GUI/Windows API dependency must be explicitly owner-approved and audited per AGENTS.md. No 100% claim.

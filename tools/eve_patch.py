@@ -1405,7 +1405,21 @@ def cmd_launch_env(c):
     return 0
 
 
+def verify_launch_settings(c):
+    """Read-only settings checks for native launcher file verification.
+    Not a standalone client verification; the native file/cache gate is separate.
+    """
+    ok, lines = check_prefs(c)
+    for line in lines:
+        print(line)
+    cache_ok, lines = cachefolder_check(c.client)
+    for line in lines:
+        print(line)
+    return 0 if ok and cache_ok is True else 1
+
+
 COMMANDS = {
+    "verify-launch-settings": verify_launch_settings,
     "status": cmd_status,
     "verify": do_verify,
     "plan": cmd_plan,
