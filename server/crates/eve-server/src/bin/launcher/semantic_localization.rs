@@ -174,7 +174,7 @@ fn messages(g:&Graph,root:usize)->Result<BTreeMap<u32,usize>,String>{
     }
     Ok(out)
 }
-fn escape(s:&str)->String{
+pub(super) fn escape(s:&str)->String{
     let mut out=String::with_capacity(s.len());
     for c in s.chars(){match c{'\\'=>out.push_str("\\\\"),'\t'=>out.push_str("\\t"),'\r'=>out.push_str("\\r"),'\n'=>out.push_str("\\n"),c if c.is_control()=>out.push_str(&format!("\\u{:04x}",u32::from(c))),c=>out.push(c)}}
     out
@@ -199,6 +199,26 @@ fn load(client:&Path)->Result<(Vec<u8>,String),String>{
     File::open(rel_path(&resources,&rel)?).map_err(|_|"Localization resource unavailable")?.take(size+1).read_to_end(&mut raw).map_err(|_|"Localization resource read failed")?;
     if raw.len() as u64!=size||!super::md5::digest(raw.as_slice()).map_err(|_|"Localization source hash failed")?.eq_ignore_ascii_case(&md5){return Err("Localization size/MD5 mismatch".into());}
     Ok((raw,md5))
+}
+/// Resolve only requested message IDs from the verified local English corpus.
+/// The graph and source bytes are dropped before returning. Escaping is
+/// applied by the caller's TSV writer; raw substitution tokens remain inert.
+pub(super) fn selected_messages(client:&Path,wanted:&std::collections::BTreeSet<u32>)->Result<(BTreeMap<u32,String>,String,usize),String>{
+    let (raw,md5)=load(client)?;
+    let size=raw.len();
+    let (g,root)=parse(&raw)?;drop(raw);
+    let rows=messages(&g,root)?;
+    let mut selected=BTreeMap::new();
+    let mut total=0usize;
+    for id in wanted{
+        if let Some(&node)=rows.get(id){
+            let Node::Text(s)=&g.nodes[node]else{return Err(err());};
+            total=total.checked_add(s.len()).ok_or_else(err)?;
+            if total>64*1024*1024{return Err("Selected localization text limit".into());}
+            selected.insert(*id,s.clone());
+        }
+    }
+    Ok((selected,md5,size))
 }
 fn stage_paths(root:&Path,id:&str)->Result<(PathBuf,PathBuf),String>{
     if id.len()!=32||!id.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err("Invalid localization stage ID".into());}

@@ -399,6 +399,9 @@ fn run() -> Result<(), String> {
         if cmd == "semantic-dogma" {
             return semantic_dogma::run(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
         }
+        if cmd == "semantic-localized" {
+            return semantic_taxonomy::run_localized(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
+        }
         if cmd == "semantic-taxonomy" {
             return semantic_taxonomy::run(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
         }

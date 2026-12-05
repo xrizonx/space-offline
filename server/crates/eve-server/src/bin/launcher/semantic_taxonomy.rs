@@ -137,6 +137,12 @@ fn output(path:&Path,header:&str,rows:&[Row])->Result<(),String>{
     file.get_ref().sync_all().map_err(|e|e.to_string())
 }
 pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
+    run_impl(root,client,id,false)
+}
+pub(super) fn run_localized(root:&Path,client:&Path,id:&str)->Result<(),String>{
+    run_impl(root,client,id,true)
+}
+fn run_impl(root:&Path,client:&Path,id:&str,localized:bool)->Result<(),String>{
     if id.len()!=32||!id.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err("Invalid taxonomy stage ID".into());}
     super::client_verify::verify_manifest(root,client)?;
     super::client_maintenance::closed_ports()?;
@@ -148,28 +154,59 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
     let group_ids:BTreeSet<_>=groups.iter().map(|r|r.id).collect();
     if groups.iter().any(|r|r.parent.is_none_or(|c|!category_ids.contains(&c))){return Err("Group category cross-reference mismatch".into());}
     if types.iter().any(|r|r.parent.is_none_or(|g|!group_ids.contains(&g))){return Err("Type group cross-reference mismatch".into());}
+    let names=if localized{
+        let wanted=groups.iter().chain(&categories).chain(&types).filter_map(|r|(r.name_id!=0).then_some(r.name_id)).collect::<BTreeSet<_>>();
+        Some(super::semantic_localization::selected_messages(client,&wanted)?)
+    }else{None};
     unlinked(root)?;
     let out=root.join("out");
     match fs::create_dir(&out){Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{},Err(e)=>return Err(e.to_string())}
     unlinked(&out)?;
-    let stage=out.join(format!("semantic-taxonomy-{id}"));
+    let name=if localized{format!("semantic-localized-{id}")}else{format!("semantic-taxonomy-{id}")};
+    let final_dir=out.join(&name);
+    let stage=out.join(format!("{name}.pending"));
+    fresh(&final_dir)?;
     fresh(&stage)?;
     fs::create_dir(&stage).map_err(|e|e.to_string())?;
     output(&stage.join("groups.tsv"),"group_id\tcategory_id\tname_message_id",&groups)?;
     output(&stage.join("categories.tsv"),"category_id\tname_message_id",&categories)?;
     output(&stage.join("types.tsv"),"type_id\tgroup_id\tname_message_id\tpublished\tvolume\tcapacity\tmass\tportion_size",&types)?;
-    // Recheck resource index and bytes before issuing completion receipt is
-    // not necessary for read-only staging; bind receipt to exact input pins
-    // and exact output hashes. Full parity and source revalidation are later gates.
+    let name_counts=if let Some((map,_,_))=&names{
+        Some(write_names(&stage,&categories,&groups,&types,map)?)
+    }else{None};
+    // Record exact input pins and output digests. This is a preview only;
+    // the existing runtime bundle is untouched.
     let mut receipt=OpenOptions::new().write(true).create_new(true).open(stage.join("COMPLETE")).map_err(|e|e.to_string())?;
-    writeln!(receipt,"taxonomy-2\nbuild\t3720952").map_err(|e|e.to_string())?;
+    writeln!(receipt,"{}\nbuild\t3720952",if localized{"taxonomy-localized-1"}else{"taxonomy-2"}).map_err(|e|e.to_string())?;
     for (name,md5,rows) in [("groups.tsv",group_md5,groups.len()),("categories.tsv",category_md5,categories.len()),("types.tsv",type_md5,types.len())]{
         let sha=super::bundle_verify::digest(&stage,name)?;
         writeln!(receipt,"file\t{name}\t{rows}\t{sha}\t{md5}").map_err(|e|e.to_string())?;
     }
-    receipt.sync_all().map_err(|e|e.to_string())?;
-    println!("Native taxonomy staging verified: {} groups, {} categories, {} types. out/semantic-taxonomy-{id}; not a server-ready bundle.",groups.len(),categories.len(),types.len());
+    if let (Some((_,md5,size)),Some((resolved,missing)))=(&names,name_counts){
+        writeln!(receipt,"localization\t{size}\t{md5}\nfile\tnames.tsv\t{}\t{}\t{md5}\nresolved\t{resolved}\nmissing\t{missing}",
+            resolved+missing,super::bundle_verify::digest(&stage,"names.tsv")?).map_err(|e|e.to_string())?;
+    }
+    receipt.sync_all().map_err(|e|e.to_string())?;drop(receipt);
+    fresh(&final_dir)?;fs::rename(&stage,&final_dir).map_err(|e|e.to_string())?;
+    println!("Native taxonomy staging verified: {} groups, {} categories, {} types. out/{name}; not a server-ready bundle.",groups.len(),categories.len(),types.len());
+    if let Some((resolved,missing))=name_counts{println!("English taxonomy names: {resolved} resolved, {missing} missing or empty. No invented fallback names.");}
     Ok(())
+}
+fn write_names(stage:&Path,categories:&[Row],groups:&[Row],types:&[Row],names:&BTreeMap<u32,String>)->Result<(usize,usize),String>{
+    let path=stage.join("names.tsv");fresh(&path)?;
+    let mut out=std::io::BufWriter::new(OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|e.to_string())?);
+    writeln!(out,"#kind\tid\tmessage_id\tstatus\tname").map_err(|e|e.to_string())?;
+    let mut resolved=0usize;let mut missing=0usize;let mut bytes=0usize;
+    for (kind,rows) in [("category",categories),("group",groups),("type",types)]{
+        for row in rows{
+            let text=names.get(&row.name_id).filter(|s|!s.is_empty()&&row.name_id!=0);
+            let (state,name)=if let Some(s)=text{resolved+=1;("resolved",super::semantic_localization::escape(s))}else{missing+=1;("missing",String::new())};
+            bytes=bytes.checked_add(name.len()+80).ok_or("Localized taxonomy output overflow")?;
+            if bytes>128*1024*1024{return Err("Localized taxonomy output limit".into());}
+            writeln!(out,"{kind}\t{}\t{}\t{state}\t{name}",row.id,row.name_id).map_err(|e|e.to_string())?;
+        }
+    }
+    out.flush().and_then(|_|out.get_ref().sync_all()).map_err(|e|e.to_string())?;Ok((resolved,missing))
 }
 #[cfg(test)]
 mod tests{
@@ -202,6 +239,17 @@ mod tests{
             }
         }
         raw
+    }
+    #[test]fn localized_join_reports_missing_and_escapes(){
+        let stage=std::env::temp_dir().join(format!("so-semantic-name-test-{}",std::process::id()));
+        fs::create_dir(&stage).unwrap();
+        let rows=vec![Row{id:100,parent:None,name_id:10,details:None},Row{id:101,parent:None,name_id:11,details:None}];
+        let names=BTreeMap::from([(10,"Synthetic\tname".into())]);
+        assert_eq!(write_names(&stage,&rows,&[],&[],&names).unwrap(),(1,1));
+        let text=fs::read_to_string(stage.join("names.tsv")).unwrap();
+        assert!(text.contains("category\t100\t10\tresolved\tSynthetic\\tname\n"));
+        assert!(text.contains("category\t101\t11\tmissing\t\n"));
+        fs::remove_file(stage.join("names.tsv")).unwrap();fs::remove_dir(stage).unwrap();
     }
     #[test]fn type_reader_respects_presence_and_rejects_nan(){
         let mut raw=synthetic(Kind::Type);
