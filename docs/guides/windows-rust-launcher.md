@@ -182,3 +182,5 @@ For repeatable CPU/RAM and process I/O sampling, use `powershell -NoProfile -Fil
 ## L7.14 maintenance safety
 
 During prepare or restore the local game ports must have no active listeners. The Windows maintenance gate now queries the OS listener table, not a short TCP connection timeout. If an active listener exists, save and stop the owning server normally. If the query cannot be confirmed, inspect Get-NetTCPConnection -State Listen and retry; never start the server or change firewall settings to satisfy a maintenance check. The change still requires Windows CI qualification.
+
+The L7.14 six-tab desktop uses a dark industrial palette, cyan primary actions, amber maintenance warnings, a compact original orbital icon and **IN RUST WE TRUST** branding. The right panel reports actual operation failures, not fabricated issue counts. The log wraps and normalizes Rust LF output to Windows CRLF. The icon asset is required in the package. Full semantic extraction and live acceptance remain separate.

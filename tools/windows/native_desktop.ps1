@@ -7,13 +7,23 @@ $root = $env:SPACE_OFFLINE_DESKTOP_ROOT
 $binary = $env:SPACE_OFFLINE_DESKTOP_BINARY
 $smoke = $env:SPACE_OFFLINE_DESKTOP_SMOKE -eq '1'
 if (-not [IO.Path]::IsPathRooted($root) -or -not [IO.File]::Exists($binary)) { throw 'Invalid desktop environment' }
-$bg = [Drawing.Color]::FromArgb(20,24,32)
-$panel = [Drawing.Color]::FromArgb(31,38,49)
-$fg = [Drawing.Color]::FromArgb(228,234,242)
+$bg = [Drawing.Color]::FromArgb(8,16,25)
+$panel = [Drawing.Color]::FromArgb(15,29,42)
+$fg = [Drawing.Color]::FromArgb(229,238,245)
+$cyan = [Drawing.Color]::FromArgb(69,209,235)
+$amber = [Drawing.Color]::FromArgb(245,166,76)
+$muted = [Drawing.Color]::FromArgb(162,185,203)
+$edge = [Drawing.Color]::FromArgb(47,78,98)
+$tile = [Drawing.Color]::FromArgb(24,43,57)
+$boldFont = New-Object Drawing.Font('Segoe UI Semibold',10)
+$tip = New-Object Windows.Forms.ToolTip
+$tip.AutoPopDelay = 10000
+$nl=[Environment]::NewLine
 $form = New-Object Windows.Forms.Form
-$form.Text = 'SPACE OFFLINE | Windows desktop preview'
-$form.Size = New-Object Drawing.Size(1120,800)
-$form.MinimumSize = New-Object Drawing.Size(960,690)
+$form.Text = 'SPACE OFFLINE // IN RUST WE TRUST | L7.14 preview'
+$form.Size = New-Object Drawing.Size(1320,870)
+$form.MinimumSize = New-Object Drawing.Size(1030,700)
+$form.AutoScaleMode = 'Dpi'
 $form.StartPosition = 'CenterScreen'
 $form.BackColor = $bg
 $form.ForeColor = $fg
@@ -23,31 +33,126 @@ $layout.Dock = 'Fill'
 $layout.Padding = New-Object Windows.Forms.Padding(16)
 $layout.ColumnCount = 1
 $layout.RowCount = 4
-$layout.RowStyles.Add((New-Object Windows.Forms.RowStyle('Absolute',52))) | Out-Null
-$layout.RowStyles.Add((New-Object Windows.Forms.RowStyle('Percent',62))) | Out-Null
-$layout.RowStyles.Add((New-Object Windows.Forms.RowStyle('Percent',38))) | Out-Null
-$layout.RowStyles.Add((New-Object Windows.Forms.RowStyle('Absolute',32))) | Out-Null
+$layout.RowStyles.Add((New-Object Windows.Forms.RowStyle('Absolute',82))) | Out-Null
+$layout.RowStyles.Add((New-Object Windows.Forms.RowStyle('Percent',76))) | Out-Null
+$layout.RowStyles.Add((New-Object Windows.Forms.RowStyle('Percent',24))) | Out-Null
+$layout.RowStyles.Add((New-Object Windows.Forms.RowStyle('Absolute',44))) | Out-Null
 $form.Controls.Add($layout)
-$header = New-Object Windows.Forms.Label
-$header.Text = 'SPACE OFFLINE  /  WINDOWS DESKTOP PREVIEW'
-$header.Font = New-Object Drawing.Font('Segoe UI',19,[Drawing.FontStyle]::Bold)
+$brandIcon = New-Object Drawing.Icon((Join-Path $root 'tools/windows/space-offline.ico'))
+$form.Icon = $brandIcon
+$brandBitmap = $brandIcon.ToBitmap()
+$header = New-Object Windows.Forms.Panel
 $header.Dock = 'Fill'
+$header.BackColor = $panel
+$header.Margin = New-Object Windows.Forms.Padding(0,0,0,10)
+$brand = New-Object Windows.Forms.PictureBox
+$brand.Image = $brandBitmap
+$brand.SizeMode = 'Zoom'
+$brand.Size = New-Object Drawing.Size(62,62)
+$brand.Location = New-Object Drawing.Point(9,5)
+$header.Controls.Add($brand)
+$word = New-Object Windows.Forms.Label
+$word.Text = 'SPACE OFFLINE'
+$word.ForeColor = $cyan
+$word.Font = New-Object Drawing.Font('Segoe UI Semibold',22)
+$word.AutoSize = $true
+$word.Location = New-Object Drawing.Point(82,3)
+$header.Controls.Add($word)
+$tagline = New-Object Windows.Forms.Label
+$tagline.Text = '///  IN RUST WE TRUST    |    L7.14  /  WINDOWS PREVIEW'
+$tagline.ForeColor = $amber
+$tagline.AutoSize = $true
+$tagline.Location = New-Object Drawing.Point(85,43)
+$header.Controls.Add($tagline)
 $layout.Controls.Add($header,0,0)
+$workspace = New-Object Windows.Forms.TableLayoutPanel
+$workspace.Dock = 'Fill'
+$workspace.ColumnCount=2
+$workspace.RowCount=1
+[void]$workspace.ColumnStyles.Add((New-Object Windows.Forms.ColumnStyle('Percent',69)))
+[void]$workspace.ColumnStyles.Add((New-Object Windows.Forms.ColumnStyle('Percent',31)))
+$layout.Controls.Add($workspace,0,1)
 $tabs = New-Object Windows.Forms.TabControl
 $tabs.Dock = 'Fill'
-$layout.Controls.Add($tabs,0,1)
+$tabs.DrawMode = 'OwnerDrawFixed'
+$tabs.SizeMode = 'Normal'
+$tabs.ItemSize = New-Object Drawing.Size(100,38)
+$tabs.Multiline = $true
+$tabs.Add_DrawItem({
+    param($sender,$eventArgs)
+    $selected = $eventArgs.Index -eq $sender.SelectedIndex
+    $fill = New-Object Drawing.SolidBrush($(if ($selected) { $tile } else { $bg }))
+    try { $eventArgs.Graphics.FillRectangle($fill,$eventArgs.Bounds) } finally { $fill.Dispose() }
+    $ink = if ($selected) { $cyan } else { $fg }
+    [Windows.Forms.TextRenderer]::DrawText($eventArgs.Graphics,$sender.TabPages[$eventArgs.Index].Text,$boldFont,$eventArgs.Bounds,$ink,([Windows.Forms.TextFormatFlags]::HorizontalCenter -bor [Windows.Forms.TextFormatFlags]::VerticalCenter))
+    if ($selected) {
+        $line = New-Object Drawing.Pen($cyan,3)
+        try { $eventArgs.Graphics.DrawLine($line,$eventArgs.Bounds.Left,($eventArgs.Bounds.Bottom-2),$eventArgs.Bounds.Right,($eventArgs.Bounds.Bottom-2)) } finally { $line.Dispose() }
+    }
+})
+$workspace.Controls.Add($tabs,0,0)
+$inspector = New-Object Windows.Forms.TableLayoutPanel
+$inspector.Dock='Fill'
+$inspector.ColumnCount=1
+$inspector.RowCount=5
+$inspector.Padding=New-Object Windows.Forms.Padding(12)
+$inspector.BackColor=$panel
+[void]$inspector.RowStyles.Add((New-Object Windows.Forms.RowStyle('Absolute',28)))
+[void]$inspector.RowStyles.Add((New-Object Windows.Forms.RowStyle('Absolute',58)))
+[void]$inspector.RowStyles.Add((New-Object Windows.Forms.RowStyle('Absolute',27)))
+[void]$inspector.RowStyles.Add((New-Object Windows.Forms.RowStyle('Percent',100)))
+[void]$inspector.RowStyles.Add((New-Object Windows.Forms.RowStyle('Absolute',42)))
+$workspace.Controls.Add($inspector,1,0)
+$contextHeader=New-Object Windows.Forms.Label
+$contextHeader.Text='LOCAL FLIGHT CONTROL'
+$contextHeader.ForeColor=$cyan
+$contextHeader.Font=$boldFont
+$contextHeader.Dock='Fill'
+$inspector.Controls.Add($contextHeader,0,0)
+$sessionIndicator=New-Object Windows.Forms.Label
+$sessionIndicator.Text='SERVER  /  STOPPED'+$nl+'Pinned client build 3720952'
+$sessionIndicator.Dock='Fill'
+$sessionIndicator.ForeColor=$muted
+$inspector.Controls.Add($sessionIndicator,0,1)
+$issueTitle=New-Object Windows.Forms.Label
+$issueTitle.Text='PREFLIGHT & RECOVERY'
+$issueTitle.Font=$boldFont
+$issueTitle.ForeColor=$cyan
+$issueTitle.Dock='Fill'
+$inspector.Controls.Add($issueTitle,0,2)
+$issueText=New-Object Windows.Forms.TextBox
+$issueText.Multiline=$true
+$issueText.ReadOnly=$true
+$issueText.ScrollBars='Vertical'
+$issueText.BackColor=$bg
+$issueText.ForeColor=$fg
+$issueText.BorderStyle='FixedSingle'
+$issueText.Dock='Fill'
+$issueText.Text='Select an action. Results and recovery guidance appear here.'+$nl+$nl+'L7.13 features retained: legacy restoration, protected paired snapshots, log retention, native taxonomy preview and runtime benchmark.'+$nl+$nl+'Full semantic extraction and live client qualification remain outstanding.'
+$inspector.Controls.Add($issueText,0,3)
+$inspectPorts=New-Object Windows.Forms.Button
+$inspectPorts.Text='Check maintenance ports'
+$inspectPorts.FlatStyle='Flat'
+$inspectPorts.BackColor=$tile
+$inspectPorts.ForeColor=$cyan
+$inspectPorts.Dock='Fill'
+$inspectPorts.Add_Click({ Try-UI { Queue-Run @((Job 'Check maintenance ports' @('maintenance-ports') 'ports')) } })
+$inspector.Controls.Add($inspectPorts,0,4)
 $log = New-Object Windows.Forms.TextBox
 $log.Multiline = $true
 $log.ReadOnly = $true
-$log.ScrollBars = 'Both'
-$log.WordWrap = $false
+$log.ScrollBars = 'Vertical'
+$log.WordWrap = $true
 $log.BackColor = $panel
 $log.ForeColor = $fg
 $log.Font = New-Object Drawing.Font('Consolas',10)
 $log.Dock = 'Fill'
 $layout.Controls.Add($log,0,2)
 $status = New-Object Windows.Forms.Label
-$status.Text = 'Idle - start local server, then log in. Patch writes remain in Prepare-Client.cmd.'
+$status.Text = 'READY  /  Select your offline client or start a verified local session.'
+$status.ForeColor = $muted
+$status.BackColor = $panel
+$status.Padding = New-Object Windows.Forms.Padding(10,5,10,0)
 $status.Dock = 'Fill'
 $layout.Controls.Add($status,0,3)
 $script:buttons = New-Object 'System.Collections.Generic.List[Windows.Forms.Button]'
@@ -78,12 +183,13 @@ $script:logSignature = ''
 function New-Page([string]$title) {
     $page = New-Object Windows.Forms.TabPage
     $page.Text = $title
+    $page.UseVisualStyleBackColor = $false
     $page.BackColor = $panel
     $page.ForeColor = $fg
     $flow = New-Object Windows.Forms.FlowLayoutPanel
     $flow.Dock = 'Fill'
-    $flow.FlowDirection = 'TopDown'
-    $flow.WrapContents = $false
+    $flow.FlowDirection = 'LeftToRight'
+    $flow.WrapContents = $true
     $flow.AutoScroll = $true
     $flow.Padding = New-Object Windows.Forms.Padding(14)
     $page.Controls.Add($flow)
@@ -101,10 +207,20 @@ function New-Button($parent,[string]$name,[string]$text,[scriptblock]$action) {
     $b = New-Object Windows.Forms.Button
     $b.Name = $name
     $b.Text = $text
-    $b.Size = New-Object Drawing.Size(300,36)
+    $b.Size = New-Object Drawing.Size(300,52)
     $b.FlatStyle = 'Flat'
-    $b.BackColor = $bg
+    $b.FlatAppearance.BorderColor = $edge
+    $b.FlatAppearance.MouseOverBackColor = [Drawing.Color]::FromArgb(30,64,80)
+    $b.FlatAppearance.MouseDownBackColor = [Drawing.Color]::FromArgb(22,82,100)
+    $b.BackColor = $tile
     $b.ForeColor = $fg
+    $b.Font = $boldFont
+    $b.TextAlign = 'MiddleLeft'
+    $b.Padding = New-Object Windows.Forms.Padding(12,0,8,0)
+    $b.Margin = New-Object Windows.Forms.Padding(3,4,6,4)
+    if ($name -match '^(startServer|login|prepareNative|verifyClient)$') { $b.ForeColor=$cyan; $b.FlatAppearance.BorderColor=$cyan }
+    elseif ($name -match '^(restore|despawn|archiveLog|retentionApply|stopServer)') { $b.ForeColor=$amber }
+    $tip.SetToolTip($b,$text)
     $b.Add_Click($action)
     $parent.Controls.Add($b)
     $script:buttons.Add($b)
@@ -137,11 +253,64 @@ function Quote-Arg([string]$value) {
 function Add-Log([string]$text) {
     if ($text.Length -gt 20000) { $text = $text.Substring(0,20000) + ' [output truncated]' }
     if ($log.TextLength -gt 50000) { $log.Clear() }
-    $log.AppendText($text + [Environment]::NewLine)
+    # WinForms expects CRLF; the native helpers use LF.
+    $normalized = $text -replace '\r?\n', [Environment]::NewLine
+    $log.AppendText($normalized.TrimEnd([char]13,[char]10) + $nl + $nl)
+}
+function Show-Recovery([string]$message,[string]$action) {
+    $issueTitle.Text='ACTION NEEDS ATTENTION'
+    $issueTitle.ForeColor=$amber
+    $status.ForeColor=$amber
+    $guidance = 'Review the diagnostic output. Preserve receipts, original backups and staging files. Earlier successful steps may already have changed files.'
+    if ($message -match '(?:port|Port) (\d+).*(?:occupied|in use|closed|free|listener)') {
+        $port=$Matches[1]
+        $issueTitle.Text="MAINTENANCE PORT $port"
+        $guidance='Maintenance needs all local game listeners stopped. Use Check maintenance ports to identify active ports. Save and stop the owning server normally, close the game client, then retry. Inspect Get-NetTCPConnection -State Listen for OwningProcess. Do not start the server or change firewall rules for maintenance.'
+    } elseif ($message -match 'maintenance ports|listener table query|Cannot query Windows maintenance') {
+        $issueTitle.Text='PORT STATUS UNKNOWN'
+        $guidance='Windows could not confirm that maintenance ports are free. Inspect Get-NetTCPConnection -State Listen. Leave the game and server stopped; retry after the query works.'
+    } elseif ($message -match 'receipt|changed externally|mixed native|legacy-owned') {
+        $issueTitle.Text='SETTINGS / RECOVERY CONFLICT'
+        $guidance='A recorded prior state or external change needs review. Keep all receipts. Do not overwrite unrelated preferences or the shared CACHEFOLDER. Retry only the matching recovery operation.'
+    } elseif ($message -match 'content|extractor|bundle') {
+        $issueTitle.Text='CONTENT VERIFICATION'
+        $guidance='The full extracted bundle must match the selected client and authored inputs. The taxonomy preview is not a complete content bundle. Use established content preparation when required.'
+    } elseif ($message -match 'hash|pinned|unknown .*state|stage|archive') {
+        $issueTitle.Text='FILE INTEGRITY / STAGING'
+        $guidance='A pinned file, backup or staging file needs verification. Run Plan client preparation and the dry run. Preserve original backups and unknown stages; do not replace or delete them blindly.'
+    } elseif ($message -match 'Select your separate|Invalid client|Missing client') {
+        $issueTitle.Text='SELECT OFFLINE CLIENT'
+        $guidance='In Play & server, browse to the separate tq-offline folder for build 3720952. Do not select the live Tranquility installation.'
+    }
+    $detail=if ($message.Length -gt 2400) { $message.Substring(0,2400)+' [truncated]' } else { $message }
+    $issueText.Text=($action+$nl+$nl+$detail+$nl+$nl+'RECOVERY'+$nl+$guidance) -replace '\r?\n',$nl
+    $status.Text='ACTION STOPPED  /  Remaining queued steps were skipped. Review recovery guidance.'
+}
+function Reflow-Page($flow) {
+    if ($flow.ClientSize.Width -lt 100) { return }
+    $width=[Math]::Max(180,$flow.ClientSize.Width-$flow.Padding.Horizontal-25)
+    $half=[Math]::Max(180,[int][Math]::Floor(($width-18)/2))
+    $flow.SuspendLayout()
+    try {
+        foreach ($control in $flow.Controls) {
+            if ($control -is [Windows.Forms.Button]) {
+                $control.Width=if ($width -ge 450) { $half } else { $width-10 }
+                $flow.SetFlowBreak($control,$false)
+            } else {
+                if ($control -is [Windows.Forms.Label]) { $control.MaximumSize=New-Object Drawing.Size(($width-10),0) }
+                elseif ($control -is [Windows.Forms.TextBox]) { $control.Width=$width-10 }
+                elseif ($control -is [Windows.Forms.FlowLayoutPanel]) { $control.Width=$width-10 }
+                elseif ($control -is [Windows.Forms.ComboBox]) { $control.Width=[Math]::Min($width-10,420) }
+                $flow.SetFlowBreak($control,$true)
+            }
+        }
+    } finally { $flow.ResumeLayout() }
 }
 function Set-Busy([bool]$busy) {
     $idle = -not $busy -and $null -eq $script:session -and -not $script:recovery
     foreach ($button in $script:buttons) { $button.Enabled = $idle }
+    $inspectPorts.Enabled = -not $busy -and $null -eq $script:session
+    $sessionIndicator.Text = if ($null -eq $script:session) { 'SERVER  /  STOPPED'+$nl+'Pinned client build 3720952' } elseif ($script:ready) { 'SERVER  /  VERIFIED'+$nl+"Owned PID $script:serverPid" } else { 'SERVER  /  STARTING OR STOPPING'+$nl+'Awaiting ownership verification' }
     $clientPath.ReadOnly = -not $idle
     $portraitPath.ReadOnly = -not $idle
     $logPath.ReadOnly = -not $idle
@@ -181,7 +350,7 @@ function Set-Busy([bool]$busy) {
 function Start-Next {
     if ($script:queue.Count -eq 0) {
         Set-Busy $false
-        if ($null -eq $script:session) { $status.Text = 'Completed - native commands returned success.' }
+        if ($null -eq $script:session) { $status.ForeColor=$cyan; $status.Text = 'COMPLETE  /  Selected native commands returned success.' }
         return
     }
     $script:current = $script:queue.Dequeue()
@@ -199,7 +368,8 @@ function Start-Next {
     $p.StartInfo = $info
     if (-not $p.Start()) { throw 'Native command could not start' }
     $script:active = @{Process=$p; Out=$p.StandardOutput.ReadToEndAsync(); Err=$p.StandardError.ReadToEndAsync(); Clock=[Diagnostics.Stopwatch]::StartNew()}
-    $status.Text = $script:current.Label + ' ...'
+    $status.ForeColor=$cyan
+    $status.Text = 'RUNNING  /  ' + $script:current.Label + ' ...'
 }
 function Queue-Run([object[]]$jobs) {
     if ($null -ne $script:active) { return }
@@ -212,7 +382,7 @@ function Queue-Run([object[]]$jobs) {
     } catch {
         $script:queue.Clear()
         Set-Busy $false
-        $status.Text = 'Operation refused.'
+        Show-Recovery $_.Exception.Message 'Unable to start operation'
         Add-Log $_.Exception.Message
     }
 }
@@ -229,7 +399,7 @@ function Browse-Folder($target) {
     finally { $dialog.Dispose() }
 }
 function Try-UI([scriptblock]$action) {
-    try { & $action } catch { $status.Text = 'Operation refused.'; Add-Log $_.Exception.Message }
+    try { & $action } catch { Show-Recovery $_.Exception.Message 'Action unavailable'; Add-Log $_.Exception.Message }
 }
 $play = New-Page 'Play & server'
 New-Label $play 'Select your separate pinned 3720952 offline client.'
@@ -275,7 +445,7 @@ $accountBox.Enabled = $false
 $passwordBox.Enabled = $false
 New-Label $play 'Production and developer modes are isolated. Open Bots & admin for controls.'
 $setup = New-Page 'Client setup'
-New-Label $setup 'Read-only Plan and Verify use the existing pinned Rust gates.'
+New-Label $setup 'CLIENT PREPARATION  /  Plan and verify before making changes. Close all local game processes for maintenance.'
 New-Button $setup 'prepareNative' 'Prepare / resume pinned files (native)' { Try-UI {
     $c=Selected-Client
     if ([Windows.Forms.MessageBox]::Show('Close all clients and servers first. Prepare only the separate tq-offline copy? Verified original backups are retained. Interrupted valid stages can be resumed. Native preferences will be prepared too. The next prompt asks separately for current-user cache registry consent. Semantic content still requires an existing verified bundle.','Confirm native preparation','YesNo','Warning') -eq 'Yes') {
@@ -859,13 +1029,21 @@ $timer.Add_Tick({
     } catch { $code = 1; Add-Log $_.Exception.Message }
     $a.Process.Dispose()
     $script:active = $null
+    if ($code -ne 0 -and $script:current.Kind -notin @('ready','ownership','portrait-health','portrait-preview')) {
+        $failureDetail=if ($err) { $err } elseif ($out) { $out } else { "Native helper exited with code $code." }
+        Show-Recovery $failureDetail $script:current.Label
+    } elseif ($code -eq 0 -and $script:current.Kind -eq 'ports') {
+        $issueTitle.Text='MAINTENANCE PORTS FREE'
+        $issueTitle.ForeColor=$cyan
+        $issueText.Text='No listeners found on the required local maintenance ports. Close all clients and keep the server stopped before applying or restoring files.'
+    }
     if ($script:current.Kind -eq 'ready' -or $script:current.Kind -eq 'dashboard' -or $script:current.Kind -eq 'ownership' -or $script:current.Kind -eq 'admin-action' -or $script:current.Kind -in @('portrait-health','portrait-preview')) {
         $script:queue.Clear()
         Set-Busy $false
     } elseif ($code -ne 0) {
         $script:queue.Clear()
         Set-Busy $false
-        $status.Text = "Native command refused (exit $code); subsequent checks were not run."
+        $status.Text = "ACTION STOPPED (exit $code) / Remaining checks skipped. Review recovery guidance."
         if ($script:current.Argv[0] -eq 'client-apply-files') { Add-Log 'Recovery: preserve original backups and staging files. Retry native preparation only with all clients and servers stopped; unknown bytes require inspection.' }
         elseif ($script:current.Argv[0] -like 'client-prefs-*') { Add-Log 'Recovery: retain native and legacy receipts. Do not overwrite external settings changes. Use the same native action to resume valid stages.' }
         elseif ($script:current.Argv[0] -like 'client-cache-*') { Add-Log 'Cache recovery: keep the original receipt. Close all clients and retry the same operation. Legacy receipts or external registry changes require inspection.' }
@@ -887,6 +1065,15 @@ $form.Add_FormClosing({
         $status.Text = 'A native operation is active. Close after it completes.'
     }
 })
+foreach ($page in $tabs.TabPages) {
+    $flow=$page.Controls[0]
+    $flow.Add_SizeChanged({ param($sender,$eventArgs) Reflow-Page $sender })
+}
+$tabs.Add_SelectedIndexChanged({
+    if ($tabs.SelectedTab -and $tabs.SelectedTab.Controls.Count) { Reflow-Page $tabs.SelectedTab.Controls[0] }
+})
+$form.PerformLayout()
+foreach ($page in $tabs.TabPages) { Reflow-Page $page.Controls[0] }
 try {
     if ($smoke) {
         if ($tabs.TabPages.Count -ne 6 -or $script:buttons.Count -ne 51) { throw 'Desktop control inventory mismatch' }
@@ -895,7 +1082,10 @@ try {
         if (@($adminButtons + $botActionButtons + @($restartGroup) | Where-Object Enabled).Count -ne 0) { throw 'Admin actions enabled before ownership' }
         if (-not $log.ReadOnly -or $null -ne $script:active) { throw 'Unexpected desktop startup state' }
         if ((Quote-Arg '') -ne '""' -or (Quote-Arg 'a b') -ne '"a b"' -or (Quote-Arg 'C:\a\') -ne '"C:\a\\"') { throw 'Desktop argv encoding mismatch' }
-        [Console]::WriteLine('PASS: Windows desktop renderer controls and argv policy')
+        if ($null -eq $form.Icon -or $tagline.Text -notmatch 'IN RUST WE TRUST' -or -not $log.WordWrap -or -not $issueText.ReadOnly) { throw 'Desktop theme or diagnostics missing' }
+        Show-Recovery 'Cannot confirm local port 26000 is closed' 'Synthetic maintenance check'
+        if ($issueTitle.Text -ne 'MAINTENANCE PORT 26000' -or $issueText.Text -notmatch 'keep|stopped|stop') { throw 'Maintenance guidance classification failed' }
+        [Console]::WriteLine('PASS: Windows desktop renderer controls and argv policy; branding and diagnostics verified')
     } else {
         # Load remembered paths once; the timer stops completely while idle.
         $form.Add_Shown({ Queue-Run @((Job 'Read client preference' @('prefs-read',$root,'client') 'client'),(Job 'Read portrait preference' @('prefs-read',$root,'portrait') 'portrait')) })
@@ -905,4 +1095,8 @@ try {
     $timer.Stop()
     $timer.Dispose()
     $form.Dispose()
+    $brandBitmap.Dispose()
+    $brandIcon.Dispose()
+    $tip.Dispose()
+    $boldFont.Dispose()
 }

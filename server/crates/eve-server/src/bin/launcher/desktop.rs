@@ -8,6 +8,9 @@ pub(super) fn run(root: &Path, smoke: bool) -> Result<(), String> {
     let script = super::under(&root, "tools/windows/native_desktop.ps1");
     super::unlinked(&script)?;
     if !script.is_file() { return Err("Desktop renderer unavailable".into()); }
+    let icon=super::under(&root,"tools/windows/space-offline.ico");
+    super::unlinked(&icon)?;
+    if !icon.is_file(){return Err("Launcher branding asset unavailable; extract the complete package".into());}
     let exe = std::env::current_exe().map_err(|_| "Launcher binary unavailable")?;
     super::unlinked(&exe)?;
     let system = std::env::var_os("SystemRoot").map(std::path::PathBuf::from)

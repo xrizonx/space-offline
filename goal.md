@@ -533,3 +533,5 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 ### L7.14 — maintenance diagnostics and industrial desktop
 
 - [x] Source: Windows maintenance checks use the OS TCP listener table rather than 400ms loopback connection attempts. Check all bound addresses for the four fixed ports, fail closed on uncertain results, report occupied ports. No firewall changes or process killing. Synthetic status classification test added; Windows qualification pending.
+
+- [x] Source: industrial six-tab WinForms redesign, responsive two-column actions, approved orbital emblem cropped into a compact ICO, tagline, contextual recovery panel, wrapped CRLF logs and operation feedback. Existing handlers/mode gates retained. No browser runtime or animation. Windows CI and DPI/live usability qualification pending.
