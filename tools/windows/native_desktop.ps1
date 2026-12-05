@@ -467,8 +467,8 @@ New-Button $setup 'restoreCache' 'Restore native / legacy cache registry' { Try-
 } }
 New-Button $setup 'semanticTaxonomy' 'Extract native taxonomy preview' { Try-UI {
     $c=Selected-Client
-    if ([Windows.Forms.MessageBox]::Show('Read only the pinned group and category resources into a separate local out directory? Close all game processes first. This does not replace the existing full content bundle.','Native semantic extraction preview','YesNo','Information') -eq 'Yes') {
-        Queue-Run @((Job 'Native group/category semantic extraction' @('semantic-taxonomy',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
+    if ([Windows.Forms.MessageBox]::Show('Read only the pinned group, category and type resources into a separate local out directory? Close all game processes first. This does not replace the existing full content bundle.','Native semantic extraction preview','YesNo','Information') -eq 'Yes') {
+        Queue-Run @((Job 'Native group/category/type semantic extraction' @('semantic-taxonomy',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
     }
 } }
 New-Button $setup 'patchPlan' 'Generate and verify pinned files (dry run)' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Native binary generation check' @('client-patch-plan',$root,$c))) } }

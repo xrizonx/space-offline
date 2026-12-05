@@ -1,11 +1,12 @@
 //! First bounded semantic cFSD reader. Layout facts from tools/fsd.py
-//! CFSD_COLUMNS (pinned groups and categories); no client code is executed.
+//! CFSD_COLUMNS (pinned groups, categories and types); no client code is executed.
 //! Outputs a separate operator-owned local staging directory, NOT a full
 //! runtime content bundle. No extracted rows in source, tests or stdout.
 use std::{collections::{BTreeMap,BTreeSet},fs::{self,File,OpenOptions},io::{BufRead,BufReader,Read,Write},path::Path};
 use super::{unlinked,fresh,bundle_verify::rel_path};
 const GROUPS:&str="res:/staticdata/groups.fsdbinary";
 const CATEGORIES:&str="res:/staticdata/categories.fsdbinary";
+const TYPES:&str="res:/staticdata/types.fsdbinary";
 const CAP:u64=32*1024*1024;
 const MAX_ROWS:usize=500_000;
 fn u32_at(data:&[u8],at:usize)->Result<u32,String>{
@@ -18,12 +19,32 @@ fn usize_at(data:&[u8],at:usize)->Result<usize,String>{
     usize::try_from(n).map_err(|_|"cFSD integer exceeds platform bound".into())
 }
 #[derive(Clone,Copy)]
-enum Kind{Group,Category}
+enum Kind{Group,Category,Type}
 impl Kind{
-    fn layout(self)->(usize,usize,usize){match self{Self::Group=>(32,8,12),Self::Category=>(40,16,20)}}
+    fn layout(self)->(usize,usize,usize){match self{Self::Group=>(32,8,12),Self::Category=>(40,16,20),Self::Type=>(152,128,132)}}
 }
-#[derive(Debug,PartialEq,Eq)]
-struct Row{id:u32,category:Option<u32>,name_id:u32}
+#[derive(Debug,PartialEq)]
+struct TypeFields{published:Option<bool>,volume:Option<f64>,capacity:Option<f64>,mass:Option<f64>,portion:Option<i64>}
+#[derive(Debug,PartialEq)]
+struct Row{id:u32,parent:Option<u32>,name_id:u32,details:Option<TypeFields>}
+fn optional_float(data:&[u8],row:usize,off:usize,pres:u32,bit:u32)->Result<Option<f64>,String>{
+    if pres&bit==0{return Ok(None);}
+    let start=row.checked_add(off).ok_or("Type field offset overflow")?;
+    let end=start.checked_add(8).ok_or("Type field offset overflow")?;
+    let value=f64::from_le_bytes(data.get(start..end).ok_or("Truncated type field")?.try_into().unwrap());
+    if !value.is_finite(){return Err("Non-finite pinned type scalar".into());}
+    Ok(Some(value))
+}
+fn type_fields(data:&[u8],row:usize)->Result<TypeFields,String>{
+    let pres=u32_at(data,row+148)?;
+    let published=if pres&0x8000!=0 {
+        match data.get(row+145){Some(0)=>Some(false),Some(1)=>Some(true),_=>return Err("Invalid type published value".into())}
+    }else{None};
+    let portion=if pres&0x4000!=0{
+        Some(i64::from_le_bytes(data.get(row+40..row+48).ok_or("Truncated type portion")?.try_into().unwrap()))
+    }else{None};
+    Ok(TypeFields{published,volume:optional_float(data,row,56,pres,0x800000)?,capacity:optional_float(data,row,16,pres,0x2)?,mass:optional_float(data,row,32,pres,0x800)?,portion})
+}
 fn parse(raw:&[u8],kind:Kind)->Result<Vec<Row>,String>{
     if raw.len() as u64>CAP||raw.len()<56{return Err("cFSD size outside bound".into());}
     let data=&raw[32..];
@@ -52,15 +73,18 @@ fn parse(raw:&[u8],kind:Kind)->Result<Vec<Row>,String>{
                 return Err("cFSD pinned stride or key invariant mismatch".into());
             }
             previous=Some(id);
-            let category=match kind{Kind::Group=>Some(u32_at(data,row+4)?),Kind::Category=>None};
-            out.push(Row{id,category,name_id:u32_at(data,row+name_at)?});
+            let parent=match kind{Kind::Group=>Some(u32_at(data,row+4)?),Kind::Category=>None,Kind::Type=>Some(u32_at(data,row+84)?)};
+            let details=if matches!(kind,Kind::Type){Some(type_fields(data,row)?)}else{None};
+            out.push(Row{id,parent,name_id:u32_at(data,row+name_at)?,details});
         }
     }
     if out.len()!=rows{return Err("cFSD row count mismatch".into());}
     out.sort_unstable_by_key(|r|r.id);
     Ok(out)
 }
-fn read_resources(client:&Path)->Result<(Vec<u8>,Vec<u8>),String>{
+// Parse each selected resource as it is encountered; do not retain all raw
+// tables in memory. Store the index pin alongside the decoded rows.
+fn read_resources(client:&Path)->Result<BTreeMap<String,(String,Vec<Row>)>,String>{
     let index=rel_path(client,"resfileindex.txt")?;
     let resources=client.parent().ok_or("Missing resource directory")?.join("ResFiles");
     unlinked(&resources)?;
@@ -75,7 +99,8 @@ fn read_resources(client:&Path)->Result<(Vec<u8>,Vec<u8>),String>{
         count+=1;
         if n>65536||count>5_000_000{return Err("Resource index exceeds bound".into());}
         let fields:Vec<_>=line.trim().split(',').collect();
-        if !fields.first().is_some_and(|s|matches!(*s,GROUPS|CATEGORIES)){continue;}
+        if !fields.first().is_some_and(|s|matches!(*s,GROUPS|CATEGORIES|TYPES)){continue;}
+        if found.contains_key(fields[0]){return Err("Duplicate taxonomy resource index entry".into());}
         if fields.len()!=5||fields[2].len()!=32||!fields[2].bytes().all(|b|b.is_ascii_hexdigit()){
             return Err("Invalid taxonomy resource index entry".into());
         }
@@ -87,16 +112,25 @@ fn read_resources(client:&Path)->Result<(Vec<u8>,Vec<u8>),String>{
         if bytes.len() as u64!=size||!super::md5::digest(bytes.as_slice()).map_err(|_|"Taxonomy resource digest failed")?.eq_ignore_ascii_case(fields[2]){
             return Err("Taxonomy resource size or MD5 mismatch".into());
         }
-        if found.insert(fields[0].to_owned(),bytes).is_some(){return Err("Duplicate taxonomy resource index entry".into());}
+        let kind=match fields[0]{GROUPS=>Kind::Group,CATEGORIES=>Kind::Category,TYPES=>Kind::Type,_=>unreachable!()};
+        let rows=parse(&bytes,kind)?;
+        found.insert(fields[0].to_owned(),(fields[2].to_ascii_lowercase(),rows));
     }
-    Ok((found.remove(GROUPS).ok_or("Groups resource missing")?,found.remove(CATEGORIES).ok_or("Categories resource missing")?))
+    if [GROUPS,CATEGORIES,TYPES].iter().any(|name|!found.contains_key(*name)){return Err("Required taxonomy resource missing".into());}
+    Ok(found)
 }
 fn output(path:&Path,header:&str,rows:&[Row])->Result<(),String>{
     fresh(path)?;
     let mut file=std::io::BufWriter::new(OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|e.to_string())?);
     writeln!(file,"#{header}").map_err(|e|e.to_string())?;
     for r in rows{
-        if let Some(category)=r.category{writeln!(file,"{}\t{}\t{}",r.id,category,r.name_id)}
+        if let Some(details)=&r.details{
+            let optional=|v:Option<f64>|v.map(|n|n.to_string()).unwrap_or_default();
+            writeln!(file,"{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",r.id,r.parent.ok_or("Missing type group")?,r.name_id,
+                details.published.map(|b|u8::from(b).to_string()).unwrap_or_default(),
+                optional(details.volume),optional(details.capacity),optional(details.mass),
+                details.portion.map(|n|n.to_string()).unwrap_or_default())
+        }else if let Some(parent)=r.parent{writeln!(file,"{}\t{}\t{}",r.id,parent,r.name_id)}
         else{writeln!(file,"{}\t{}",r.id,r.name_id)}.map_err(|e|e.to_string())?;
     }
     file.flush().map_err(|e|e.to_string())?;
@@ -106,11 +140,14 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
     if id.len()!=32||!id.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err("Invalid taxonomy stage ID".into());}
     super::client_verify::verify_manifest(root,client)?;
     super::client_maintenance::closed_ports()?;
-    let (groups_bytes,categories_bytes)=read_resources(client)?;
-    let groups=parse(&groups_bytes,Kind::Group)?;
-    let categories=parse(&categories_bytes,Kind::Category)?;
+    let mut parsed=read_resources(client)?;
+    let (group_md5,groups)=parsed.remove(GROUPS).ok_or("Groups resource missing")?;
+    let (category_md5,categories)=parsed.remove(CATEGORIES).ok_or("Categories resource missing")?;
+    let (type_md5,types)=parsed.remove(TYPES).ok_or("Types resource missing")?;
     let category_ids:BTreeSet<_>=categories.iter().map(|r|r.id).collect();
-    if groups.iter().any(|r|r.category.is_none_or(|c|!category_ids.contains(&c))){return Err("Group category cross-reference mismatch".into());}
+    let group_ids:BTreeSet<_>=groups.iter().map(|r|r.id).collect();
+    if groups.iter().any(|r|r.parent.is_none_or(|c|!category_ids.contains(&c))){return Err("Group category cross-reference mismatch".into());}
+    if types.iter().any(|r|r.parent.is_none_or(|g|!group_ids.contains(&g))){return Err("Type group cross-reference mismatch".into());}
     unlinked(root)?;
     let out=root.join("out");
     match fs::create_dir(&out){Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{},Err(e)=>return Err(e.to_string())}
@@ -120,9 +157,18 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
     fs::create_dir(&stage).map_err(|e|e.to_string())?;
     output(&stage.join("groups.tsv"),"group_id\tcategory_id\tname_message_id",&groups)?;
     output(&stage.join("categories.tsv"),"category_id\tname_message_id",&categories)?;
+    output(&stage.join("types.tsv"),"type_id\tgroup_id\tname_message_id\tpublished\tvolume\tcapacity\tmass\tportion_size",&types)?;
+    // Recheck resource index and bytes before issuing completion receipt is
+    // not necessary for read-only staging; bind receipt to exact input pins
+    // and exact output hashes. Full parity and source revalidation are later gates.
     let mut receipt=OpenOptions::new().write(true).create_new(true).open(stage.join("COMPLETE")).map_err(|e|e.to_string())?;
-    writeln!(receipt,"taxonomy-1\nbuild\t3720952\ngroups\t{}\ncategories\t{}",groups.len(),categories.len()).and_then(|_|receipt.sync_all()).map_err(|e|e.to_string())?;
-    println!("Native taxonomy staging verified: {} groups, {} categories. out/semantic-taxonomy-{id}; not a server-ready bundle.",groups.len(),categories.len());
+    writeln!(receipt,"taxonomy-2\nbuild\t3720952").map_err(|e|e.to_string())?;
+    for (name,md5,rows) in [("groups.tsv",group_md5,groups.len()),("categories.tsv",category_md5,categories.len()),("types.tsv",type_md5,types.len())]{
+        let sha=super::bundle_verify::digest(&stage,name)?;
+        writeln!(receipt,"file\t{name}\t{rows}\t{sha}\t{md5}").map_err(|e|e.to_string())?;
+    }
+    receipt.sync_all().map_err(|e|e.to_string())?;
+    println!("Native taxonomy staging verified: {} groups, {} categories, {} types. out/semantic-taxonomy-{id}; not a server-ready bundle.",groups.len(),categories.len(),types.len());
     Ok(())
 }
 #[cfg(test)]
@@ -145,11 +191,33 @@ mod tests{
         for (at,id) in [(offset,100u32),(next,101u32)]{
             put32(data,at,id);put32(data,at+repeat,id);put32(data,at+name,id+1000);
             if matches!(kind,Kind::Group){put32(data,at+4,100);}
+            if matches!(kind,Kind::Type){
+                put32(data,at+84,100);
+                put32(data,at+148,0x8000|0x800000|0x2|0x800|0x4000);
+                data[at+145]=1;
+                put64(data,at+56,3.5f64.to_bits());
+                put64(data,at+16,7.0f64.to_bits());
+                put64(data,at+32,11.0f64.to_bits());
+                put64(data,at+40,2);
+            }
         }
         raw
     }
+    #[test]fn type_reader_respects_presence_and_rejects_nan(){
+        let mut raw=synthetic(Kind::Type);
+        let rows=parse(&raw,Kind::Type).unwrap();
+        assert_eq!(rows[0].parent,Some(100));
+        assert_eq!(rows[0].details.as_ref().unwrap().volume,Some(3.5));
+        assert_eq!(rows[0].details.as_ref().unwrap().published,Some(true));
+        put64(&mut raw,32+48+56,f64::NAN.to_bits());
+        assert!(parse(&raw,Kind::Type).is_err());
+        put32(&mut raw,32+48+148,0);
+        let rows=parse(&raw,Kind::Type).unwrap();
+        let d=rows[0].details.as_ref().unwrap();
+        assert_eq!(d.volume,None);assert_eq!(d.published,None);
+    }
     #[test]fn taxonomy_reader_checks_layout_and_bounds(){
-        for kind in [Kind::Group,Kind::Category]{
+        for kind in [Kind::Group,Kind::Category,Kind::Type]{
             let raw=synthetic(kind);
             let rows=parse(&raw,kind).unwrap();
             assert_eq!(rows.len(),2);assert_eq!(rows[0].id,100);assert_eq!(rows[1].name_id,1101);
