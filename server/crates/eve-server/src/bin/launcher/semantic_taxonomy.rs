@@ -24,7 +24,7 @@ impl Kind{
     fn layout(self)->(usize,usize,usize){match self{Self::Group=>(32,8,12),Self::Category=>(40,16,20),Self::Type=>(152,128,132)}}
 }
 #[derive(Debug,PartialEq)]
-struct TypeFields{published:Option<bool>,volume:Option<f64>,capacity:Option<f64>,mass:Option<f64>,portion:Option<i64>}
+struct TypeFields{published:Option<bool>,volume:Option<f64>,capacity:Option<f64>,mass:Option<f64>,radius:Option<f64>,portion:Option<i64>}
 #[derive(Debug,PartialEq)]
 struct Row{id:u32,parent:Option<u32>,name_id:u32,details:Option<TypeFields>}
 fn optional_float(data:&[u8],row:usize,off:usize,pres:u32,bit:u32)->Result<Option<f64>,String>{
@@ -43,7 +43,7 @@ fn type_fields(data:&[u8],row:usize)->Result<TypeFields,String>{
     let portion=if pres&0x4000!=0{
         Some(i64::from_le_bytes(data.get(row+40..row+48).ok_or("Truncated type portion")?.try_into().unwrap()))
     }else{None};
-    Ok(TypeFields{published,volume:optional_float(data,row,56,pres,0x800000)?,capacity:optional_float(data,row,16,pres,0x2)?,mass:optional_float(data,row,32,pres,0x800)?,portion})
+    Ok(TypeFields{published,volume:optional_float(data,row,56,pres,0x800000)?,capacity:optional_float(data,row,16,pres,0x2)?,mass:optional_float(data,row,32,pres,0x800)?,radius:optional_float(data,row,48,pres,0x80000)?,portion})
 }
 fn parse(raw:&[u8],kind:Kind)->Result<Vec<Row>,String>{
     if raw.len() as u64>CAP||raw.len()<56{return Err("cFSD size outside bound".into());}
@@ -250,6 +250,62 @@ pub(super) fn run_skills(root:&Path,client:&Path,id:&str)->Result<(),String>{
     fresh(&final_dir)?;fs::rename(&stage,&final_dir).map_err(|e|e.to_string())?;
     println!("Native runtime-format skills preview: {} rows. out/{name}; independent parity required before runtime publication.",skills.len());Ok(())
 }
+const RUNTIME_CATEGORIES:[u32;19]=[3,4,6,7,8,9,11,16,17,18,20,22,25,32,34,35,65,66,87];
+const RUNTIME_GROUPS:[u32;31]=[12,186,314,340,448,526,649,711,920,988,1012,1194,1246,1250,1818,1886,1971,1977,1981,1983,1991,4086,4729,4736,4745,4768,4772,4838,4839,1915,1940];
+fn type_line(row:&Row,category:u32,dogma:Option<&super::semantic_dogma::TypeDogmaRow>,name:&str)->Result<String,String>{
+    let d=row.details.as_ref().ok_or("Missing type details")?;
+    let group=row.parent.ok_or("Missing type group")?;
+    let portion=d.portion.filter(|n|*n!=0).unwrap_or(1);
+    let radius=d.radius.filter(|n|*n!=0.0).unwrap_or(1.0);
+    let published=u8::from(d.published==Some(true));
+    let effects=dogma.map(|d|d.effects.iter().map(u32::to_string).collect::<Vec<_>>().join(",")).unwrap_or_default();
+    let attrs=dogma.map(|d|d.attributes.iter().map(|(k,v)|format!("{k}={v}")).collect::<Vec<_>>().join(";")).unwrap_or_default();
+    Ok(format!("type\t{}\t{group}\t{category}\t{published}\t{portion}\t{}\t{}\t{}\t{radius}\t{}\t{effects}\t{attrs}\t{}",
+        row.id,d.volume.unwrap_or(0.0),d.capacity.unwrap_or(0.0),d.mass.unwrap_or(0.0),dogma.map_or(0,|d|d.default),name.replace(['\r','\n','\t']," ")))
+}
+pub(super) fn run_types(root:&Path,client:&Path,id:&str)->Result<(),String>{
+    if id.len()!=32||!id.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err("Invalid types stage ID".into());}
+    super::client_verify::verify_manifest(root,client)?;super::client_maintenance::closed_ports()?;
+    let mut parsed=read_resources(client)?;
+    let (group_md5,groups)=parsed.remove(GROUPS).ok_or("Groups resource missing")?;
+    let (type_md5,types)=parsed.remove(TYPES).ok_or("Types resource missing")?;
+    let categories=groups.iter().filter_map(|r|r.parent.map(|c|(r.id,c))).collect::<BTreeMap<_,_>>();
+    let mut selected=Vec::new();
+    for row in &types{
+        let group=row.parent.ok_or("Missing type group")?;
+        let category=*categories.get(&group).ok_or("Unknown type group")?;
+        if RUNTIME_GROUPS.contains(&group)||RUNTIME_CATEGORIES.contains(&category){selected.push((row,category));}
+    }
+    if selected.is_empty(){return Err("No runtime item types selected".into());}
+    let wanted=selected.iter().map(|(r,_)|r.id).collect::<BTreeSet<_>>();
+    let mids=selected.iter().map(|(r,_)|r.name_id).collect::<BTreeSet<_>>();
+    let (names,loc_md5,_)=super::semantic_localization::selected_messages(client,&mids)?;
+    let dogma=super::semantic_dogma::type_inputs(client,&wanted)?;
+    unlinked(root)?;
+    let out=root.join("out");match fs::create_dir(&out){Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{},Err(e)=>return Err(e.to_string())}
+    unlinked(&out)?;
+    let name=format!("semantic-types-{id}");let final_dir=out.join(&name);let stage=out.join(format!("{name}.pending"));
+    fresh(&final_dir)?;fresh(&stage)?;fs::create_dir(&stage).map_err(|e|e.to_string())?;
+    let folder=stage.join("types");fs::create_dir(&folder).map_err(|e|e.to_string())?;
+    let mut w=std::io::BufWriter::new(OpenOptions::new().write(true).create_new(true).open(folder.join("typedata.tsv")).map_err(|e|e.to_string())?);
+    writeln!(w,"# eve-offline type data, native Rust preview from the player's own\n# client install. CCP's data: never commit this file.").map_err(|e|e.to_string())?;
+    let mut bytes=0usize;let mut count=0usize;
+    let mut line=|s:&str|->Result<(),String>{
+        bytes=bytes.checked_add(s.len()+1).ok_or("Type preview size overflow")?;
+        if bytes>256*1024*1024{return Err("Runtime type preview exceeds output bound".into());}
+        writeln!(w,"{s}").map_err(|e|e.to_string())?;count+=1;Ok(())
+    };
+    for (row,cat) in selected{line(&type_line(row,cat,dogma.rows.get(&row.id),&skill_name(row.id,row.name_id,&names))?)?;}
+    for s in dogma.attribute_lines.iter().chain(&dogma.meta_lines).chain(&dogma.effect_lines){line(s)?;}
+    w.flush().and_then(|_|w.get_ref().sync_all()).map_err(|e|e.to_string())?;drop(w);
+    let mut receipt=OpenOptions::new().write(true).create_new(true).open(stage.join("COMPLETE")).map_err(|e|e.to_string())?;
+    writeln!(receipt,"runtime-types-preview-1\nbuild\t3720952\nfile\ttypes/typedata.tsv\t{count}\t{}",super::bundle_verify::digest(&stage,"types/typedata.tsv")?).map_err(|e|e.to_string())?;
+    for (stem,md5) in dogma.pins.iter().chain([("groups".to_owned(),group_md5),("types".to_owned(),type_md5),("en-us".to_owned(),loc_md5)].iter()){
+        writeln!(receipt,"input\t{stem}\t{md5}").map_err(|e|e.to_string())?;
+    }
+    receipt.sync_all().map_err(|e|e.to_string())?;drop(receipt);fresh(&final_dir)?;fs::rename(&stage,&final_dir).map_err(|e|e.to_string())?;
+    println!("Native runtime-format type data: {count} records in out/{name}; parity required before runtime publication.");Ok(())
+}
 fn write_names(stage:&Path,categories:&[Row],groups:&[Row],types:&[Row],names:&BTreeMap<u32,String>)->Result<(usize,usize),String>{
     let path=stage.join("names.tsv");fresh(&path)?;
     let mut out=std::io::BufWriter::new(OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|e.to_string())?);
@@ -298,8 +354,13 @@ mod tests{
         }
         raw
     }
+    #[test]fn type_runtime_format(){
+        let row=Row{id:990001,parent:Some(9999),name_id:1,details:Some(TypeFields{published:Some(true),volume:Some(0.5),capacity:None,mass:None,radius:Some(4.0),portion:None})};
+        let dogma=super::super::semantic_dogma::TypeDogmaRow{attributes:BTreeMap::from([(1,2.5)]),effects:vec![3,4],default:4};
+        assert_eq!(type_line(&row,6,Some(&dogma),"Synthetic\tShip").unwrap(),"type\t990001\t9999\t6\t1\t1\t0.5\t0\t0\t4\t4\t3,4\t1=2.5\tSynthetic Ship");
+    }
     #[test]fn skill_runtime_format(){
-        let row=Row{id:990001,parent:Some(9999),name_id:1,details:Some(TypeFields{published:Some(true),volume:Some(0.5),capacity:None,mass:None,portion:None})};
+        let row=Row{id:990001,parent:Some(9999),name_id:1,details:Some(TypeFields{published:Some(true),volume:Some(0.5),capacity:None,mass:None,radius:None,portion:None})};
         let req=BTreeMap::from([(990002,3)]);
         assert_eq!(skill_line(&row,[2.0,180.0,181.0],&req,"Synthetic Skill").unwrap(),"skill\t990001\t9999\t2\t180\t181\t0.5\t990002=3\tSynthetic Skill");
         assert_eq!(skill_name(990001,1,&BTreeMap::from([(1,"One\tTwo\nThree".into())])),"One Two Three");

@@ -58,10 +58,13 @@ fn array(d:&[u8],slot:usize,stride:usize,arena:&Range<usize>,cap:usize)->Result<
     if end>arena.end{return Err("Dogma array exceeds arena".into());}
     Ok((p,n))
 }
-fn text(d:&[u8],slot:usize,arena:&Range<usize>)->Result<String,String>{
+fn raw_text<'a>(d:&'a[u8],slot:usize,arena:&Range<usize>)->Result<&'a str,String>{
     let (p,n)=array(d,slot,1,arena,65536)?;
     if p==0{return Err("Required dogma text pointer absent".into());}
-    let s=std::str::from_utf8(slice(d,p,n)?).map_err(|_|"Invalid dogma text encoding")?;
+    std::str::from_utf8(slice(d,p,n)?).map_err(|_|"Invalid dogma text encoding".into())
+}
+fn text(d:&[u8],slot:usize,arena:&Range<usize>)->Result<String,String>{
+    let s=raw_text(d,slot,arena)?;
     // Explicit preview TSV escape convention. Runtime bundle text policy
     // differs; no automatic publication into runtime content.
     let mut out=String::with_capacity(s.len());
@@ -313,6 +316,91 @@ fn extract(resources:&Path,pins:&BTreeMap<String,Pin>,stage:&Path)->Result<Vec<(
     })?;
     records.push(("required_skills.tsv","requiredskillsfortypes",sk.finish()?));
     Ok(records)
+}
+// Runtime type data is a selected projection of the same pinned dogma
+// source, not the escaped debug TSV format.
+pub(super) struct TypeDogmaRow{
+    pub(super) attributes:BTreeMap<u32,f64>,
+    pub(super) effects:Vec<u32>,
+    pub(super) default:u32,
+}
+pub(super) struct TypeDogma{
+    pub(super) rows:BTreeMap<u32,TypeDogmaRow>,
+    pub(super) attribute_lines:Vec<String>,
+    pub(super) meta_lines:Vec<String>,
+    pub(super) effect_lines:Vec<String>,
+    pub(super) pins:Vec<(String,String)>,
+}
+fn clean(s:&str)->String{s.replace(['\r','\n','\t']," ")}
+fn number_or_zero(d:&[u8],row:usize,pres:u32,bit:u32,off:usize)->Result<u32,String>{
+    if pres&bit==0{Ok(0)}else{u32_at(d,row+off)}
+}
+pub(super) fn type_inputs(client:&Path,wanted:&BTreeSet<u32>)->Result<TypeDogma,String>{
+    let pins=pins(client)?;
+    let resources=client.parent().ok_or("Missing client resource parent")?.join("ResFiles");unlinked(&resources)?;
+    let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing type resource pin")?);
+    let mut attributes=BTreeMap::new();let mut metas=BTreeMap::new();
+    walk(&read("dogmaattributes")?,ATTRS.stride,ATTRS.repeat,|d,id,row,a|{
+        let pres=u32_at(d,row+76)?;
+        let value=finite(f64::from(f32::from_bits(u32_at(d,row+40)?)))?;
+        attributes.insert(id,format!("attribute\t{id}\t{value}\t{}",clean(raw_text(d,row+16,&a)?)));
+        metas.insert(id,format!("attrmeta\t{id}\t{}\t{}\t{}\t{}\t{}",
+            u8::from(bool_at(d,row+75)?),u8::from(bool_at(d,row+73)?),
+            number_or_zero(d,row,pres,0x40,52)?,number_or_zero(d,row,pres,0x80,56)?,u32_at(d,row+36)?));
+        Ok(())
+    })?;
+    let mut rows=BTreeMap::new();let mut used=BTreeSet::new();let mut total=0usize;
+    walk(&read("typedogma")?,24,None,|d,id,row,a|{
+        if !wanted.contains(&id){return Ok(());}
+        let mut attrs=BTreeMap::new();let mut effects=Vec::new();let mut default=0;
+        let (p,n)=array(d,row+8,16,&a,MAX_ARRAY)?;
+        total=total.checked_add(n).ok_or("Type attribute count overflow")?;
+        if total>2_000_000{return Err("Runtime type dogma attribute budget exceeded".into());}
+        for i in 0..n{
+            let at=p+i*16;let attr=u32_at(d,at+8)?;
+            if !attributes.contains_key(&attr){return Err("Unknown runtime type attribute".into());}
+            if attrs.insert(attr,finite(f64::from_bits(u64_at(d,at)?))?).is_some(){return Err("Duplicate runtime type attribute".into());}
+        }
+        let (p,n)=array(d,row+16,8,&a,MAX_ARRAY)?;
+        total=total.checked_add(n).ok_or("Type effect count overflow")?;
+        if total>2_000_000{return Err("Runtime type dogma count budget exceeded".into());}
+        for i in 0..n{
+            let at=p+i*8;let effect=u32_at(d,at)?;let is_default=bool_at(d,at+4)?;
+            if default==0&&is_default{default=effect;}
+            effects.push(effect);used.insert(effect);
+        }
+        rows.insert(id,TypeDogmaRow{attributes:attrs,effects,default});Ok(())
+    })?;
+    let mut definitions=BTreeMap::<u32,Vec<String>>::new();let mut modifier_count=0usize;
+    walk(&read("dogmaeffects")?,EFFECTS.stride,EFFECTS.repeat,|d,id,row,a|{
+        if !used.contains(&id){return Ok(());}
+        let pres=u32_at(d,row+108)?;
+        let val=|bit,off|number_or_zero(d,row,pres,bit,off);
+        let guid=if pres&0x80!=0{clean(raw_text(d,row+16,&a)?)}else{String::new()};
+        let mut lines=vec![format!("effect\t{id}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            u32_at(d,row+60)?,u8::from(bool_at(d,row+103)?),val(0x10,56)?,val(2,44)?,
+            val(0x1000,88)?,val(0x20,68)?,val(0x8000,96)?,clean(raw_text(d,row+8,&a)?),
+            guid,u8::from(bool_at(d,row+104)?),val(0x40,72)?)];
+        if pres&0x200!=0{
+            let (p,n)=array(d,row+24,48,&a,MAX_ARRAY)?;
+            modifier_count=modifier_count.checked_add(n).ok_or("Runtime modifiers overflow")?;
+            if modifier_count>500_000{return Err("Runtime modifiers limit".into());}
+            for i in 0..n{
+                let at=p+i*48;let mask=u32_at(d,at+40)?;
+                let op=if mask&16!=0{(u32_at(d,at+32)? as i32).to_string()}else{String::new()};
+                lines.push(format!("modifier\t{id}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    clean(raw_text(d,at,&a)?),clean(raw_text(d,at+8,&a)?),opt_u32(d,at,mask,4,24)?,
+                    opt_u32(d,at,mask,8,28)?,op,opt_u32(d,at,mask,32,36)?,opt_u32(d,at,mask,2,20)?));
+            }
+        }
+        definitions.insert(id,lines);Ok(())
+    })?;
+    // The legacy extractor skips absent effect definitions; a runtime
+    // preview must make missing references explicit instead of publishing.
+    if used.iter().any(|id|!definitions.contains_key(id)){return Err("Missing referenced runtime effect definition".into());}
+    let sources=["dogmaattributes","typedogma","dogmaeffects"].iter().map(|s|Ok(((*s).to_owned(),pins.get(*s).ok_or("Missing type source")?.md5.clone()))).collect::<Result<Vec<_>,String>>()?;
+    Ok(TypeDogma{rows,attribute_lines:attributes.into_values().collect(),meta_lines:metas.into_values().collect(),
+        effect_lines:definitions.into_values().flatten().collect(),pins:sources})
 }
 const SKILL_STATS:[u32;3]=[275,180,181];
 pub(super) struct SkillInputs{

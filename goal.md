@@ -565,3 +565,5 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 ### L7.18 — classic sidecar schema migration
 
 - [x] Build 84 passed registry and Windows jobs. Source: bounded restricted optimized YAML schema parser (block/flow mappings, flow lists, scalar values, backward anchors/aliases), compiled by existing classic decoder. Added regions/constellations/systems sidecar previews and independent parity comparisons. Source/sidecar MD5s and output SHA-256 recorded. Synthetic tests; actual client parity pending. Other sidecars, secondary indexes, SQLite resources and full runtime assembly remain open.
+
+- [x] Source: native runtime-format typedata assembler, selected groups/categories transcribed from existing tools/typedata.py, physical fields including radius, per-type dogma attributes/effects/default, attribute metadata, effect definitions and modifier rows. Bounded output, source pins, separate stage, independent semantic parity check and synthetic row test. Both runtime types and skills now have preview writers; live parity and full bundle assembly remain open.

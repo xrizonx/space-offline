@@ -65,6 +65,18 @@ def runtime_skill_rows(lines):
         line=line.rstrip("\r\n")
         if line and not line.startswith("#"):
             yield tuple(line.split("\t"))
+def type_equal(a,b):
+    if not a or not b or a[0]!=b[0] or len(a)!=len(b):
+        return False
+    if a[0]=="type":
+        if len(a)!=14 or a[:6]!=b[:6] or a[10:12]!=b[10:12] or a[13]!=b[13]:
+            return False
+        def attributes(s):
+            return {int(k):float(v) for k,v in (x.split("=") for x in s.split(";") if x)}
+        return all(float(x)==float(y) for x,y in zip(a[6:10],b[6:10])) and attributes(a[12])==attributes(b[12])
+    if a[0]=="attribute":
+        return len(a)==4 and a[:2]==b[:2] and float(a[2])==float(b[2]) and a[3]==b[3]
+    return a==b
 def classic_rows(client, resource):
     table = client.load(resource)
     for key,row in table.items():
@@ -104,7 +116,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client",type=Path)
     parser.add_argument("--self-test",action="store_true")
-    parser.add_argument("--section",choices=("all","dogma","localization","classic","stock","existing","skills"),default="all")
+    parser.add_argument("--section",choices=("all","dogma","localization","classic","stock","existing","skills","types"),default="all")
     args=parser.parse_args()
     if args.self_test:
         assert escape("a\tb\\c\n")=="a\\tb\\\\c\\n"
@@ -124,7 +136,7 @@ def main():
     import dogma
     import loctable
     local=fsd.Client(str(client),str(client.parent/"ResFiles"))
-    checks=("existing","stock","localization","dogma","skills","classic") if args.section=="all" else (args.section,)
+    checks=("existing","stock","localization","dogma","types","skills","classic") if args.section=="all" else (args.section,)
     failed=0
     for section in checks:
         try:
@@ -148,6 +160,14 @@ def main():
                 compare(rows(stage/"type_attributes.tsv","#type_id\tattribute_id\tvalue"),typedogma_rows(d,"attrs"),"Type attributes",numbers)
                 compare(rows(stage/"type_effects.tsv","#type_id\teffect_id\tis_default\tordinal"),typedogma_rows(d,"effects"),"Type effects")
                 compare(rows(stage/"required_skills.tsv","#type_id\tskill_type_id\tlevel"),skill_rows(d),"Required skills")
+            elif section=="types":
+                import typedata
+                id=uuid.uuid4().hex
+                native(binary,"semantic-types",client,id)
+                expected,_,_=typedata.extract(str(client),str(client.parent/"ResFiles"))
+                path=ROOT/"out"/f"semantic-types-{id}"/"types"/"typedata.tsv"
+                with path.open(encoding="utf-8") as stream:
+                    compare(runtime_skill_rows(stream),runtime_skill_rows(expected.splitlines()),"Runtime types",type_equal)
             elif section=="skills":
                 import skills
                 id=uuid.uuid4().hex
