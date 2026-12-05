@@ -102,3 +102,7 @@ Build 60 failed the clock policy lint on the native restore port check. The main
 ## L5.8 readiness and cancellation efficiency
 
 Native preview Build 61 (47509146819) succeeded. The next source revision batches the required game and optional dashboard listener ownership checks, including after the greeting. Both required ports must have exactly one IPv4 loopback listener owned by the expected PID. A disconnected integrated session cancels only its read-only OS query, not a server or bot. This retains the existing PowerShell OS adapter and adds no crates. Synthetic unit and executable smoke checks are included; qualification of this new revision remains pending.
+
+## L5.9 preparation qualification
+
+Experimental native Plan/Prepare now checks the selected offline profile before the legacy writer or cache registry changes. Missing or incorrect required values are repairable, while duplicate required or forbidden keys refuse. After apply, native settings and cache checks run before extraction; native bundle and source verification must pass after publication before success is reported. The receipt-aware patch writer, cache mutation and domain extraction remain Python. No proprietary client has been used in these synthetic tests; cumulative CI and operator acceptance remain necessary.

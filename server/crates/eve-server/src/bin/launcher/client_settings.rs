@@ -22,7 +22,10 @@ fn trim_ascii(mut data: &[u8]) -> &[u8] {
     data
 }
 
-fn validate_prefs(data: &[u8]) -> Result<(), String> {
+// Before the legacy patcher or registry writer runs, refuse inputs that
+// its normal preference repair cannot resolve. Missing/different required
+// values are repairable, but duplicate keys and forbidden keys are not.
+fn inspect_prefs(data: &[u8], strict: bool) -> Result<(), String> {
     let mut hits = vec![0_usize; REQUIRED.len()];
     let mut rows = data.split_inclusive(|&b| b == b'\n');
     for raw in &mut rows {
@@ -38,17 +41,47 @@ fn validate_prefs(data: &[u8]) -> Result<(), String> {
                 hits[i] += 1;
                 // Reject even a second identical entry; ambiguous preferences
                 // are safer to repair than to guess client precedence.
-                if hits[i] != 1 || value != expected {
+                if hits[i] != 1 || (strict && value != expected) {
                     return Err("Required client preference differs or is duplicated; repair client".into());
                 }
             }
         }
     }
-    if hits.iter().any(|&n| n != 1) { return Err("Required client preferences missing; repair client".into()); }
+    if strict && hits.iter().any(|&n| n != 1) { return Err("Required client preferences missing; repair client".into()); }
     Ok(())
 }
 
-fn verify_profile(profile: &Path) -> Result<usize,String> {
+fn validate_prefs(data: &[u8]) -> Result<(), String> {
+    inspect_prefs(data, true)
+}
+
+// For a new offline profile, validate the nearest existing parent instead
+// of creating any directories during a read-only preparation plan.
+fn missing_path_safe(path: &Path) -> Result<(), String> {
+    for parent in path.ancestors() {
+        match fs::symlink_metadata(parent) {
+            Ok(_) => {
+                unlinked(parent)?;
+                return if parent.is_dir() { Ok(()) } else { Err("Client settings parent is not a directory".into()) };
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err("No existing settings parent".into())
+}
+
+fn inspect_profile(profile: &Path, strict: bool) -> Result<usize,String> {
+    if !strict {
+        match fs::symlink_metadata(profile) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                missing_path_safe(profile)?;
+                return Ok(0);
+            }
+            Err(e) => return Err(e.to_string()),
+            Ok(_) => {}
+        }
+    }
     unlinked(profile)?;
     if !profile.is_dir() { return Err("Local client settings folder missing; repair client".into()); }
     let mut checked=0;
@@ -59,7 +92,10 @@ fn verify_profile(profile: &Path) -> Result<usize,String> {
         if !name.to_str().is_some_and(|s|s.to_ascii_lowercase().starts_with("settings")) { continue; }
         let path=entry.path();
         unlinked(&path)?;
-        if !path.is_dir() { continue; }
+        if !path.is_dir() {
+            if strict { continue; }
+            return Err("Client settings entry is not a directory".into());
+        }
         let prefs=path.join("prefs.ini");
         match fs::symlink_metadata(&prefs) {
             Ok(_) => {},
@@ -72,11 +108,27 @@ fn verify_profile(profile: &Path) -> Result<usize,String> {
         File::open(&prefs).map_err(|e|e.to_string())?.take(MAX_PREFS+1)
             .read_to_end(&mut bytes).map_err(|e|e.to_string())?;
         if bytes.len() as u64>MAX_PREFS { return Err("Client preferences exceed limit".into()); }
-        validate_prefs(&bytes)?;
+        if strict { validate_prefs(&bytes)?; } else { inspect_prefs(&bytes, false)?; }
         checked+=1;
     }
-    if checked==0 { return Err("No local client preferences found; repair client".into()); }
+    if strict && checked==0 { return Err("No local client preferences found; repair client".into()); }
+    if !strict && checked==0 {
+        // The legacy patcher creates this exact default when no prefs exist.
+        let default = profile.join("settings");
+        match fs::symlink_metadata(&default) {
+            Ok(_) => {
+                unlinked(&default)?;
+                if !default.is_dir() { return Err("Default settings path is not a directory".into()); }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => missing_path_safe(&default)?,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
     Ok(checked)
+}
+
+fn verify_profile(profile: &Path) -> Result<usize,String> {
+    inspect_profile(profile, true)
 }
 
 #[cfg(windows)]
@@ -102,11 +154,14 @@ fn profile_folder(client: &Path) -> Result<String,String> {
 }
 
 #[cfg(windows)]
-fn verify_prefs(client:&Path)->Result<(),String>{
+fn selected_profile(client:&Path)->Result<PathBuf,String>{
     let local=std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
         .filter(|p|p.is_absolute()).ok_or("LOCALAPPDATA unavailable")?;
-    let profile=local.join("CCP").join("EVE").join(profile_folder(client)?);
-    verify_profile(&profile).map(|_|())
+    Ok(local.join("CCP").join("EVE").join(profile_folder(client)?))
+}
+#[cfg(windows)]
+fn verify_prefs(client:&Path)->Result<(),String>{
+    verify_profile(&selected_profile(client)?).map(|_|())
 }
 #[cfg(not(windows))]
 fn verify_prefs(_client:&Path)->Result<(),String>{Err("Windows client settings required".into())}
@@ -178,6 +233,28 @@ if($v.Length -gt 16384){exit 1};
 #[cfg(not(windows))]
 fn verify_registry(_client:&Path)->Result<(),String>{Err("Windows cache configuration required".into())}
 
+pub(super) fn preparation_plan(root:&Path,client:&Path)->Result<(),String>{
+    super::client_verify::verify_manifest(root,client)?;
+    #[cfg(windows)]
+    {
+        let count=inspect_profile(&selected_profile(client)?,false)?;
+        println!("Native settings plan: {count} existing preference file(s); no writes. Missing required values can be repaired; forbidden or duplicate keys refuse.");
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {Err("Windows client settings required".into())}
+}
+
+pub(super) fn preparation_verify(root:&Path,client:&Path)->Result<(),String>{
+    // The preceding legacy apply has already checked the full resource
+    // inventory. Do not scan it a second time for the settings-only gate.
+    super::client_verify::verify_manifest(root,client)?;
+    verify_prefs(client)?;
+    verify_registry(client)?;
+    println!("Native post-prepare preferences and CACHEFOLDER verified.");
+    Ok(())
+}
+
 pub(super) fn launch(root:&Path,client:&Path)->Result<(),String>{
     // Full file and resource verification must succeed before returning the
     // launch block. No partial success or JSON is written on refusal.
@@ -209,5 +286,34 @@ mod tests{
             let mut bytes=good.to_vec();bytes.extend_from_slice(suffix);assert!(validate_prefs(&bytes).is_err());
         }
         assert!(validate_prefs(b"breakpadUpload=0").is_err());
+    }
+    #[test]
+    fn plan_allows_repairable_values_but_rejects_unrepairable_keys() {
+        assert!(inspect_prefs(b"",false).is_ok());
+        assert!(inspect_prefs(b"breakpadUpload=1\r\nother=keep",false).is_ok());
+        for data in [&b"breakpadUpload=0\nbreakpadUpload=0"[..], &b"http=x"[..], &b"networkLogging=0"[..]] {
+            assert!(inspect_prefs(data,false).is_err());
+        }
+    }
+    #[test]
+    fn fresh_profile_plan_is_read_only() {
+        let path=std::env::temp_dir().join(format!("eve-launcher-profile-plan-{}",std::process::id()));
+        fs::create_dir(&path).unwrap();
+        let result=(|| {
+            let profile=path.join("new").join("profile");
+            assert_eq!(inspect_profile(&profile,false).unwrap(),0);
+            assert!(!path.join("new").exists());
+            assert!(inspect_profile(&profile,true).is_err());
+            fs::create_dir_all(profile.join("settings")).unwrap();
+            let prefs=profile.join("settings").join("prefs.ini");
+            fs::write(&prefs,b"breakpadUpload=1").unwrap();
+            assert_eq!(inspect_profile(&profile,false).unwrap(),1);
+            assert_eq!(fs::read(&prefs).unwrap(),b"breakpadUpload=1");
+            fs::write(&prefs,b"breakpadUpload=0\nbreakpadUpload=0").unwrap();
+            assert!(inspect_profile(&profile,false).is_err());
+            Ok::<(),String>(())
+        })();
+        fs::remove_dir_all(&path).unwrap();
+        result.unwrap();
     }
 }

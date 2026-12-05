@@ -56,6 +56,41 @@ class ClientSetupTests(unittest.TestCase):
             content.assert_called_once_with(str(client), True)
             self.assertEqual(legacy.call_args.args[0], ["content", "--check-only"])
 
+    def test_native_prepare_gates_before_and_after_mutation_and_publication(self):
+        client = Path("fixture/tq-offline")
+        calls = []
+        with mock.patch.object(setup, "preflight", return_value=client), \
+                mock.patch.object(setup, "verify_writable_copy"), \
+                mock.patch.object(setup, "inspect_start_ini"), \
+                mock.patch.object(setup, "native_maintenance", side_effect=lambda p, cmd: calls.append(cmd)) as native, \
+                mock.patch.object(setup.cachefolder, "configure", side_effect=lambda *a: calls.append("cache")), \
+                mock.patch.object(setup.launcher, "content_prepare_command", return_value=["content"]), \
+                mock.patch.object(setup.launcher, "verify_native_bundle", side_effect=lambda **kw: calls.append("bundle")), \
+                mock.patch.object(setup.subprocess, "run", side_effect=lambda cmd, **kw: calls.append(cmd[3] if len(cmd)>3 else cmd[0])):
+            setup.run_action(str(client), "prepare", True, True, True, native=True)
+            self.assertEqual(calls, ["client-maintenance-plan", "client-settings-plan", "--probe",
+                                     "plan", "cache", "apply", "client-settings-verify", "content", "bundle"])
+            calls.clear()
+            def refuse_plan(p, cmd):
+                calls.append(cmd)
+                if cmd == "client-settings-plan":
+                    raise ValueError("preflight refusal")
+            native.side_effect = refuse_plan
+            with self.assertRaisesRegex(ValueError, "preflight refusal"):
+                setup.run_action(str(client), "prepare", True, True, True, native=True)
+            self.assertEqual(calls, ["client-maintenance-plan", "client-settings-plan"])
+            calls.clear()
+            def refuse_verify(p, cmd):
+                calls.append(cmd)
+                if cmd == "client-settings-verify":
+                    raise ValueError("settings verification refusal")
+            native.side_effect = refuse_verify
+            with self.assertRaisesRegex(ValueError, "settings verification refusal"):
+                setup.run_action(str(client), "prepare", True, True, True, native=True)
+            self.assertEqual(calls[-1], "client-settings-verify")
+            self.assertNotIn("content", calls)
+            self.assertNotIn("bundle", calls)
+
     def test_unpack_inert_local_data(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

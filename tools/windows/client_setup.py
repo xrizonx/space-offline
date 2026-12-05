@@ -115,6 +115,8 @@ def run_action(selected, action, confirmed, write_confirmed=False, cache_confirm
         inspect_start_ini(client, prepared=action == "verify")
     if native and action in ("plan", "prepare", "restore"):
         native_maintenance(client, "client-maintenance-plan")
+    if native and action in ("plan", "prepare"):
+        native_maintenance(client, "client-settings-plan")
     if action == "plan":
         run(patch_command(client, "plan"))
         _, lines = cachefolder.check(client)
@@ -131,8 +133,12 @@ def run_action(selected, action, confirmed, write_confirmed=False, cache_confirm
         # Avoid scanning the entire resource cache a second time.
         run(patch_command(client, "apply"))
         inspect_start_ini(client, prepared=True)
+        if native:
+            native_maintenance(client, "client-settings-verify")
         command = launcher.content_prepare_command(str(client), True, native=True) if native else launcher.content_prepare_command(str(client), True)
         run(command)
+        if native:
+            launcher.verify_native_bundle(client=client)
         print("PASS: client and local content verified. Open Launch.cmd.")
     elif action == "verify":
         if native:
