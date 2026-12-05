@@ -9,7 +9,7 @@ fn owned_set(ports: &[u16], pid: u32, cancelled: &impl Fn() -> bool) -> Result<(
     use std::os::windows::process::CommandExt;
     use std::time::Duration;
     use eve_server::game_clock::clock;
-    if !matches!(ports, [26000] | [8090] | [26000, 8090]) || pid == 0 {
+    if !matches!(ports, [26000] | [8090] | [8091] | [26000, 8090]) || pid == 0 {
         return Err("Invalid local listener request".into());
     }
     if cancelled() { return Err("Session closing".into()); }

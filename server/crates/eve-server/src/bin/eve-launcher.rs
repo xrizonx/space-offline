@@ -42,6 +42,8 @@ mod desktop;
 mod client_patch;
 #[path = "launcher/client_transaction.rs"]
 mod client_transaction;
+#[path = "launcher/desktop_maintenance.rs"]
+mod desktop_maintenance;
 #[path = "launcher/desktop_admin.rs"]
 mod desktop_admin;
 #[cfg(windows)]
@@ -397,6 +399,7 @@ fn run() -> Result<(), String> {
     }
     if args.len() == 1 && args[0] == "client-prefs-transform" { return client_settings::transform_pipe(); }
     if let Some(result) = client_settings::fixture(&args) { return result; }
+    if let Some(result) = desktop_maintenance::run(&args) { return result; }
     if let Some(result) = desktop_admin::run(&args) { return result; }
     if let Some(result) = session_runtime::run(&args) { return result; }
     if let Some(result) = preferences::run(&args) { return result; }

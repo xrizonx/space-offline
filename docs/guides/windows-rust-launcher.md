@@ -148,3 +148,5 @@ Build 71 failed because the native patch refusal test tried to borrow a byte-str
 ## L7.9 native preparation preview
 
 The desktop Prepare / resume pinned files action requires explicit closed-process/offline-copy confirmation and uses a resumable native transaction. The operator must keep all original backups. Complete staged files are hash-verified and reused; unknown or partial stage bytes refuse and require inspection. Settings/registry and content are verified afterward, not generated. Do not run legacy preparation or restore concurrently. Real client compressor slot fit and Windows publication remain to be qualified.
+
+The Backups & storage tab supports stopped-world world.dat snapshots, verified restore with a pre-restore snapshot, managed session log inventory, explicit archive and free space check. It does not back up private controls or resources and is not a full server disaster-recovery image. Bot presets store only non-secret group/loadout values. Portrait preview opens a numeric local route after PID ownership verification. Use the separate established tools for settings/cache and content preparation until those paths are migrated.

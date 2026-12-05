@@ -495,3 +495,6 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 
 - [x] Build 72 compilation passed, then clock lint rejected two raw socket timeout calls and portrait channel timeout. Moved bounded real-time operations into approved clock abstraction, preserving timeout values and lint.
 - [x] Source: native resumable pinned-file transaction with OS lock, preflight of all stock/prepared and backup states, staged outputs, verified original backup publication, per-file atomic replacement, valid-stage reuse and unknown-stage refusal. Desktop prepare/resume action runs file, settings and content verification afterward. This does not create missing settings or extract content; full one-click preparation still pending. Native compressor actual slot fit and Windows publication not yet qualified.
+
+- [x] Source: one saved non-secret bot preset per world mode, portrait listener ownership health check and browser preview by numeric ID, stopped-world hashed snapshots and verified restore with safety snapshot, bounded log inventory, explicit lossless archive and drive space report. No scheduled deletion. World snapshot covers world.dat only. CI and live testing pending.
+- [ ] Settings/cache mutation and recovery, content extraction and embedded image preview still outstanding.

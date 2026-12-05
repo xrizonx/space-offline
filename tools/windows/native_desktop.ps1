@@ -63,6 +63,7 @@ $script:botPending = $false
 $script:mode = 'solo'
 $script:nextStats = [DateTime]::MinValue
 $script:nextOwnership = [DateTime]::MinValue
+$script:portraitPid = 0
 $script:cpuLast = @{}
 $script:botLogPath = ''
 $script:serverLogPath = ''
@@ -154,7 +155,13 @@ function Set-Busy([bool]$busy) {
     foreach ($b in $botActionButtons) { $b.Enabled = $adminReady -and $script:botPid -ne 0 -and -not $script:botPending }
     $restartGroup.Enabled = $adminReady -and $script:mode -eq 'admin' -and $script:botPid -ne 0 -and -not $script:botPending
     foreach ($field in $devFields) { $field.Enabled = $adminReady -and $script:mode -eq 'dev' }
-    $groupBox.Enabled = $adminReady
+    $groupBox.Enabled = $adminReady -or $idle
+    $presetMode.Enabled = $idle
+    foreach ($b in $presetButtons) { $b.Enabled = $idle }
+    if ($idle) { foreach ($field in $devFields) { $field.Enabled = $presetMode.SelectedIndex -eq 1 } }
+    $portraitHealth.Enabled = $null -ne $script:session -and $script:portraitPid -ne 0 -and -not $busy -and -not $script:stopping
+    $portraitPreview.Enabled = $portraitHealth.Enabled
+    $portraitId.Enabled = $portraitHealth.Enabled
     $serverLogButton.Enabled = -not [string]::IsNullOrEmpty($script:serverLogPath)
     $botLogButton.Enabled = -not [string]::IsNullOrEmpty($script:botLogPath)
     $copyLog.Enabled = $log.TextLength -gt 0
@@ -356,6 +363,26 @@ $adminResult.ScrollBars = 'Vertical'
 $adminResult.Size = New-Object Drawing.Size(780,150)
 $bots.Controls.Add($adminResult)
 New-Label $bots 'Actions use the server API and its existing permissions/rate limits. No admin token is displayed or stored by the GUI.'
+New-Label $bots 'Saved preset (one per world mode; edit while stopped)'
+$presetMode = New-Object Windows.Forms.ComboBox
+$presetMode.DropDownStyle = 'DropDownList'
+[void]$presetMode.Items.AddRange([object[]]@('Production','Developer'))
+$presetMode.SelectedIndex = 0
+$bots.Controls.Add($presetMode)
+$presetMode.Add_SelectedIndexChanged({ if ($null -eq $script:session -and $null -eq $script:active) { foreach ($field in $devFields) { $field.Enabled = $presetMode.SelectedIndex -eq 1 } } })
+$presetButtons = @()
+New-Button $bots 'presetSave' 'Save current bot preset' { Try-UI {
+    $m = @('prod','dev')[$presetMode.SelectedIndex]
+    $fields = @($groupBox.Text.Trim())
+    if ($m -eq 'dev') { $fields += @($devFields | ForEach-Object { $_.Text.Trim() }) }
+    Queue-Run @((Job 'Save bot preset' (@('bot-preset-write',$root,$m)+$fields) 'mutation'))
+} }
+$presetButtons += $script:buttons[$script:buttons.Count-1]
+New-Button $bots 'presetLoad' 'Load saved bot preset' { Try-UI {
+    $m = @('prod','dev')[$presetMode.SelectedIndex]
+    Queue-Run @((Job 'Read bot preset' @('bot-preset-read',$root,$m) 'preset'))
+} }
+$presetButtons += $script:buttons[$script:buttons.Count-1]
 $portraits = New-Page 'Portraits'
 New-Label $portraits 'Remember an existing local portrait library (no images are copied).'
 $portraitPath = New-PathBox $portraits 'portraitPath'
@@ -376,6 +403,52 @@ $portraitStatus.AutoSize = $true
 $portraitStatus.Text = 'Portrait service stopped'
 $portraits.Controls.Add($portraitStatus)
 New-Label $portraits 'Optional exclusive 127.0.0.1:8091 service starts with the selected world. Coverage is indexed once before startup; missing images do not prevent normal gameplay.'
+New-Label $portraits 'Preview a matched character ID using the verified local listener (opens browser)'
+$portraitId = New-PathBox $portraits 'portraitId'
+$portraitId.Width = 180
+$portraitId.MaxLength = 19
+New-Button $portraits 'portraitHealth' 'Check portrait service health' { Try-UI { Queue-Run @((Job 'Verify portrait listener' @('listener-owned','8091',$script:portraitPid.ToString()) 'portrait-health')) } }
+$portraitHealth = $script:buttons[$script:buttons.Count-1]
+New-Button $portraits 'portraitPreview' 'Preview matched portrait' { Try-UI {
+    if ($portraitId.Text -notmatch '^[1-9][0-9]{0,18}$') { throw 'Enter a numeric character ID.' }
+    Queue-Run @((Job 'Verify portrait listener' @('listener-owned','8091',$script:portraitPid.ToString()) 'portrait-preview'))
+} }
+$portraitPreview = $script:buttons[$script:buttons.Count-1]
+$portraitHealth.Enabled = $false
+$portraitPreview.Enabled = $false
+$portraitId.Enabled = $false
+$backups = New-Page 'Backups & storage'
+New-Label $backups 'Stopped-world world.dat snapshots only. Private control files, logs and client resources are excluded. Close all game clients and servers.'
+$backupMode = New-Object Windows.Forms.ComboBox
+$backupMode.DropDownStyle = 'DropDownList'
+[void]$backupMode.Items.AddRange([object[]]@('Production world','Developer world'))
+$backupMode.SelectedIndex = 0
+$backups.Controls.Add($backupMode)
+New-Button $backups 'backupWorld' 'Create verified world snapshot' { Try-UI {
+    $m=@('prod','dev')[$backupMode.SelectedIndex]; $id=[Guid]::NewGuid().ToString('N')
+    Queue-Run @((Job 'Create stopped-world snapshot' @('world-backup',$root,$m,$id) 'mutation'))
+} }
+New-Button $backups 'listBackups' 'List world snapshots' { Try-UI { Queue-Run @((Job 'List selected world snapshots' @('world-backups',$root,(@('prod','dev')[$backupMode.SelectedIndex])))) } }
+New-Label $backups 'Snapshot ID to restore (current world will be backed up first)'
+$backupId = New-PathBox $backups 'snapshotId'
+$backupId.MaxLength=32
+New-Button $backups 'restoreWorld' 'Restore verified world snapshot' { Try-UI {
+    $id=$backupId.Text.Trim()
+    if ($id -notmatch '^[0-9a-fA-F]{32}$') { throw 'Enter a snapshot ID from List world snapshots.' }
+    if ([Windows.Forms.MessageBox]::Show('Replace selected stopped world with this verified snapshot? The current world will be preserved first.','Confirm restore','YesNo','Warning') -eq 'Yes') {
+        Queue-Run @((Job 'Restore stopped-world snapshot' @('world-restore',$root,(@('prod','dev')[$backupMode.SelectedIndex]),$id,[Guid]::NewGuid().ToString('N'),'confirm-stopped-world-restore') 'mutation'))
+    }
+} }
+New-Button $backups 'logInventory' 'Measure session log storage' { Queue-Run @((Job 'Managed log inventory' @('log-inventory',$root))) }
+New-Label $backups 'Archive a named server-<id>.log or bots-<id>.log; no automatic deletion'
+$archiveName = New-PathBox $backups 'archiveName'
+New-Button $backups 'archiveLog' 'Archive selected stopped session log' { Try-UI {
+    Queue-Run @((Job 'Archive managed log without deleting data' @('log-archive',$root,$archiveName.Text.Trim()) 'mutation'))
+} }
+New-Button $backups 'diskSpace' 'Check free space on build drive' { Try-UI {
+    $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($root))
+    Add-Log ('Free build drive: {0:N2} GiB of {1:N2} GiB' -f ($drive.AvailableFreeSpace/1GB),($drive.TotalSize/1GB))
+} }
 $diagnostics = New-Page 'Runtime & diagnostics'
 New-Label $diagnostics 'Select a log to read its last 12,000 bytes. Output is local and may be sensitive.'
 $logPath = New-PathBox $diagnostics 'logPath'
@@ -534,8 +607,10 @@ function Refresh-Session {
     for ($i=0; $i -lt 16 -and $null -ne $s.Line -and $s.Line.IsCompleted; $i++) {
         $line = $s.Line.GetAwaiter().GetResult()
         if ($null -eq $line) { $s.Line = $null; break }
-        if ($line -eq 'PORTRAIT READY 8091') {
+        if ($line -match '^PORTRAIT READY ([0-9]+)$') {
+            $script:portraitPid = [uint32]$Matches[1]
             $portraitStatus.Text = 'Local portrait listener ready on 127.0.0.1:8091'
+            Set-Busy ($null -ne $script:active)
         } elseif ($line -eq 'PORTRAIT UNAVAILABLE 0') {
             $portraitStatus.Text = 'Portrait service unavailable; normal startup continues.'
         } elseif ($line -match '^START server ([0-9]+)$') {
@@ -597,6 +672,7 @@ function Refresh-Session {
         $script:uptime = $null
         $runtimeStats.Text = 'Server stopped | Bots stopped'
         $portraitStatus.Text = 'Portrait service stopped'
+        $script:portraitPid = 0
         $script:ready = $false
         Set-Busy ($null -ne $script:active)
         $status.Text = if ($script:recovery) { 'Recovery required - server exit was not clean. Inspect logs before using Launch.cmd.' } elseif ($code -ne 0) { 'Native startup refused. Inspect output.' } else { 'Server stopped.' }
@@ -692,6 +768,15 @@ $timer.Add_Tick({
                 $script:nextProbe = [DateTime]::UtcNow.AddSeconds(5)
                 $status.Text = 'Listener ownership check failed; new play and admin actions blocked pending re-verification.'
             }
+        } elseif ($script:current.Kind -in @('portrait-health','portrait-preview')) {
+            if ($code -eq 0 -and $null -ne $script:session -and -not $script:stopping -and $script:portraitPid -ne 0) {
+                $portraitStatus.Text = 'Exclusive local portrait listener verified.'
+                if ($script:current.Kind -eq 'portrait-preview' -and $portraitId.Text -match '^[1-9][0-9]{0,18}$') { Start-Process ("http://127.0.0.1:8091/Character/" + $portraitId.Text + "_128.jpg") }
+            } else { $portraitStatus.Text = 'Portrait service unavailable; normal gameplay may continue.' }
+        } elseif ($code -eq 0 -and $script:current.Kind -eq 'preset') {
+            $fields = $out.TrimEnd([char]13,[char]10).Split([char]9)
+            $groupBox.Text = $fields[0]
+            if ($fields.Count -eq 7) { for ($i=0;$i -lt 6;$i++) { $devFields[$i].Text = $fields[$i+1] } }
         } elseif ($script:current.Kind -eq 'admin-action') {
             $message = if ($code -eq 0) { $out } else { $err }
             if ($message.Length -gt 16000) { $message = $message.Substring(0,16000) }
@@ -713,7 +798,7 @@ $timer.Add_Tick({
     } catch { $code = 1; Add-Log $_.Exception.Message }
     $a.Process.Dispose()
     $script:active = $null
-    if ($script:current.Kind -eq 'ready' -or $script:current.Kind -eq 'dashboard' -or $script:current.Kind -eq 'ownership' -or $script:current.Kind -eq 'admin-action') {
+    if ($script:current.Kind -eq 'ready' -or $script:current.Kind -eq 'dashboard' -or $script:current.Kind -eq 'ownership' -or $script:current.Kind -eq 'admin-action' -or $script:current.Kind -in @('portrait-health','portrait-preview')) {
         $script:queue.Clear()
         Set-Busy $false
     } elseif ($code -ne 0) {
@@ -738,7 +823,7 @@ $form.Add_FormClosing({
 })
 try {
     if ($smoke) {
-        if ($tabs.TabPages.Count -ne 5 -or $script:buttons.Count -ne 34) { throw 'Desktop control inventory mismatch' }
+        if ($tabs.TabPages.Count -ne 6 -or $script:buttons.Count -ne 44) { throw 'Desktop control inventory mismatch' }
         if ($loginButton.Enabled -or $closeClient.Enabled -or -not $passwordBox.UseSystemPasswordChar) { throw 'Desktop client controls unsafe at startup' }
         if ($botStart.Enabled -or $botStop.Enabled -or $dashboard.Enabled -or $modeBox.SelectedIndex -ne 0) { throw 'Unsafe initial admin state' }
         if (@($adminButtons + $botActionButtons + @($restartGroup) | Where-Object Enabled).Count -ne 0) { throw 'Admin actions enabled before ownership' }

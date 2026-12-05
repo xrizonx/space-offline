@@ -298,7 +298,7 @@ fn desktop_start(root: &Path, client: &Path, signup: bool, id: &str, mode: &str,
     let control = if admin { Some(desktop_control(&root,dev)?) } else { None };
     super::client_maintenance::closed_ports()?;
     let _portrait=portrait.and_then(|folder|match super::portrait_transport::start(&root,folder,&super::world(&root,dev)){
-        Ok(service)=>{println!("PORTRAIT READY 8091");Some(service)},
+        Ok(service)=>{println!("PORTRAIT READY {}",service.pid());Some(service)},
         Err(_)=>{println!("PORTRAIT UNAVAILABLE 0");None}
     });
     super::client_maintenance::closed_ports()?;

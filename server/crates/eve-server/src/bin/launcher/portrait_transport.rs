@@ -4,6 +4,7 @@ use std::os::windows::process::CommandExt;
 use eve_server::game_clock::clock::{wall,wall_sleep};
 
 pub(super) struct Transport(Child);
+impl Transport { pub(super) fn pid(&self)->u32{self.0.id()} }
 impl Drop for Transport {
     fn drop(&mut self){
         drop(self.0.stdin.take());
