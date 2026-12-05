@@ -545,3 +545,8 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 - [ ] Localization protocol-0 reader, classic FSD and full content assembly/parity remain open. Next address these before expanding features. Native patch/registry/live gameplay, complete recovery and clean-machine/performance acceptance remain operator qualification gates.
 
 - [x] Source: data-only bounded protocol-0 English localization decoder, pinned index size/MD5 verification, escaped text TSV and versioned receipt. Supports inert scalar/container/memo opcodes; rejects globals, reducers, persistence and binary protocols, duplicate message IDs and unexpected root/language/tuple shape. No token evaluation. Synthetic tests for escaped text, Unicode, memo aliasing and executable opcode refusal. Actual corpus and native type-name join/parity remain outstanding.
+
+### L7.16 — operator-confirmed reuse and dark workspace
+
+- [x] Operator log (2026-12-05): already-prepared build 3720952, six original backups, 126919 indexed local resource records, one existing preference profile (0 changes), legacy CACHEFOLDER reuse, provenance verification, and native taxonomy of 1633 groups/48 categories/53941 types passed. Dry run found all files already prepared, not a stock-generation qualification. Restoration and full content generation remain open.
+- [x] Source: replace light-bordered native TabControl with six-button dark panel navigation, theme all authored fields including nested bot inputs and owner-drawn dropdowns, remove log/inspector borders. Preserve mode/ownership gates, confirmation dialogs and all existing actions. OS-rendered titlebar, scrollbar controls and dialogs may retain Windows theme. CI/DPI visual acceptance pending.

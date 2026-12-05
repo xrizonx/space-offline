@@ -20,7 +20,7 @@ $tip = New-Object Windows.Forms.ToolTip
 $tip.AutoPopDelay = 10000
 $nl=[Environment]::NewLine
 $form = New-Object Windows.Forms.Form
-$form.Text = 'SPACE OFFLINE // IN RUST WE TRUST | L7.14 preview'
+$form.Text = 'SPACE OFFLINE // IN RUST WE TRUST | L7.16 preview'
 $form.Size = New-Object Drawing.Size(1320,870)
 $form.MinimumSize = New-Object Drawing.Size(1030,700)
 $form.AutoScaleMode = 'Dpi'
@@ -59,7 +59,7 @@ $word.AutoSize = $true
 $word.Location = New-Object Drawing.Point(82,3)
 $header.Controls.Add($word)
 $tagline = New-Object Windows.Forms.Label
-$tagline.Text = '///  IN RUST WE TRUST    |    L7.14  /  WINDOWS PREVIEW'
+$tagline.Text = '///  IN RUST WE TRUST    |    L7.16  /  WINDOWS PREVIEW'
 $tagline.ForeColor = $amber
 $tagline.AutoSize = $true
 $tagline.Location = New-Object Drawing.Point(85,43)
@@ -72,25 +72,49 @@ $workspace.RowCount=1
 [void]$workspace.ColumnStyles.Add((New-Object Windows.Forms.ColumnStyle('Percent',69)))
 [void]$workspace.ColumnStyles.Add((New-Object Windows.Forms.ColumnStyle('Percent',31)))
 $layout.Controls.Add($workspace,0,1)
-$tabs = New-Object Windows.Forms.TabControl
-$tabs.Dock = 'Fill'
-$tabs.DrawMode = 'OwnerDrawFixed'
-$tabs.SizeMode = 'Normal'
-$tabs.ItemSize = New-Object Drawing.Size(100,38)
-$tabs.Multiline = $true
-$tabs.Add_DrawItem({
-    param($sender,$eventArgs)
-    $selected = $eventArgs.Index -eq $sender.SelectedIndex
-    $fill = New-Object Drawing.SolidBrush($(if ($selected) { $tile } else { $bg }))
-    try { $eventArgs.Graphics.FillRectangle($fill,$eventArgs.Bounds) } finally { $fill.Dispose() }
-    $ink = if ($selected) { $cyan } else { $fg }
-    [Windows.Forms.TextRenderer]::DrawText($eventArgs.Graphics,$sender.TabPages[$eventArgs.Index].Text,$boldFont,$eventArgs.Bounds,$ink,([Windows.Forms.TextFormatFlags]::HorizontalCenter -bor [Windows.Forms.TextFormatFlags]::VerticalCenter))
-    if ($selected) {
-        $line = New-Object Drawing.Pen($cyan,3)
-        try { $eventArgs.Graphics.DrawLine($line,$eventArgs.Bounds.Left,($eventArgs.Bounds.Bottom-2),$eventArgs.Bounds.Right,($eventArgs.Bounds.Bottom-2)) } finally { $line.Dispose() }
-    }
-})
-$workspace.Controls.Add($tabs,0,0)
+# Use an ordinary dark panel deck instead of the native TabControl, whose
+# non-client border and inactive pages retain the light system theme.
+$deck = New-Object Windows.Forms.TableLayoutPanel
+$deck.Dock='Fill'
+$deck.BackColor=$bg
+$deck.ColumnCount=1
+$deck.RowCount=2
+[void]$deck.RowStyles.Add((New-Object Windows.Forms.RowStyle('Absolute',76)))
+[void]$deck.RowStyles.Add((New-Object Windows.Forms.RowStyle('Percent',100)))
+$workspace.Controls.Add($deck,0,0)
+$navigation=New-Object Windows.Forms.TableLayoutPanel
+$navigation.Dock='Fill'
+$navigation.BackColor=$bg
+$navigation.ColumnCount=3
+$navigation.RowCount=2
+for($i=0;$i -lt 3;$i++){[void]$navigation.ColumnStyles.Add((New-Object Windows.Forms.ColumnStyle('Percent',33.3333)))}
+for($i=0;$i -lt 2;$i++){[void]$navigation.RowStyles.Add((New-Object Windows.Forms.RowStyle('Percent',50)))}
+$deck.Controls.Add($navigation,0,0)
+$pageHost=New-Object Windows.Forms.Panel
+$pageHost.Dock='Fill'
+$pageHost.BackColor=$panel
+$deck.Controls.Add($pageHost,0,1)
+$script:pages=New-Object 'System.Collections.Generic.List[Windows.Forms.FlowLayoutPanel]'
+$script:navButtons=New-Object 'System.Collections.Generic.List[Windows.Forms.Button]'
+$script:selectedPage=-1
+function Select-Page([int]$index) {
+    if($index -lt 0 -or $index -ge $script:pages.Count){return}
+    $pageHost.SuspendLayout()
+    try {
+        for($j=0;$j -lt $script:pages.Count;$j++){
+            $selected=$j -eq $index
+            $script:pages[$j].Visible=$selected
+            $nav=$script:navButtons[$j]
+            $nav.BackColor=if($selected){$tile}else{$bg}
+            $nav.ForeColor=if($selected){$cyan}else{$muted}
+            $nav.FlatAppearance.BorderColor=if($selected){$cyan}else{$edge}
+            $nav.AccessibleDescription=if($selected){'Selected section'}else{'Open section'}
+        }
+        $script:selectedPage=$index
+        $script:pages[$index].BringToFront()
+        Reflow-Page $script:pages[$index]
+    } finally {$pageHost.ResumeLayout()}
+}
 $inspector = New-Object Windows.Forms.TableLayoutPanel
 $inspector.Dock='Fill'
 $inspector.ColumnCount=1
@@ -126,13 +150,15 @@ $issueText.ReadOnly=$true
 $issueText.ScrollBars='Vertical'
 $issueText.BackColor=$bg
 $issueText.ForeColor=$fg
-$issueText.BorderStyle='FixedSingle'
+$issueText.BorderStyle='None'
 $issueText.Dock='Fill'
-$issueText.Text='Select an action. Results and recovery guidance appear here.'+$nl+$nl+'L7.13 features retained: legacy restoration, protected paired snapshots, log retention, native taxonomy preview and runtime benchmark.'+$nl+$nl+'Full semantic extraction and live client qualification remain outstanding.'
+$issueText.Text='Select an action. Results and recovery guidance appear here.'+$nl+$nl+'Legacy restoration, protected paired snapshots, log retention, taxonomy, dogma, English localization and runtime benchmark.'+$nl+$nl+'Full semantic extraction and live client qualification remain outstanding.'
 $inspector.Controls.Add($issueText,0,3)
 $inspectPorts=New-Object Windows.Forms.Button
 $inspectPorts.Text='Check maintenance ports'
 $inspectPorts.FlatStyle='Flat'
+$inspectPorts.FlatAppearance.BorderColor=$edge
+$inspectPorts.UseVisualStyleBackColor=$false
 $inspectPorts.BackColor=$tile
 $inspectPorts.ForeColor=$cyan
 $inspectPorts.Dock='Fill'
@@ -143,6 +169,7 @@ $log.Multiline = $true
 $log.ReadOnly = $true
 $log.ScrollBars = 'Vertical'
 $log.WordWrap = $true
+$log.BorderStyle = 'None'
 $log.BackColor = $panel
 $log.ForeColor = $fg
 $log.Font = New-Object Drawing.Font('Consolas',10)
@@ -181,19 +208,34 @@ $script:recovery = $false
 $script:nextProbe = [DateTime]::MinValue
 $script:logSignature = ''
 function New-Page([string]$title) {
-    $page = New-Object Windows.Forms.TabPage
-    $page.Text = $title
-    $page.UseVisualStyleBackColor = $false
-    $page.BackColor = $panel
-    $page.ForeColor = $fg
-    $flow = New-Object Windows.Forms.FlowLayoutPanel
-    $flow.Dock = 'Fill'
-    $flow.FlowDirection = 'LeftToRight'
-    $flow.WrapContents = $true
-    $flow.AutoScroll = $true
-    $flow.Padding = New-Object Windows.Forms.Padding(14)
-    $page.Controls.Add($flow)
-    $tabs.TabPages.Add($page)
+    $index=$script:pages.Count
+    $flow=New-Object Windows.Forms.FlowLayoutPanel
+    $flow.Dock='Fill'
+    $flow.BackColor=$panel
+    $flow.ForeColor=$fg
+    $flow.FlowDirection='LeftToRight'
+    $flow.WrapContents=$true
+    $flow.AutoScroll=$true
+    $flow.Padding=New-Object Windows.Forms.Padding(14)
+    $flow.Visible=$false
+    $pageHost.Controls.Add($flow)
+    $script:pages.Add($flow)
+    $nav=New-Object Windows.Forms.Button
+    $nav.Text=$title
+    $nav.Tag=$index
+    $nav.AccessibleName=$title
+    $nav.Dock='Fill'
+    $nav.Margin=New-Object Windows.Forms.Padding(2)
+    $nav.FlatStyle='Flat'
+    $nav.UseVisualStyleBackColor=$false
+    $nav.FlatAppearance.BorderColor=$edge
+    $nav.FlatAppearance.MouseOverBackColor=$tile
+    $nav.BackColor=$bg
+    $nav.ForeColor=$muted
+    $nav.Font=$boldFont
+    $nav.Add_Click({param($sender,$eventArgs) Select-Page ([int]$sender.Tag)})
+    $navigation.Controls.Add($nav,($index%3),([int][Math]::Floor($index/3)))
+    $script:navButtons.Add($nav)
     return ,$flow
 }
 function New-Label($parent,[string]$text) {
@@ -209,6 +251,7 @@ function New-Button($parent,[string]$name,[string]$text,[scriptblock]$action) {
     $b.Text = $text
     $b.Size = New-Object Drawing.Size(300,52)
     $b.FlatStyle = 'Flat'
+    $b.UseVisualStyleBackColor = $false
     $b.FlatAppearance.BorderColor = $edge
     $b.FlatAppearance.MouseOverBackColor = [Drawing.Color]::FromArgb(30,64,80)
     $b.FlatAppearance.MouseDownBackColor = [Drawing.Color]::FromArgb(22,82,100)
@@ -230,6 +273,7 @@ function New-PathBox($parent,[string]$name) {
     $box.Name = $name
     $box.Width = 780
     $box.BackColor = $bg
+    $box.BorderStyle = 'FixedSingle'
     $box.ForeColor = $fg
     $parent.Controls.Add($box)
     return ,$box
@@ -1077,23 +1121,56 @@ $form.Add_FormClosing({
         $status.Text = 'A native operation is active. Close after it completes.'
     }
 })
-foreach ($page in $tabs.TabPages) {
-    $flow=$page.Controls[0]
-    $flow.Add_SizeChanged({ param($sender,$eventArgs) Reflow-Page $sender })
+# Theme every authored input (including nested bot fields); native OS
+# scrollbar arrows, disabled controls and system dialogs retain OS rendering.
+function Set-DarkInputs($parent) {
+    foreach($c in $parent.Controls) {
+        if($c -is [Windows.Forms.TextBox]) {
+            $c.BackColor=$bg; $c.ForeColor=$fg
+            $c.BorderStyle='FixedSingle'
+        } elseif($c -is [Windows.Forms.ComboBox]) {
+            $c.BackColor=$bg; $c.ForeColor=$fg
+            $c.FlatStyle='Flat'; $c.DrawMode='OwnerDrawFixed'
+            $c.Add_DrawItem({
+                param($sender,$eventArgs)
+                if($eventArgs.Index -lt 0){return}
+                $selected=($eventArgs.State -band [Windows.Forms.DrawItemState]::Selected) -ne 0
+                $brush=New-Object Drawing.SolidBrush($(if($selected){$tile}else{$bg}))
+                try{$eventArgs.Graphics.FillRectangle($brush,$eventArgs.Bounds)}finally{$brush.Dispose()}
+                [Windows.Forms.TextRenderer]::DrawText($eventArgs.Graphics,[string]$sender.Items[$eventArgs.Index],$sender.Font,$eventArgs.Bounds,$fg,([Windows.Forms.TextFormatFlags]::Left -bor [Windows.Forms.TextFormatFlags]::VerticalCenter))
+                $eventArgs.DrawFocusRectangle()
+            })
+        } elseif($c -is [Windows.Forms.NumericUpDown]) {
+            $c.BackColor=$bg; $c.ForeColor=$fg; $c.BorderStyle='FixedSingle'
+        } elseif($c -is [Windows.Forms.CheckBox]) {
+            $c.BackColor=$panel; $c.ForeColor=$fg; $c.FlatStyle='Flat'
+            $c.UseVisualStyleBackColor=$false; $c.FlatAppearance.BorderColor=$edge
+            $c.FlatAppearance.CheckedBackColor=$tile
+        } elseif($c -is [Windows.Forms.FlowLayoutPanel]) {
+            $c.BackColor=$panel; $c.ForeColor=$fg
+        } elseif($c -is [Windows.Forms.Label]) {
+            $c.BackColor=$panel; $c.ForeColor=$fg
+        }
+        if($c.HasChildren -and $c -isnot [Windows.Forms.NumericUpDown]){Set-DarkInputs $c}
+    }
 }
-$tabs.Add_SelectedIndexChanged({
-    if ($tabs.SelectedTab -and $tabs.SelectedTab.Controls.Count) { Reflow-Page $tabs.SelectedTab.Controls[0] }
-})
+foreach($flow in $script:pages){
+    Set-DarkInputs $flow
+    $flow.Add_SizeChanged({param($sender,$eventArgs) Reflow-Page $sender})
+}
 $form.PerformLayout()
-foreach ($page in $tabs.TabPages) { Reflow-Page $page.Controls[0] }
+Select-Page 0
 try {
     if ($smoke) {
-        if ($tabs.TabPages.Count -ne 6 -or $script:buttons.Count -ne 53) { throw 'Desktop control inventory mismatch' }
+        if ($script:pages.Count -ne 6 -or $script:navButtons.Count -ne 6 -or $script:buttons.Count -ne 53) { throw 'Desktop control inventory mismatch' }
         if ($loginButton.Enabled -or $closeClient.Enabled -or -not $passwordBox.UseSystemPasswordChar) { throw 'Desktop client controls unsafe at startup' }
         if ($botStart.Enabled -or $botStop.Enabled -or $dashboard.Enabled -or $modeBox.SelectedIndex -ne 0) { throw 'Unsafe initial admin state' }
         if (@($adminButtons + $botActionButtons + @($restartGroup) | Where-Object Enabled).Count -ne 0) { throw 'Admin actions enabled before ownership' }
         if (-not $log.ReadOnly -or $null -ne $script:active) { throw 'Unexpected desktop startup state' }
         if ((Quote-Arg '') -ne '""' -or (Quote-Arg 'a b') -ne '"a b"' -or (Quote-Arg 'C:\a\') -ne '"C:\a\\"') { throw 'Desktop argv encoding mismatch' }
+        Select-Page 1
+        if ($script:selectedPage -ne 1 -or $script:navButtons[1].ForeColor -ne $cyan -or $modeBox.DrawMode -ne 'OwnerDrawFixed' -or $adminResult.BackColor -ne $bg) { throw 'Dark navigation or field theme failed' }
+        Select-Page 0
         if ($null -eq $form.Icon -or $tagline.Text -notmatch 'IN RUST WE TRUST' -or -not $log.WordWrap -or -not $issueText.ReadOnly) { throw 'Desktop theme or diagnostics missing' }
         Show-Recovery 'Cannot confirm local port 26000 is closed' 'Synthetic maintenance check'
         if ($issueTitle.Text -ne 'MAINTENANCE PORT 26000' -or $issueText.Text -notmatch 'keep|stopped|stop') { throw 'Maintenance guidance classification failed' }
