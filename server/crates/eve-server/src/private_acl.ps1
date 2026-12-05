@@ -15,7 +15,9 @@ try {
     $path = [IO.Path]::GetFullPath($path).TrimEnd('\')
     if ($op -in @('file','create-file')) {
         $dir = [IO.Path]::GetDirectoryName($path)
-        if ([IO.Path]::GetFileName($path) -notmatch '^(bot-control\.(addr|token)|admin\.token|bots\.tsv|accounts\.tsv|control\.lock)$') {
+        $name=[IO.Path]::GetFileName($path)
+        $snapshot=($name -ceq 'snapshot.tsv' -and [IO.Path]::GetFileName($dir) -match '^SpaceOffline-Control-backup-[0-9a-f]{32}$')
+        if (-not $snapshot -and $name -notmatch '^(bot-control\.(addr|token)|admin\.token|bots\.tsv|accounts\.tsv|control\.lock)$') {
             throw 'Unexpected file name'
         }
     } else {

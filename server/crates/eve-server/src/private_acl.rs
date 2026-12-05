@@ -130,9 +130,16 @@ pub(crate) fn write_private(path: &Path, text: &str) -> io::Result<()> {
     file.write_all(text.as_bytes())
 }
 
+/// Create a new ACL-verified empty file for local maintenance. The fixed
+/// OS adapter enforces the permitted directory and basename policy.
+pub fn create_maintenance_file(path:&Path)->io::Result<()> {
+    if fs::symlink_metadata(path).is_ok(){return Err(io::Error::new(io::ErrorKind::AlreadyExists,"Private maintenance destination exists"));}
+    check("create-file",path)
+}
+
 /// Prevent two servers from publishing different credentials in one directory.
 /// No secret is stored in this file; the OS releases the lock on process exit.
-pub(crate) fn lock_dir(dir: &Path) -> io::Result<File> {
+pub fn lock_dir(dir: &Path) -> io::Result<File> {
     prepare_dir(dir)?;
     let path = dir.join("control.lock");
     check("create-file", &path)?;

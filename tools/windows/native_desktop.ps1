@@ -432,7 +432,7 @@ $portraitHealth.Enabled = $false
 $portraitPreview.Enabled = $false
 $portraitId.Enabled = $false
 $backups = New-Page 'Backups & storage'
-New-Label $backups 'Stopped-world world.dat snapshots only. Private control files, logs and client resources are excluded. Close all game clients and servers.'
+New-Label $backups 'Stopped world snapshots. Optional paired private-state snapshots stay in the protected Windows profile. Close all game clients and servers.'
 $backupMode = New-Object Windows.Forms.ComboBox
 $backupMode.DropDownStyle = 'DropDownList'
 [void]$backupMode.Items.AddRange([object[]]@('Production world','Developer world'))
@@ -441,6 +441,12 @@ $backups.Controls.Add($backupMode)
 New-Button $backups 'backupWorld' 'Create verified world snapshot' { Try-UI {
     $m=@('prod','dev')[$backupMode.SelectedIndex]; $id=[Guid]::NewGuid().ToString('N')
     Queue-Run @((Job 'Create stopped-world snapshot' @('world-backup',$root,$m,$id) 'mutation'))
+} }
+New-Button $backups 'backupPrivate' 'Create world + private-state snapshot' { Try-UI {
+    $m=@('prod','dev')[$backupMode.SelectedIndex]; $id=[Guid]::NewGuid().ToString('N')
+    if ([Windows.Forms.MessageBox]::Show('Close all clients, bots and servers. Create a world snapshot and separately preserve persistent private controls in the ACL-protected Windows profile?','Confirm paired snapshot','YesNo','Warning') -eq 'Yes') {
+        Queue-Run @((Job 'Create stopped-world snapshot' @('world-backup',$root,$m,$id) 'mutation'),(Job 'Create protected private snapshot' @('private-backup',$root,$m,$id,'confirm-stopped-private-snapshot') 'mutation'))
+    }
 } }
 New-Button $backups 'listBackups' 'List world snapshots' { Try-UI { Queue-Run @((Job 'List selected world snapshots' @('world-backups',$root,(@('prod','dev')[$backupMode.SelectedIndex])))) } }
 New-Label $backups 'Snapshot ID to restore (current world will be backed up first)'
@@ -451,6 +457,19 @@ New-Button $backups 'restoreWorld' 'Restore verified world snapshot' { Try-UI {
     if ($id -notmatch '^[0-9a-fA-F]{32}$') { throw 'Enter a snapshot ID from List world snapshots.' }
     if ([Windows.Forms.MessageBox]::Show('Replace selected stopped world with this verified snapshot? The current world will be preserved first.','Confirm restore','YesNo','Warning') -eq 'Yes') {
         Queue-Run @((Job 'Restore stopped-world snapshot' @('world-restore',$root,(@('prod','dev')[$backupMode.SelectedIndex]),$id,[Guid]::NewGuid().ToString('N'),'confirm-stopped-world-restore') 'mutation'))
+    }
+} }
+New-Label $backups 'Private recovery: first restore the matching world snapshot. Enter or retain the safety ID for a retry. Only persistent accounts/bots/admin files are restored.'
+$privateSafety = New-PathBox $backups 'privateSafetyId'
+$privateSafety.MaxLength=32
+New-Button $backups 'restorePrivate' 'Restore matching private-state snapshot' { Try-UI {
+    $id=$backupId.Text.Trim().ToLowerInvariant()
+    if ($id -notmatch '^[0-9a-f]{32}$') { throw 'Enter the paired world snapshot ID.' }
+    if (-not $privateSafety.Text.Trim()) { $privateSafety.Text=[Guid]::NewGuid().ToString('N') }
+    $safety=$privateSafety.Text.Trim().ToLowerInvariant()
+    if ($safety -notmatch '^[0-9a-f]{32}$' -or $safety -eq $id) { throw 'Distinct valid safety ID required.' }
+    if ([Windows.Forms.MessageBox]::Show('Restore only the matching private snapshot after restoring its world? Current private files are saved in a safety snapshot; retain this safety ID for retry. All game processes must be stopped.','Confirm private restoration','YesNo','Warning') -eq 'Yes') {
+        Queue-Run @((Job 'Restore verified matching private state' @('private-restore',$root,(@('prod','dev')[$backupMode.SelectedIndex]),$id,$safety,'confirm-matching-world-private-restore') 'mutation'))
     }
 } }
 New-Button $backups 'logInventory' 'Measure session log storage' { Queue-Run @((Job 'Managed log inventory' @('log-inventory',$root))) }
@@ -864,7 +883,7 @@ $form.Add_FormClosing({
 })
 try {
     if ($smoke) {
-        if ($tabs.TabPages.Count -ne 6 -or $script:buttons.Count -ne 48) { throw 'Desktop control inventory mismatch' }
+        if ($tabs.TabPages.Count -ne 6 -or $script:buttons.Count -ne 50) { throw 'Desktop control inventory mismatch' }
         if ($loginButton.Enabled -or $closeClient.Enabled -or -not $passwordBox.UseSystemPasswordChar) { throw 'Desktop client controls unsafe at startup' }
         if ($botStart.Enabled -or $botStop.Enabled -or $dashboard.Enabled -or $modeBox.SelectedIndex -ne 0) { throw 'Unsafe initial admin state' }
         if (@($adminButtons + $botActionButtons + @($restartGroup) | Where-Object Enabled).Count -ne 0) { throw 'Admin actions enabled before ownership' }
