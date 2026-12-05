@@ -62,8 +62,17 @@ fn inspect(dir:&Path,restore:bool)->Result<Option<Change>,String>{
     let path=dir.join("prefs.ini");
     let receipt=dir.join(RECEIPT);
     let stage=dir.join(STAGE);
-    if exists(&dir.join("prefs.ini.eveoffline-prior.json"))?{return Err("Legacy preference receipt present; use established restore tool first".into());}
     let now=current(&path)?;
+    if exists(&dir.join("prefs.ini.eveoffline-prior.json"))?{
+        if restore{return Err("Legacy preference receipt present; use established restore tool first".into());}
+        if exists(&receipt)?||exists(&stage)?{return Err("Mixed native and legacy preference receipts; preserve both".into());}
+        // Upgrade compatibility: keep a correct legacy-prepared profile
+        // unchanged. Never reinterpret its prior-value receipt as native.
+        if let Some(bytes)=&now{
+            if super::client_settings::validate_prefs(bytes).is_ok(){return Ok(None);}
+        }
+        return Err("Legacy preference receipt needs established repair before native preparation".into());
+    }
     let has_receipt=exists(&receipt)?;
     if restore&&!has_receipt{
         if exists(&stage)?{return Err("Orphaned preference staging file; inspect before retry".into());}
@@ -88,6 +97,11 @@ fn change(profile:&Path,restore:bool)->Result<usize,String>{
         dirs(profile)?;
     }
     unlinked(profile)?;
+    let lock_path=profile.join(".eveoffline-native-prefs.lock");
+    if exists(&lock_path)? && lock_path.metadata().map_err(|e|e.to_string())?.len()!=0{return Err("Unexpected preference lock contents".into());}
+    let lock=OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock_path).map_err(|e|e.to_string())?;
+    unlinked(&lock_path)?;
+    lock.try_lock().map_err(|_|"Another native preference operation is active")?;
     let mut selected=Vec::new();
     for (i,row) in fs::read_dir(profile).map_err(|e|e.to_string())?.enumerate(){
         if i>=4096{return Err("Too many settings entries".into());}
@@ -99,7 +113,14 @@ fn change(profile:&Path,restore:bool)->Result<usize,String>{
     }
     if selected.is_empty()&&!restore{let dir=profile.join("settings");dirs(&dir)?;selected.push(dir);}
     let mut plan=Vec::new();
-    for dir in selected{if let Some(c)=inspect(&dir,restore)?{plan.push(c);}}
+    let mut total=0usize;
+    for dir in selected{
+        if let Some(c)=inspect(&dir,restore)?{
+            total=total.checked_add(c.old.as_ref().map_or(0,Vec::len)).and_then(|n|n.checked_add(c.new.len())).ok_or("Preference plan size overflow")?;
+            if total>64*1024*1024{return Err("Preference plan exceeds 64 MiB memory budget".into());}
+            plan.push(c);
+        }
+    }
     // All input states checked before publishing any file. No new receipt
     // for already-correct settings or no-op restores.
     for c in &plan{
@@ -162,6 +183,20 @@ mod tests{
         assert_eq!(change(&root,true).unwrap(),1);
         assert_eq!(fs::read(&p).unwrap(),old);
         assert_eq!(change(&root,true).unwrap(),0);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]fn prepared_legacy_profile_is_preserved(){
+        let root=std::env::temp_dir().join(format!("eve-native-pref-legacy-{}",std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let dir=root.join("settings");fs::create_dir(&dir).unwrap();
+        let p=dir.join("prefs.ini");let receipt=dir.join("prefs.ini.eveoffline-prior.json");
+        let prepared=super::super::client_settings::rewrite_prefs(b"unrelated=keep\r\n").unwrap();
+        fs::write(&p,&prepared).unwrap();fs::write(&receipt,b"legacy receipt fixture").unwrap();
+        assert_eq!(change(&root,false).unwrap(),0);
+        assert_eq!(fs::read(&p).unwrap(),prepared);
+        assert!(change(&root,true).is_err());
+        assert_eq!(fs::read(&receipt).unwrap(),b"legacy receipt fixture");
+        assert!(!dir.join(RECEIPT).exists());
         fs::remove_dir_all(root).unwrap();
     }
     #[test]fn receipt_rejects_corruption(){

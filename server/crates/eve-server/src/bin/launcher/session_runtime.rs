@@ -57,10 +57,16 @@ fn emit(output: &mut impl Write, event: &str, role: usize, value: i64) -> bool {
     writeln!(output, "{event} {} {value}", NAMES[role]).and_then(|_| output.flush()).is_ok()
 }
 
-fn read_frame(input: &mut impl Read) -> Result<Option<Vec<String>>, ()> {
+fn read_frame_with_start(input: &mut impl Read, initial:bool) -> Result<Option<Vec<String>>, ()> {
     let mut size = [0_u8; 4];
     if input.read(&mut size[..1]).map_err(|_| ())? == 0 { return Ok(None); }
     input.read_exact(&mut size[1..]).map_err(|_| ())?;
+    // .NET redirected input can emit one UTF-8 preamble. It is not a
+    // valid frame size and is accepted only before the very first command.
+    if initial && size[..3]==[0xef,0xbb,0xbf] {
+        size[0]=size[3];
+        input.read_exact(&mut size[1..]).map_err(|_| ())?;
+    }
     let size = u32::from_le_bytes(size) as usize;
     if size == 0 || size > MAX_FRAME { return Err(()); }
     let mut bytes = vec![0; size];
@@ -69,6 +75,10 @@ fn read_frame(input: &mut impl Read) -> Result<Option<Vec<String>>, ()> {
     let fields: Vec<_> = text.split('\0').map(str::to_owned).collect();
     if fields.len() > 5 || fields[0].is_empty() { return Err(()); }
     Ok(Some(fields))
+}
+#[cfg(test)]
+fn read_frame(input:&mut impl Read)->Result<Option<Vec<String>>,()>{
+    read_frame_with_start(input,false)
 }
 
 struct Config {
@@ -131,7 +141,9 @@ fn session(config: Config, server: Owned) -> Result<(), String> {
     let signal = Arc::clone(&disconnected);
     let reader = std::thread::Builder::new().name("session-control".into()).spawn(move || {
         let mut input = io::stdin().lock();
-        while let Ok(Some(fields)) = read_frame(&mut input) {
+        let mut initial=true;
+        while let Ok(Some(fields)) = read_frame_with_start(&mut input,initial) {
+            initial=false;
             // Never block the pipe reader behind a flooded command queue.
             // An unexpected overflow is a protocol fault and drains the session.
             if tx.try_send(fields).is_err() { break; }
@@ -259,10 +271,32 @@ fn desktop_mode(mode: &str) -> Result<(bool,bool), String> {
 #[cfg(windows)]
 pub(super) fn desktop_control_path(root: &Path, dev: bool) -> Result<PathBuf,String> {
     let canonical = std::fs::canonicalize(root).map_err(|e|e.to_string())?;
-    let identity = super::client_verify::sha(canonical.to_string_lossy().to_lowercase().as_bytes());
-    let parent = eve_server::private_acl::control_root().map_err(|e|e.to_string())?;
-    let path = parent.join(format!("SpaceOffline-Control-desktop-{}-{}", if dev {"dev"} else {"prod"}, &identity[..16]));
-    Ok(path)
+    let text=canonical.to_str().ok_or("Invalid control root encoding")?;
+    let desktop_id=super::client_verify::sha(text.to_lowercase().as_bytes());
+    let parent=eve_server::private_acl::control_root().map_err(|e|e.to_string())?;
+    let mode=if dev{"dev"}else{"prod"};
+    let desktop=parent.join(format!("SpaceOffline-Control-desktop-{mode}-{}",&desktop_id[..16]));
+    let plain=text.strip_prefix(r"\\?\").unwrap_or(text);
+    // Python used resolve().casefold(), not canonicalize() with a verbatim
+    // prefix. For ASCII local paths the identity can be reproduced exactly.
+    // Do not guess at Unicode casefold differences or network shares.
+    if !plain.is_ascii()||plain.as_bytes().get(1)!=Some(&b':'){
+        return Err("Native administration needs an ASCII local installation path to match legacy control identity".into());
+    }
+    let legacy_id=super::client_verify::sha(plain.to_ascii_lowercase().as_bytes());
+    let legacy=parent.join(format!("SpaceOffline-Control-{mode}-{}",&legacy_id[..16]));
+    let exists=|path:&Path|->Result<bool,String>{
+        match std::fs::symlink_metadata(path){
+            Ok(_)=>{unlinked(path)?;if !path.is_dir(){return Err("Invalid private control directory".into());}Ok(true)}
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(false),
+            Err(e)=>Err(e.to_string()),
+        }
+    };
+    match (exists(&legacy)?,exists(&desktop)?){
+        (true,true)=>Err("Both legacy and desktop control directories exist; preserve both and resolve ownership before startup".into()),
+        (false,true)=>Ok(desktop), // preserve previously created desktop state
+        _=>Ok(legacy),
+    }
 }
 #[cfg(windows)]
 fn desktop_control(root:&Path,dev:bool)->Result<PathBuf,String>{
@@ -376,5 +410,10 @@ mod tests {
         assert!(read_frame(&mut &b"\xff\xff\xff\xff"[..]).is_err());
         assert!(read_frame(&mut &b"\x03\x00\x00\x00x"[..]).is_err());
         assert!(read_frame(&mut &b""[..]).unwrap().is_none());
+        let mut with_bom=b"\xef\xbb\xbf".to_vec();
+        with_bom.extend_from_slice(&input);
+        let mut reader=with_bom.as_slice();
+        assert_eq!(read_frame_with_start(&mut reader,true).unwrap().unwrap(),["start-bot","path","log"]);
+        assert!(read_frame_with_start(&mut with_bom.as_slice(),false).is_err());
     }
 }

@@ -63,6 +63,7 @@ $script:botPending = $false
 $script:mode = 'solo'
 $script:nextStats = [DateTime]::MinValue
 $script:nextOwnership = [DateTime]::MinValue
+$script:nextPortraitHealth = [DateTime]::MinValue
 $script:portraitPid = 0
 $script:cpuLast = @{}
 $script:botLogPath = ''
@@ -508,6 +509,8 @@ function Start-Session {
     $proc = New-Object Diagnostics.Process
     $proc.StartInfo = $info
     if (-not $proc.Start()) { throw 'Native session could not start' }
+    # Force any .NET writer preamble ahead of the first binary frame.
+    $proc.StandardInput.Flush()
     $script:session = @{ Process=$proc; Line=$proc.StandardOutput.ReadLineAsync(); Err=$proc.StandardError.ReadToEndAsync(); Log=(Join-Path $root "logs/windows/server-$id.log"); ExitSeen=$false }
     $script:serverPid = 0
     $script:ready = $false
@@ -622,6 +625,7 @@ function Refresh-Session {
         if ($null -eq $line) { $s.Line = $null; break }
         if ($line -match '^PORTRAIT READY ([0-9]+)$') {
             $script:portraitPid = [uint32]$Matches[1]
+            $script:nextPortraitHealth = [DateTime]::UtcNow.AddSeconds(30)
             $portraitStatus.Text = 'Local portrait listener ready on 127.0.0.1:8091'
             Set-Busy ($null -ne $script:active)
         } elseif ($line -eq 'PORTRAIT UNAVAILABLE 0') {
@@ -700,6 +704,10 @@ function Refresh-Session {
         $script:nextOwnership = [DateTime]::UtcNow.AddSeconds(30)
         $adminFlag = if ($script:mode -eq 'solo') { '0' } else { '1' }
         Queue-Run @((Job 'Rechecking local listener ownership' @('listeners-owned',$script:serverPid.ToString(),$adminFlag) 'ownership'))
+    }
+    if ($script:portraitPid -ne 0 -and -not $script:stopping -and $null -eq $script:active -and [DateTime]::UtcNow -ge $script:nextPortraitHealth) {
+        $script:nextPortraitHealth = [DateTime]::UtcNow.AddSeconds(60)
+        Queue-Run @((Job 'Periodic portrait ownership check' @('listener-owned','8091',$script:portraitPid.ToString()) 'portrait-health'))
     }
     if ([DateTime]::UtcNow -ge $script:nextStats) {
         $script:nextStats = [DateTime]::UtcNow.AddSeconds(5)

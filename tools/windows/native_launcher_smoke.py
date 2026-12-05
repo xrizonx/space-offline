@@ -299,6 +299,25 @@ def desktop_portrait_transport_fixture(binary):
         (agents / "agents.tsv").write_text("agent_id\n3020089\n", encoding="utf-8")
         jpg = b"\xff\xd8\xffsynthetic\xff\xd9"
         (folder / "3020089_128.jpg").write_bytes(jpg)
+        # Exercise the real roster worker without the HTTP adapter, with
+        # plain binary stdin and the .NET UTF-8 preamble case.
+        import struct
+        hello = b"SO-PORTRAIT-2"
+        request = b"GET /Character/3020089_128.jpg HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+        frame = lambda b: struct.pack("<I", len(b)) + b
+        for preamble in (b"", b"\xef\xbb\xbf"):
+            run = subprocess.run([str(binary), "portrait-roster-worker", str(folder),
+                                  str(root / "bundle"), str(root / "missing-world")],
+                                 input=preamble + frame(hello) + frame(request),
+                                 capture_output=True, timeout=15, check=True)
+            size = struct.unpack_from("<I", run.stdout)[0]
+            if run.stdout[4:4+size] != b"READY portrait-worker-2":
+                raise ValueError("Roster handshake did not return v2 readiness")
+            at = 4 + size
+            n = struct.unpack_from("<I", run.stdout, at)[0]
+            reply = run.stdout[at+4:]
+            if len(reply) != n or not reply.startswith(b"HTTP/1.1 200") or not reply.endswith(jpg):
+                raise ValueError("Roster framing or HTTP response mismatch")
         env = os.environ.copy()
         env.update(SPACE_OFFLINE_PORTRAIT_BINARY=str(binary),
                    SPACE_OFFLINE_PORTRAIT_FOLDER=str(folder),
@@ -335,7 +354,7 @@ def desktop_portrait_transport_fixture(binary):
                     response=conn.getresponse()
                     data=response.read()
                     if response.status != expected or (body is not None and data != body):
-                        raise ValueError("Desktop portrait response mismatch")
+                        raise ValueError(f"Desktop portrait response mismatch: {method} {url}, status {response.status}, bytes {len(data)}")
                 finally:
                     conn.close()
             # Fragmented header should exercise the same persistent worker.

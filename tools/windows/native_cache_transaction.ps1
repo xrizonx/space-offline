@@ -81,13 +81,22 @@ try {
     $legacy=Join-Path $client '.eveoffline-cachefolder-prior.json'
     $path=Join-Path $client '.eveoffline-native-cache-prior'
     $lockPath=Join-Path $client '.eveoffline-native-cache.lock'
-    if (Test-Path -LiteralPath $legacy) { throw 'Legacy CACHEFOLDER receipt present; use legacy restoration first' }
+    $hasLegacy=Test-Path -LiteralPath $legacy
+    if ($hasLegacy) { Assert-Regular $legacy }
     if (Test-Path -LiteralPath $lockPath) { Assert-Regular $lockPath }
     $lock=[IO.File]::Open($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
     if ($lock.Length -ne 0) { throw 'Unexpected cache lock contents' }
     $has=Test-Path -LiteralPath $path
     $now=Read-Cache
     $desired=@{Kind=1;Value=$target}
+    if ($hasLegacy) {
+        if ($has) { throw 'Mixed native and legacy CACHEFOLDER receipts; preserve both' }
+        if ($action -eq 'apply' -and (Same $now $desired)) {
+            [Console]::WriteLine('Existing legacy-prepared CACHEFOLDER verified; legacy receipt retained.')
+            exit 0
+        }
+        throw 'Legacy CACHEFOLDER receipt present; use established repair or restoration'
+    }
     if ($has) { $old=Read-Receipt $path $target }
     elseif ($action -eq 'restore') { [Console]::WriteLine('No native CACHEFOLDER receipt; registry unchanged.'); exit 0 }
     else { $old=$now }

@@ -101,7 +101,7 @@ pub(super) fn transform_pipe() -> Result<(), String> {
     io::stdout().lock().write_all(&out).map_err(|_|"Cannot return prepared preferences".into())
 }
 
-fn validate_prefs(data: &[u8]) -> Result<(), String> {
+pub(super) fn validate_prefs(data: &[u8]) -> Result<(), String> {
     inspect_prefs(data, true)
 }
 

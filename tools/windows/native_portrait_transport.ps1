@@ -85,9 +85,19 @@ public static class SpaceOfflinePortraitTransport {
             info.UseShellExecute=false; info.CreateNoWindow=true;
             info.RedirectStandardInput=true; info.RedirectStandardOutput=true;
             worker=Process.Start(info);
+            // Flush the text writer BEFORE obtaining the raw pipe. On .NET
+            // Framework this may have already emitted a UTF-8 preamble.
+            // The Rust roster handshake permits it once, not on any request.
+            byte[] preamble=worker.StandardInput.Encoding.GetPreamble();
+            if(preamble.Length!=0 && !(preamble.Length==3 && preamble[0]==0xef && preamble[1]==0xbb && preamble[2]==0xbf))
+                throw new InvalidDataException("Unsupported worker stdin encoding preamble");
+            worker.StandardInput.Flush();
             input=worker.StandardInput.BaseStream; output=worker.StandardOutput.BaseStream;
-            byte[] ready=Bounded(delegate { return Frame(output,128); },165000);
-            if(Encoding.ASCII.GetString(ready)!="READY portrait-worker-1") throw new InvalidDataException("Worker readiness mismatch");
+            byte[] ready=Bounded(delegate {
+                Send(input,Encoding.ASCII.GetBytes("SO-PORTRAIT-2"));
+                return Frame(output,128);
+            },165000);
+            if(Encoding.ASCII.GetString(ready)!="READY portrait-worker-2") throw new InvalidDataException("Worker readiness mismatch");
             if(closed) return 0;
             listener=new TcpListener(IPAddress.Loopback,8091);
             listener.ExclusiveAddressUse=true; listener.Start(8);
@@ -102,6 +112,7 @@ public static class SpaceOfflinePortraitTransport {
                         catch(IOException) { continue; }
                         if(closed) break;
                         if(request==null) { Error(stream,"400 Bad Request"); continue; }
+                        if(request.Length>MaxRequest) { Error(stream,"431 Request Header Fields Too Large"); continue; }
                         byte[] response;
                         try {
                             response=Bounded(delegate { Send(input,request); return Frame(output,MaxReply); },8000);
@@ -123,7 +134,7 @@ public static class SpaceOfflinePortraitTransport {
         } finally {
             if(listener!=null) listener.Stop();
             if(worker!=null) {
-                try { if(input!=null) input.Close(); } catch(IOException) {}
+                try { worker.StandardInput.Close(); } catch(IOException) {}
                 if(!worker.WaitForExit(3000)) { worker.Kill(); worker.WaitForExit(3000); }
                 if(output!=null) output.Dispose();
                 worker.Dispose();

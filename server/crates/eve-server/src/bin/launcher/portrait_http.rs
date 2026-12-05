@@ -120,17 +120,27 @@ pub(super) fn handle(index: &Index, request: &[u8], output: &mut impl Write) -> 
 const MAX_INDEX: usize = 32 * 1024 * 1024;
 const MAX_REPLY: usize = MAX_IMAGE as usize + 1024;
 
-fn frame(input: &mut impl Read, max: usize) -> Result<Option<Vec<u8>>, String> {
+fn frame_with_start(input: &mut impl Read, max: usize, initial: bool) -> Result<Option<Vec<u8>>, String> {
     let mut prefix = [0_u8; 4];
     if input.read(&mut prefix[..1]).map_err(|e| e.to_string())? == 0 {
         return Ok(None);
     }
     input.read_exact(&mut prefix[1..]).map_err(|_| "Incomplete portrait frame length")?;
+    // Windows .NET Framework's redirected StandardInput StreamWriter may
+    // emit an encoding preamble before BaseStream is used. Only the first
+    // explicitly negotiated roster handshake may consume a single UTF-8 BOM.
+    if initial && prefix[..3] == [0xef, 0xbb, 0xbf] {
+        prefix[0] = prefix[3];
+        input.read_exact(&mut prefix[1..]).map_err(|_| "Incomplete initial portrait frame length")?;
+    }
     let n = u32::from_le_bytes(prefix) as usize;
-    if n == 0 || n > max { return Err("Portrait frame exceeds limit".into()); }
+    if n == 0 || n > max { return Err(format!("Portrait frame length {n} exceeds limit {max}")); }
     let mut data = vec![0_u8; n];
     input.read_exact(&mut data).map_err(|_| "Incomplete portrait frame")?;
     Ok(Some(data))
+}
+fn frame(input: &mut impl Read, max: usize) -> Result<Option<Vec<u8>>, String> {
+    frame_with_start(input,max,false)
 }
 
 fn reply(output: &mut impl Write, data: &[u8]) -> Result<(), String> {
@@ -190,6 +200,9 @@ pub(super) fn serve_pipe(root: &Path) -> Result<(), String> {
 
 fn serve_index(index:&Index,input:&mut impl Read,output:&mut impl Write)->Result<(),String>{
     reply(output, b"READY portrait-worker-1")?;
+    serve_requests(index,input,output)
+}
+fn serve_requests(index:&Index,input:&mut impl Read,output:&mut impl Write)->Result<(),String>{
     while let Some(request) = frame(input, MAX_REQUEST)? {
         let mut response = Vec::new();
         handle(index, &request, &mut response).map_err(|e| e.to_string())?;
@@ -202,7 +215,17 @@ pub(super) fn serve_roster(root:&Path,bundle:&Path,world:&Path)->Result<(),Strin
     let root=std::path::absolute(root).map_err(|e|e.to_string())?;
     let index=super::portrait_index::scan(&root,&super::portrait_index::agents(bundle)?,&super::portrait_index::players(world)?)?;
     if index.images.is_empty(){return Err("No usable portrait images".into());}
-    serve_index(&index,&mut std::io::stdin().lock(),&mut std::io::stdout().lock())
+    let mut input=std::io::stdin().lock();
+    let mut output=std::io::stdout().lock();
+    roster_handshake(&mut input,&mut output)?;
+    serve_requests(&index,&mut input,&mut output)
+}
+
+fn roster_handshake(input:&mut impl Read,output:&mut impl Write)->Result<(),String>{
+    if frame_with_start(input,128,true)?.as_deref()!=Some(b"SO-PORTRAIT-2"){
+        return Err("Portrait roster handshake refused".into());
+    }
+    reply(output,b"READY portrait-worker-2")
 }
 
 // One-shot, transport-free command for package smoke tests and a future
@@ -224,6 +247,26 @@ mod tests {
         assert!(frame(&mut &b"\x09\x00\x00\x00"[..], 8).is_err());
         assert!(frame(&mut &b"\x03\x00\x00\x00ab"[..], 8).is_err());
         assert_eq!(frame(&mut &b"\x03\x00\x00\x00abc"[..], 8).unwrap(), Some(b"abc".to_vec()));
+    }
+    #[test]
+    fn roster_handshake_checks_binary_framing_before_ready() {
+        let hello=b"SO-PORTRAIT-2";
+        let mut valid=(hello.len() as u32).to_le_bytes().to_vec();
+        valid.extend_from_slice(hello);
+        for preamble in [&b""[..],&b"\xef\xbb\xbf"[..]] {
+            let mut bytes=preamble.to_vec();
+            bytes.extend_from_slice(&valid);
+            bytes.extend_from_slice(b"\x03\x00\x00\x00abc");
+            let mut input=bytes.as_slice();
+            let mut out=Vec::new();
+            roster_handshake(&mut input,&mut out).unwrap();
+            assert_eq!(frame(&mut out.as_slice(),128).unwrap().as_deref(),Some(&b"READY portrait-worker-2"[..]));
+            assert_eq!(frame(&mut input,8).unwrap().as_deref(),Some(&b"abc"[..]));
+        }
+        let mut twice=b"\xef\xbb\xbf\xef\xbb\xbf".to_vec();twice.extend_from_slice(&valid);
+        assert!(roster_handshake(&mut twice.as_slice(),&mut Vec::new()).is_err());
+        assert!(frame(&mut &b"\xef\xbb\xbf\x01\x00\x00\x00x"[..],8).is_err());
+        assert!(roster_handshake(&mut &b"\x01\x00\x00\x00x"[..],&mut Vec::new()).is_err());
     }
     #[test]
     fn routes_are_numeric_and_bounded() {
