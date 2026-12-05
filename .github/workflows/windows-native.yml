@@ -19,9 +19,9 @@ permissions:
 
 concurrency:
   group: windows-native-${{ github.ref }}
-  # Keep a running Rust preview alive during rapid development. A newer
-  # pending run can replace an older pending run, but not the active build.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/windows11-rust-launcher' }}
+  # Owner requests the latest cumulative build supersede active older runs.
+  # Concurrency remains scoped to each branch; completed artifacts are retained.
+  cancel-in-progress: true
 
 jobs:
   registry:

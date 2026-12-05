@@ -12,6 +12,16 @@ SPEC.loader.exec_module(launcher)
 
 
 class LauncherTests(unittest.TestCase):
+    def test_native_provenance_command_selection(self):
+        with mock.patch.object(launcher, "native_command") as command:
+            launcher.verify_native_bundle(client=Path("fixture"))
+            command.assert_called_once_with("bundle-verify-client", launcher.ROOT, Path("fixture"), binary=None, timeout=180)
+        with mock.patch.object(launcher, "native_command") as command:
+            launcher.verify_native_bundle(client=Path("fixture"), full=False)
+            command.assert_called_once_with("bundle-verify-sources", launcher.ROOT, Path("fixture"), binary=None, timeout=180)
+        with self.assertRaises(ValueError):
+            launcher.verify_native_bundle(full=False)
+
     def test_native_bundle_failure_does_not_fall_back(self):
         error = launcher.subprocess.CalledProcessError(2, ["bundle-verify"], stderr=b"Content file integrity mismatch")
         with mock.patch.object(launcher, "native_command", side_effect=error), \

@@ -388,6 +388,81 @@ def bundle_integrity_fixture(binary):
     print("PASS: native content integrity matches hashlib, rejects stale inputs, duplicates, traversal and interrupted preparation")
 
 
+def client_provenance_fixture(binary):
+    import hashlib
+    with tempfile.TemporaryDirectory(prefix="native client provenance ") as tmp:
+        base=Path(tmp)
+        root=base / "server"
+        tools=root / "tools"
+        tools.mkdir(parents=True)
+        (tools / "content.py").write_bytes(b"# synthetic\n")
+        extractor=hashlib.sha256((tools / "content.py").read_bytes()).hexdigest()
+        bundle=root / "out/content"
+        bundle.mkdir(parents=True)
+        client=base / "tq-offline"
+        (client / "bin64").mkdir(parents=True)
+        (client / "bin64/exefile.exe").write_bytes(b"synthetic not executable")
+        (client / "start.ini").write_text("build=3720952\n", encoding="utf-8")
+        (client / "code.ccp").write_bytes(b"synthetic archive")
+        provenance=root / "out/pyc-source.sha256"
+        provenance.write_text(hashlib.sha256((client / "code.ccp").read_bytes()).hexdigest(), encoding="ascii")
+        pyc=root / "out/pyc/example.pyc"
+        pyc.parent.mkdir()
+        pyc.write_bytes(b"synthetic bytecode")
+        pyc_md5=hashlib.md5(pyc.read_bytes(), usedforsecurity=False).hexdigest()
+        resource=base / "ResFiles/aa/fixture"
+        resource.parent.mkdir(parents=True)
+        resource.write_bytes(b"synthetic resource")
+        resource_md5=hashlib.md5(resource.read_bytes(), usedforsecurity=False).hexdigest()
+        index=client / "resfileindex.txt"
+        index_text=f"res:/fixture,aa/fixture,{resource_md5},18,18\n"
+        index.write_text(index_text, encoding="utf-8")
+        files=["universe/celestials.tsv","belts/rocks.tsv","planets/pi-statics.tsv","types/typedata.tsv","types/skills.tsv"]
+        payload=b"# fixture\n1\n"
+        checksum=hashlib.sha256(payload).hexdigest()
+        for rel in files:
+            path=bundle / rel
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes(payload)
+        manifest=bundle / "MANIFEST.tsv"
+        manifest.write_text(f"format\t1.9\nclient_build\t3720952\nsystems\tall\nextractor\t{extractor}\n"
+                            + "".join(f"file\t{rel}\t1\t{checksum}\t\n" for rel in files)
+                            + f"source\tpyc:example.pyc\t{pyc_md5}\nsource\tres:/fixture\t{resource_md5.upper()}\n",
+                            encoding="utf-8")
+        def check(full=False):
+            launcher.verify_native_bundle(root=root,binary=binary,client=client,full=full)
+        def refused():
+            try:
+                check()
+            except ValueError:
+                return
+            raise ValueError("Native source provenance accepted invalid fixture")
+        check(True)
+        check()
+        pyc.write_bytes(b"changed")
+        refused()
+        pyc.write_bytes(b"synthetic bytecode")
+        archive=client / "code.ccp"
+        archive.write_bytes(b"changed")
+        refused()
+        archive.write_bytes(b"synthetic archive")
+        provenance.unlink()
+        refused()
+        provenance.write_text(hashlib.sha256(archive.read_bytes()).hexdigest(),encoding="ascii")
+        index.write_text(index_text+index_text,encoding="utf-8")
+        refused()
+        index.write_text(index_text.replace(resource_md5,"0"*32),encoding="utf-8")
+        refused()
+        index.write_text(index_text.replace("aa/fixture","../escape"),encoding="utf-8")
+        refused()
+        index.write_text(index_text,encoding="utf-8")
+        resource.unlink()
+        refused()
+        resource.write_bytes(b"synthetic resource")
+        check()
+    print("PASS: native selected-client provenance, archive SHA-256, bytecode MD5, resource index and path refusal")
+
+
 def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
     stop = launcher.ROOT / "var/windows/marker with spaces.stop"
@@ -425,6 +500,7 @@ def main():
     integrated_session_fixture(binary)
     shutdown_fixture(binary)
     bundle_integrity_fixture(binary)
+    client_provenance_fixture(binary)
     if sys.platform == "win32":
         subprocess.run([sys.executable, "-I", str(launcher.ROOT / "tools/windows/launcher.py"), "--ui-smoke"],
                        cwd=launcher.ROOT, check=True, timeout=30)

@@ -1,5 +1,5 @@
 //! Read-only pinned content integrity. Matches tools/content.py manifest
-//! rules; selected client source/cache and patch checks remain separate.
+//! rules and selected client source provenance; patch verification stays separate.
 use super::{under, unlinked, sha256::Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -75,7 +75,60 @@ fn file_rows(root: &Path, rel: &str) -> Result<(u64,String),String> {
     Ok((rows,hash.finish()))
 }
 
-fn verify(root: &Path) -> Result<usize,String> {
+fn client_sources(root: &Path, client: &Path, sources: &BTreeMap<&str,&str>) -> Result<(),String> {
+    super::client_runtime::check_client(root,client)?;
+    let provenance=under(root,"out/pyc-source.sha256");
+    match fs::symlink_metadata(&provenance) {
+        Ok(_) => {
+            let mut expected=String::new();
+            open(root,"out/pyc-source.sha256")?.take(257).read_to_string(&mut expected).map_err(|_|"Invalid bytecode provenance")?;
+            let expected=expected.trim();
+            if !hex(expected,64) || digest(client,"code.ccp")?!=expected {
+                return Err("Local code.ccp changed since extraction; prepare content again".into());
+            }
+        }
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound => {
+            if sources.keys().any(|name|name.starts_with("pyc:")) {
+                return Err("Missing local bytecode provenance; prepare content again".into());
+            }
+        }
+        Err(e) => return Err(e.to_string()),
+    }
+    let resources=client.parent().ok_or("Missing resource parent")?.join("ResFiles");
+    unlinked(&resources)?;
+    let mut reader=BufReader::with_capacity(65536,open(client,"resfileindex.txt")?);
+    let mut row=String::new();
+    let mut matched=BTreeSet::new();
+    // Match the recorded resource MD5 against the selected local index.
+    // This is not a full resource-cache hash scan, just as in the legacy tool.
+    loop {
+        row.clear();
+        let n=(&mut reader).take(MAX_LINE+1).read_line(&mut row).map_err(|e|e.to_string())?;
+        if n==0 { break; }
+        if n as u64>MAX_LINE { return Err("Resource index line exceeds limit".into()); }
+        let cols: Vec<_>=row.trim().split(',').collect();
+        if cols.len()<5 { continue; }
+        if let Some(checksum)=sources.get(cols[0]) {
+            if !matched.insert(cols[0].to_owned()) || !cols[2].eq_ignore_ascii_case(checksum) {
+                return Err("Duplicate or changed selected client resource index record".into());
+            }
+            rel_path(&resources,cols[1])?;
+        }
+    }
+    for (resource,checksum) in sources {
+        if let Some(rel)=resource.strip_prefix("pyc:") {
+            let actual=super::md5::digest(open(&under(root,"out/pyc"),rel)?).map_err(|e|e.to_string())?;
+            if !actual.eq_ignore_ascii_case(checksum) {
+                return Err("Unpacked client code changed; re-extract".into());
+            }
+        } else if !matched.contains(*resource) {
+            return Err("Selected client resource index differs from the bundle".into());
+        }
+    }
+    Ok(())
+}
+
+fn verify(root: &Path, client: Option<&Path>, full: bool) -> Result<usize,String> {
     let root=std::path::absolute(root).map_err(|e|e.to_string())?;
     let bundle=under(&root,"out/content");
     unlinked(&bundle)?;
@@ -91,7 +144,7 @@ fn verify(root: &Path) -> Result<usize,String> {
     let mut meta=BTreeMap::new();
     let mut files=BTreeMap::new();
     let mut inputs=BTreeMap::new();
-    let mut sources=BTreeSet::new();
+    let mut sources=BTreeMap::new();
     let mut casefold=BTreeSet::new();
     let mut record_count=0;
     for line in manifest.lines() {
@@ -115,7 +168,7 @@ fn verify(root: &Path) -> Result<usize,String> {
                 if !hex(checksum,64) || inputs.insert(*rel,*checksum).is_some() { return Err("Invalid or duplicate authored input".into()); }
             }
             ["source",name,checksum] => {
-                if name.is_empty() || !hex(&checksum.to_ascii_lowercase(),32) || !sources.insert(*name) {
+                if name.is_empty() || !hex(&checksum.to_ascii_lowercase(),32) || sources.insert(*name,*checksum).is_some() {
                     return Err("Invalid or duplicate content source".into());
                 }
             }
@@ -131,9 +184,11 @@ fn verify(root: &Path) -> Result<usize,String> {
     if extractor(&root)?!=meta["extractor"] { return Err("Content extractor changed; re-extract".into()); }
     let mut combined=Sha256::new();
     for (rel,(count,checksum)) in &files {
-        let (actual_rows,actual_hash)=file_rows(&bundle,rel)?;
-        if actual_rows!=*count || actual_hash!=*checksum {
-            return Err(format!("Content file integrity mismatch: {rel}"));
+        if full {
+            let (actual_rows,actual_hash)=file_rows(&bundle,rel)?;
+            if actual_rows!=*count || actual_hash!=*checksum {
+                return Err(format!("Content file integrity mismatch: {rel}"));
+            }
         }
         combined.update(rel.as_bytes()); combined.update(b"\t"); combined.update(checksum.as_bytes()); combined.update(b"\n");
     }
@@ -143,10 +198,16 @@ fn verify(root: &Path) -> Result<usize,String> {
     for (rel,checksum) in inputs {
         if digest(&root,rel)?!=checksum { return Err("Authored input changed; re-extract".into()); }
     }
+    if let Some(client)=client { client_sources(&root,client,&sources)?; }
     Ok(files.len())
 }
 pub(super) fn run(root: &Path) -> Result<(),String> {
-    let count=verify(root)?;
+    let count=verify(root,None,true)?;
     println!("Verified {count} pinned content files, rows, hashes and authored inputs");
+    Ok(())
+}
+pub(super) fn run_client(root: &Path, client: &Path, full: bool) -> Result<(),String> {
+    verify(root,Some(client),full)?;
+    println!("Verified pinned client source provenance and authored inputs");
     Ok(())
 }

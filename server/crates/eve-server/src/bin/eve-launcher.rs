@@ -24,6 +24,8 @@ mod session;
 mod session_runtime;
 #[path = "launcher/sha256.rs"]
 mod sha256;
+#[path = "launcher/md5.rs"]
+mod md5;
 #[path = "launcher/bundle_verify.rs"]
 mod bundle_verify;
 
@@ -326,6 +328,11 @@ fn run() -> Result<(), String> {
     if let [cmd, root] = args.as_slice() {
         if cmd == "bundle-verify" { return bundle_verify::run(Path::new(root)); }
     }
+    if let [cmd, root, client] = args.as_slice() {
+        if cmd == "bundle-verify-client" || cmd == "bundle-verify-sources" {
+            return bundle_verify::run_client(Path::new(root),Path::new(client),cmd=="bundle-verify-client");
+        }
+    }
     if let Some(result) = session_runtime::run(&args) { return result; }
     if let Some(result) = preferences::run(&args) { return result; }
     if let Some(result) = windows_control::run(&args) { return result; }
@@ -346,6 +353,8 @@ fn run() -> Result<(), String> {
         println!("listener-owned PORT PID");
         println!("server-ready ROOT PID ADMIN");
         println!("bundle-verify ROOT (read-only pinned bundle integrity)");
+        println!("bundle-verify-client ROOT OFFLINE_CLIENT (full bundle and client source verification)");
+        println!("bundle-verify-sources ROOT OFFLINE_CLIENT (source provenance only)");
         println!("supervise-client ROOT OFFLINE_CLIENT DIAGNOSTICS_OR_EMPTY (credential via stdin)");
         println!("log-tail PATH LIMIT");
         println!("shutdown-next CLIENT BOTS BOTS_STOPPING SERVER SERVER_STOPPING PORTRAITS");

@@ -845,10 +845,10 @@ def server_preflight(selected, dev=False, *, native=False):
         raise ValueError("A required local server port is occupied. Stop the existing server.")
     client = client_copy(selected)
     if native:
-        verify_native_bundle()
+        verify_native_bundle(client=client)
     else:
         verify_bundle()
-    verify_bundle_sources(client)
+        verify_bundle_sources(client)
     return client
 
 
@@ -871,10 +871,14 @@ def verify_bundle_sources(client, *, allow_preparing=False):
     bundle_validation.verify_sources(ROOT, client, sources)
 
 
-def verify_native_bundle(*, root=ROOT, binary=None):
-    """Native file/row/hash verification; client-source provenance remains mandatory."""
+def verify_native_bundle(*, root=ROOT, binary=None, client=None, full=True):
+    """Native read-only content integrity and selected-client provenance."""
+    if client is None and not full:
+        raise ValueError("Selected client required for provenance verification.")
+    command = "bundle-verify" if client is None else "bundle-verify-client" if full else "bundle-verify-sources"
+    arguments = (root,) if client is None else (root, client)
     try:
-        native_command("bundle-verify", root, binary=binary, timeout=180)
+        native_command(command, *arguments, binary=binary, timeout=180)
     except subprocess.CalledProcessError as exc:
         reason = (exc.stderr or b"").decode("utf-8", errors="replace").strip()
         raise ValueError("Native content verification refused: " + (reason[-500:] or "see content manifest")) from None
@@ -924,7 +928,10 @@ def prepare_launch(path):
 def verified_launch(path, server_pid=None, *, native=False):
     """Read-only client verification and local listener ownership checks."""
     client, block = prepare_launch(path)
-    verify_bundle_sources(client)
+    if native:
+        verify_native_bundle(client=client, full=False)
+    else:
+        verify_bundle_sources(client)
     if server_pid is not None and not listener_owned(PORT, server_pid, native=native):
         raise ValueError("Game port no longer belongs to the launched server.")
     return client, block, time.monotonic()
