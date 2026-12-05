@@ -93,6 +93,40 @@ pub(super) fn rewrite_prefs(data: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+// Restore only keys owned by the legacy receipt. An already restored key
+// is accepted on retry; an unrelated external edit is preserved.
+pub(super) fn restore_legacy_prefs(data:&[u8],receipt:&str)->Result<Vec<u8>,String>{
+    if data.len() as u64>MAX_PREFS{return Err("Preference file exceeds limit".into());}
+    let prior=super::preferences::legacy_pref_receipt(receipt).ok_or("Invalid legacy preference receipt")?;
+    let mut seen=[false;3];
+    let mut out=Vec::with_capacity(data.len());
+    for raw in data.split_inclusive(|&b|b==b'\n'){
+        let (line,eol):(&[u8],&[u8])=if let Some(v)=raw.strip_suffix(b"\r\n"){(v,b"\r\n")}else if let Some(v)=raw.strip_suffix(b"\n"){(v,b"\n")}else{(raw,b"")};
+        if let Some(eq)=line.iter().position(|&b|b==b'='){
+            if let Some(i)=REQUIRED.iter().position(|&(name,_)|name==trim_ascii(&line[..eq])){
+                if seen[i]{return Err("Duplicate legacy-owned preference key".into());}
+                seen[i]=true;
+                let (name,ours)=REQUIRED[i];
+                let old=prior.get(std::str::from_utf8(name).unwrap()).ok_or("Missing legacy-owned key")?.as_deref();
+                let now=&line[eq+1..];
+                if old==Some(now){out.extend_from_slice(raw);}
+                else if now==ours{
+                    if let Some(value)=old{out.extend_from_slice(name);out.push(b'=');out.extend_from_slice(value);out.extend_from_slice(eol);}
+                }else{return Err("Legacy-owned preference changed externally; retain receipt".into());}
+                continue;
+            }
+        }
+        out.extend_from_slice(raw);
+    }
+    for (i,&(name,_)) in REQUIRED.iter().enumerate(){
+        if !seen[i]&&prior.get(std::str::from_utf8(name).unwrap()).is_some_and(Option::is_some){
+            return Err("Legacy-owned preference missing; retain receipt".into());
+        }
+    }
+    if out.len() as u64>MAX_PREFS{return Err("Restored preferences exceed limit".into());}
+    Ok(out)
+}
+
 pub(super) fn transform_pipe() -> Result<(), String> {
     use std::io::{self, Write};
     let mut data = Vec::new();

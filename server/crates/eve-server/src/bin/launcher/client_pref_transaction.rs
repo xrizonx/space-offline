@@ -64,7 +64,7 @@ fn inspect(dir:&Path,restore:bool)->Result<Option<Change>,String>{
     let stage=dir.join(STAGE);
     let now=current(&path)?;
     if exists(&dir.join("prefs.ini.eveoffline-prior.json"))?{
-        if restore{return Err("Legacy preference receipt present; use established restore tool first".into());}
+        if restore{return Err("Legacy receipt must be handled by legacy restore planner".into());}
         if exists(&receipt)?||exists(&stage)?{return Err("Mixed native and legacy preference receipts; preserve both".into());}
         // Upgrade compatibility: keep a correct legacy-prepared profile
         // unchanged. Never reinterpret its prior-value receipt as native.
@@ -91,6 +91,33 @@ fn inspect(dir:&Path,restore:bool)->Result<Option<Change>,String>{
     }
     Ok(Some(Change{path,receipt,stage,old,new,create_receipt:!has_receipt}))
 }
+const LEGACY:&str="prefs.ini.eveoffline-prior.json";
+const LEGACY_STAGE:&str="prefs.ini.eveoffline-native-legacy-restore-tmp";
+struct LegacyChange{path:PathBuf,receipt:PathBuf,stage:PathBuf,receipt_bytes:Vec<u8>,before:Vec<u8>,after:Vec<u8>}
+fn inspect_legacy(dir:&Path)->Result<LegacyChange,String>{
+    let path=dir.join("prefs.ini");let receipt=dir.join(LEGACY);let stage=dir.join(LEGACY_STAGE);
+    if exists(&dir.join(RECEIPT))?||exists(&dir.join(STAGE))?||exists(&dir.join("prefs.ini.eveoffline-tmp"))?{
+        return Err("Mixed or interrupted preference transaction; preserve all receipts".into());
+    }
+    let receipt_bytes=read(&receipt,256*1024)?;
+    let before=read(&path,CAP)?;
+    let after=super::client_settings::restore_legacy_prefs(&before,std::str::from_utf8(&receipt_bytes).map_err(|_|"Invalid legacy receipt encoding")?)?;
+    if exists(&stage)?&&read(&stage,CAP)?!=after{return Err("Unknown legacy restore stage; preserve it".into());}
+    Ok(LegacyChange{path,receipt,stage,receipt_bytes,before,after})
+}
+fn publish_legacy(c:&LegacyChange)->Result<bool,String>{
+    if read(&c.receipt,256*1024)?!=c.receipt_bytes||read(&c.path,CAP)?!=c.before{return Err("Legacy preferences or receipt changed during restore".into());}
+    let changed=c.before!=c.after;
+    if changed{
+        if !exists(&c.stage)?{put(&c.stage,&c.after)?;}
+        if read(&c.stage,CAP)?!=c.after||read(&c.path,CAP)?!=c.before{return Err("Legacy restore staging changed".into());}
+        fs::rename(&c.stage,&c.path).map_err(|e|e.to_string())?;
+    }
+    if read(&c.path,CAP)?!=c.after||read(&c.receipt,256*1024)?!=c.receipt_bytes{return Err("Legacy restore verification failed; keep receipt".into());}
+    if exists(&c.stage)?{if read(&c.stage,CAP)?!=c.after{return Err("Legacy restore stage changed".into());}fs::remove_file(&c.stage).map_err(|e|e.to_string())?;}
+    fs::remove_file(&c.receipt).map_err(|e|e.to_string())?;
+    Ok(changed)
+}
 fn change(profile:&Path,restore:bool)->Result<usize,String>{
     if !profile.exists(){
         if restore{return Ok(0);}
@@ -109,12 +136,21 @@ fn change(profile:&Path,restore:bool)->Result<usize,String>{
         if !row.file_name().to_str().is_some_and(|s|s.to_ascii_lowercase().starts_with("settings")){continue;}
         let dir=row.path();unlinked(&dir)?;
         if !dir.is_dir(){return Err("Invalid settings directory".into());}
-        if exists(&dir.join("prefs.ini"))?||exists(&dir.join(RECEIPT))?||exists(&dir.join(STAGE))?{selected.push(dir);}
+        if exists(&dir.join("prefs.ini"))?||exists(&dir.join(RECEIPT))?||exists(&dir.join(STAGE))?||exists(&dir.join(LEGACY))?||exists(&dir.join(LEGACY_STAGE))?{selected.push(dir);}
     }
     if selected.is_empty()&&!restore{let dir=profile.join("settings");dirs(&dir)?;selected.push(dir);}
     let mut plan=Vec::new();
+    let mut legacy=Vec::new();
     let mut total=0usize;
     for dir in selected{
+        let has_legacy=exists(&dir.join(LEGACY))?;
+        if restore&&has_legacy{
+            let c=inspect_legacy(&dir)?;
+            total=total.checked_add(c.before.len()+c.after.len()+c.receipt_bytes.len()).ok_or("Preference plan size overflow")?;
+            if total>64*1024*1024{return Err("Preference plan exceeds 64 MiB memory budget".into());}
+            legacy.push(c);continue;
+        }
+        if exists(&dir.join(LEGACY_STAGE))?{return Err("Interrupted legacy restore; repeat restore before preparation".into());}
         if let Some(c)=inspect(&dir,restore)?{
             total=total.checked_add(c.old.as_ref().map_or(0,Vec::len)).and_then(|n|n.checked_add(c.new.len())).ok_or("Preference plan size overflow")?;
             if total>64*1024*1024{return Err("Preference plan exceeds 64 MiB memory budget".into());}
@@ -150,6 +186,7 @@ fn change(profile:&Path,restore:bool)->Result<usize,String>{
         }
         if restore{fs::remove_file(&c.receipt).map_err(|e|e.to_string())?;}
     }
+    for c in &legacy{if publish_legacy(c)?{count+=1;}}
     Ok(count)
 }
 #[cfg(windows)]
@@ -182,6 +219,23 @@ mod tests{
         fs::write(&p,&prepared).unwrap();
         assert_eq!(change(&root,true).unwrap(),1);
         assert_eq!(fs::read(&p).unwrap(),old);
+        assert_eq!(change(&root,true).unwrap(),0);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]fn legacy_restore_preserves_unrelated_edits_and_refuses_conflict(){
+        let root=std::env::temp_dir().join(format!("eve-native-legacy-restore-{}",std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let dir=root.join("settings");fs::create_dir(&dir).unwrap();
+        let p=dir.join("prefs.ini");let receipt=dir.join(LEGACY);
+        let record=br#"{"schema":1,"created":false,"prior":{"breakpadUpload":"1","sentry_io_dsn":null,"chatserver_disable_tls":null}}"#;
+        let prepared=super::super::client_settings::rewrite_prefs(b"unrelated=changed\r\nbreakpadUpload=1\r\n").unwrap();
+        fs::write(&receipt,record).unwrap();fs::write(&p,b"breakpadUpload=9\r\n").unwrap();
+        assert!(change(&root,true).is_err());
+        assert_eq!(fs::read(&receipt).unwrap(),record);
+        fs::write(&p,&prepared).unwrap();
+        assert_eq!(change(&root,true).unwrap(),1);
+        assert_eq!(fs::read(&p).unwrap(),b"unrelated=changed\r\nbreakpadUpload=1\r\n");
+        assert!(!receipt.exists());
         assert_eq!(change(&root,true).unwrap(),0);
         fs::remove_dir_all(root).unwrap();
     }

@@ -19,6 +19,19 @@ function Parse-Receipt([string]$text,[string]$target) {
     if ($value.Length -gt 16384 -or $value.Contains([char]0) -or ($kind -eq 0 -and $value.Length -ne 0)) { throw 'Invalid prior registry value' }
     return @{Kind=$kind;Value=$value}
 }
+function Parse-LegacyReceipt([string]$text,[string]$target) {
+    # Exact Python-emitted schema/order, JSON escape syntax and no duplicates.
+    # Parse only after structural validation. Never evaluate the document.
+    if ($text.Length -gt 100000) { throw 'Legacy CACHEFOLDER receipt too large' }
+    $q='"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"'
+    $pattern='\A\s*\{\s*"schema"\s*:\s*1\s*,\s*"target"\s*:\s*'+$q+'\s*,\s*"prior"\s*:\s*(?:null|\{\s*"value"\s*:\s*'+$q+'\s*,\s*"type"\s*:\s*[12]\s*\})\s*\}\s*\z'
+    if (-not [regex]::IsMatch($text,$pattern,[Text.RegularExpressions.RegexOptions]::CultureInvariant,[TimeSpan]::FromSeconds(1))) { throw 'Invalid legacy CACHEFOLDER receipt schema' }
+    $r=ConvertFrom-Json -InputObject $text
+    if (-not [string]::Equals($r.target,$target,[StringComparison]::OrdinalIgnoreCase)) { throw 'Foreign legacy CACHEFOLDER receipt' }
+    if ($null -eq $r.prior) { return @{Kind=0;Value=''} }
+    if ($r.prior.value -isnot [string] -or $r.prior.value.Length -gt 16384 -or $r.prior.value.Contains([char]0)) { throw 'Invalid legacy prior value' }
+    return @{Kind=[int]$r.prior.type;Value=$r.prior.value}
+}
 if ($Fixture) {
     $t='C:\Offline'
     foreach ($kind in @(0,1,2)) {
@@ -28,7 +41,12 @@ if ($Fixture) {
     $rejected=$false
     try { [void](Parse-Receipt (Receipt $t @{Kind=1;Value='old'}) 'C:\Other') } catch { $rejected=$true }
     if (-not $rejected) { throw 'Foreign receipt accepted' }
-    [Console]::WriteLine('PASS: native cache receipt fixture; registry untouched')
+    $legacy='{"schema":1,"target":"C:\\Offline","prior":{"value":"%LOCALAPPDATA%\\Old Cache","type":2}}'
+    if (-not (Same (Parse-LegacyReceipt $legacy $t) @{Kind=2;Value='%LOCALAPPDATA%\Old Cache'})) { throw 'Legacy cache receipt fixture failed' }
+    $rejected=$false
+    try { [void](Parse-LegacyReceipt ($legacy.Replace('"schema":1','"schema":1,"schema":1')) $t) } catch { $rejected=$true }
+    if (-not $rejected) { throw 'Duplicate legacy receipt accepted' }
+    [Console]::WriteLine('PASS: native and legacy cache receipt fixture; registry untouched')
     exit 0
 }
 function Assert-Regular([string]$path) {
@@ -42,6 +60,15 @@ function Read-Receipt([string]$path,[string]$target) {
         if ($s.Length -gt 100000) { throw 'CACHEFOLDER receipt exceeds limit' }
         $reader=New-Object IO.StreamReader($s,$utf8,$false,4096,$true)
         try { return Parse-Receipt ($reader.ReadToEnd()) $target } finally { $reader.Dispose() }
+    } finally { $s.Dispose() }
+}
+function Read-LegacyReceipt([string]$path,[string]$target) {
+    Assert-Regular $path
+    $s=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try {
+        if ($s.Length -gt 100000) { throw 'Legacy CACHEFOLDER receipt exceeds limit' }
+        $reader=New-Object IO.StreamReader($s,$utf8,$false,4096,$true)
+        try { return Parse-LegacyReceipt ($reader.ReadToEnd()) $target } finally { $reader.Dispose() }
     } finally { $s.Dispose() }
 }
 function Save-Receipt([string]$path,[string]$text) {
@@ -95,7 +122,17 @@ try {
             [Console]::WriteLine('Existing legacy-prepared CACHEFOLDER verified; legacy receipt retained.')
             exit 0
         }
-        throw 'Legacy CACHEFOLDER receipt present; use established repair or restoration'
+        if ($action -ne 'restore') { throw 'Legacy CACHEFOLDER needs restoration before reconfiguration' }
+        $old=Read-LegacyReceipt $legacy $target
+        if (-not (Same $now $old)) {
+            if (-not (Same $now $desired)) { throw 'Legacy CACHEFOLDER changed externally; preserve receipt' }
+            if (-not (Same (Read-Cache) $now) -or -not (Same (Read-LegacyReceipt $legacy $target) $old)) { throw 'Legacy registry state changed before restore' }
+            Write-Cache $old
+        }
+        if (-not (Same (Read-Cache) $old) -or -not (Same (Read-LegacyReceipt $legacy $target) $old)) { throw 'Legacy registry restore verification failed; preserve receipt' }
+        [IO.File]::Delete($legacy)
+        [Console]::WriteLine('Legacy CACHEFOLDER original value restored.')
+        exit 0
     }
     if ($has) { $old=Read-Receipt $path $target }
     elseif ($action -eq 'restore') { [Console]::WriteLine('No native CACHEFOLDER receipt; registry unchanged.'); exit 0 }

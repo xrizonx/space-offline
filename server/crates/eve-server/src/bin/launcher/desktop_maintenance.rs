@@ -113,6 +113,51 @@ fn archive_log(root:&Path,name:&str)->Result<(),String>{
     println!("Archived {name}; no log bytes deleted. Move archive to another drive to reclaim space.");
     Ok(())
 }
+// A configurable, non-destructive retention policy. Keep the most recent
+// N logs per role regardless of age; archive older eligible logs only.
+fn retention(root:&Path,days:u64,keep:usize,apply:bool)->Result<(),String>{
+    if !(1..=3650).contains(&days)||!(1..=1000).contains(&keep){return Err("Retention requires 1-3650 days and 1-1000 recent logs per role".into());}
+    super::client_maintenance::closed_ports()?;
+    let dir=under(root,"logs/windows");
+    if !dir.exists(){println!("No managed logs");return Ok(());}
+    unlinked(&dir)?;
+    let now=eve_server::game_clock::clock::wall_system();
+    let mut roles:[Vec<(std::time::SystemTime,String,u64)>;2]=[Vec::new(),Vec::new()];
+    for (i,row) in fs::read_dir(&dir).map_err(|e|e.to_string())?.enumerate(){
+        if i>=10000{return Err("Too many logs for complete retention plan; no changes".into());}
+        let row=row.map_err(|e|e.to_string())?;
+        let name=row.file_name();
+        let Some(name)=name.to_str() else{continue;};
+        if !log_name(name){continue;}
+        unlinked(&row.path())?;
+        let meta=row.metadata().map_err(|e|e.to_string())?;
+        if !meta.is_file(){return Err("Managed log is not a regular file".into());}
+        let role=usize::from(name.starts_with("bots-"));
+        roles[role].push((meta.modified().map_err(|e|e.to_string())?,name.to_owned(),meta.len()));
+    }
+    let mut selected=Vec::new();
+    for role in &mut roles{
+        role.sort_by(|a,b|b.0.cmp(&a.0).then_with(||a.1.cmp(&b.1)));
+        for (stamp,name,bytes) in role.iter().skip(keep){
+            if now.duration_since(*stamp).is_ok_and(|d|d.as_secs()>=days*86400){
+                let dst=dir.join("archive").join(name);
+                if dst.exists(){return Err("Archive destination collision; no changes".into());}
+                selected.push((*stamp,name.clone(),*bytes));
+            }
+        }
+    }
+    let total=selected.iter().fold(0u64,|n,x|n.saturating_add(x.2));
+    println!("Retention plan: {} log(s), {total} bytes; retain newest {keep} per role and all logs younger than {days} days.",selected.len());
+    if !apply{for (_,name,_) in selected.iter().take(100){println!("{name}");}return Ok(());}
+    for (stamp,name,bytes) in selected{
+        let path=dir.join(&name);unlinked(&path)?;
+        let m=path.metadata().map_err(|e|e.to_string())?;
+        if !m.is_file()||m.len()!=bytes||m.modified().map_err(|e|e.to_string())?!=stamp{return Err("Log changed during retention; stop and review".into());}
+        archive_log(root,&name)?;
+    }
+    println!("Retention complete; no log contents deleted. Archive remains on the same drive.");
+    Ok(())
+}
 fn preset_path(root:&Path,dev:bool)->Result<PathBuf,String>{
     let root=std::path::absolute(root).map_err(|e|e.to_string())?;
     let var=root.join("var");directory(&var)?;
@@ -149,7 +194,7 @@ fn preset(root:&Path,dev:bool,write:bool,fields:&[&str])->Result<(),String>{
 }
 pub(super) fn run(args:&[std::ffi::OsString])->Option<Result<(),String>>{
     let cmd=args.first()?.to_str()?;
-    if !matches!(cmd,"world-backup"|"world-restore"|"world-backups"|"log-inventory"|"log-archive"|"bot-preset-read"|"bot-preset-write"){return None;}
+    if !matches!(cmd,"world-backup"|"world-restore"|"world-backups"|"log-inventory"|"log-archive"|"log-retention-plan"|"log-retention-apply"|"bot-preset-read"|"bot-preset-write"){return None;}
     Some((||{
         let root=Path::new(args.get(1).ok_or("Missing root")?);
         unlinked(root)?;
@@ -160,6 +205,8 @@ pub(super) fn run(args:&[std::ffi::OsString])->Option<Result<(),String>>{
             ("world-backups",[m])=>list(root,mode(m)?),
             ("log-inventory",[])=>logs(root),
             ("log-archive",[name])=>archive_log(root,name),
+            ("log-retention-plan",[days,keep])=>retention(root,days.parse().map_err(|_|"Invalid days")?,keep.parse().map_err(|_|"Invalid keep count")?,false),
+            ("log-retention-apply",[days,keep,"confirm-stopped-log-archive"])=>retention(root,days.parse().map_err(|_|"Invalid days")?,keep.parse().map_err(|_|"Invalid keep count")?,true),
             ("bot-preset-read",[m])=>preset(root,mode(m)?,false,&[]),
             ("bot-preset-write",[m,rest @ ..])=>preset(root,mode(m)?,true,rest),
             _=>Err("Invalid maintenance request".into()),

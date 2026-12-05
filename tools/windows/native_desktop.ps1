@@ -283,15 +283,15 @@ New-Button $setup 'prepareNative' 'Prepare / resume pinned files (native)' { Try
         Queue-Run @((Job 'Native file transaction' @('client-apply-files',$root,$c,'confirm-closed-and-copy-write') 'mutation'),(Job 'Verify prepared files and resources' @('client-verify',$root,$c)),(Job 'Prepare selected offline preferences' @('client-prefs-apply',$root,$c,'confirm-closed-and-copy-write') 'mutation'),(Job 'Configure current-user cache' @('client-cache-apply',$root,$c,'confirm-closed-and-cache-write') 'mutation'),(Job 'Check local preferences and registry' @('client-settings-verify',$root,$c)),(Job 'Verify content provenance' @('bundle-verify-client',$root,$c)))
     }
 } }
-New-Button $setup 'restorePrefs' 'Restore native preference receipts' { Try-UI {
+New-Button $setup 'restorePrefs' 'Restore native / legacy preferences' { Try-UI {
     $c=Selected-Client
-    if ([Windows.Forms.MessageBox]::Show('Close all clients and servers. Restore preferences from native receipts? External changes cause refusal; legacy receipts require the existing tool.','Confirm preference restore','YesNo','Warning') -eq 'Yes') {
+    if ([Windows.Forms.MessageBox]::Show('Close all clients and servers. Restore preferences from native or supported legacy receipts? External changes to owned values cause refusal.','Confirm preference restore','YesNo','Warning') -eq 'Yes') {
         Queue-Run @((Job 'Restore selected offline preferences' @('client-prefs-restore',$root,$c,'confirm-closed-and-copy-write') 'mutation'))
     }
 } }
-New-Button $setup 'restoreCache' 'Restore native cache registry receipt' { Try-UI {
+New-Button $setup 'restoreCache' 'Restore native / legacy cache registry' { Try-UI {
     $c=Selected-Client
-    if ([Windows.Forms.MessageBox]::Show('Close all clients and servers. Restore the previous current-user CACHEFOLDER only if it still matches this native receipt? Other registry values are untouched.','Confirm cache restore','YesNo','Warning') -eq 'Yes') {
+    if ([Windows.Forms.MessageBox]::Show('Close all clients and servers. Restore the previous current-user CACHEFOLDER only if it still matches the selected receipt? Other registry values are untouched.','Confirm cache restore','YesNo','Warning') -eq 'Yes') {
         Queue-Run @((Job 'Restore current-user cache registry' @('client-cache-restore',$root,$c,'confirm-closed-and-cache-write') 'mutation'))
     }
 } }
@@ -305,7 +305,7 @@ New-Button $setup 'restoreOriginals' 'Restore original client files (native)' { 
         Queue-Run @((Job 'Inspect original backups' @('client-maintenance-plan',$root,$c)),(Job 'Restore pinned original files' @('client-restore-files',$root,$c,'confirm-closed-and-copy-write') 'restore'))
     }
 } }
-New-Label $setup 'Native files, preferences and registry now have separate receipt-backed restore actions. Use established tools for legacy receipts and missing semantic content.'
+New-Label $setup 'Native files, preferences and registry have separate receipt-backed restore actions. Supported legacy receipts can also be restored. Semantic extraction still requires the established tools.'
 $bots = New-Page 'Bots & admin'
 New-Label $bots 'Select Production administration or Developer world before starting. Production workers use closed, bounded mode.'
 New-Button $bots 'startBots' 'Start owned bot worker' { Try-UI { Start-Bots } }
@@ -458,6 +458,21 @@ New-Label $backups 'Archive a named server-<id>.log or bots-<id>.log; no automat
 $archiveName = New-PathBox $backups 'archiveName'
 New-Button $backups 'archiveLog' 'Archive selected stopped session log' { Try-UI {
     Queue-Run @((Job 'Archive managed log without deleting data' @('log-archive',$root,$archiveName.Text.Trim()) 'mutation'))
+} }
+New-Label $backups 'Stopped-server log retention: archive logs older than the selected days, always retaining the newest N per role. No deletion.'
+$retentionDays = New-Object Windows.Forms.NumericUpDown
+$retentionDays.Minimum=1; $retentionDays.Maximum=3650; $retentionDays.Value=30
+$backups.Controls.Add($retentionDays)
+$retentionKeep = New-Object Windows.Forms.NumericUpDown
+$retentionKeep.Minimum=1; $retentionKeep.Maximum=1000; $retentionKeep.Value=10
+$backups.Controls.Add($retentionKeep)
+New-Button $backups 'retentionPlan' 'Preview log retention policy' { Try-UI {
+    Queue-Run @((Job 'Preview stopped-log retention' @('log-retention-plan',$root,([int]$retentionDays.Value).ToString(),([int]$retentionKeep.Value).ToString())))
+} }
+New-Button $backups 'retentionApply' 'Apply log retention (archive only)' { Try-UI {
+    if ([Windows.Forms.MessageBox]::Show('Archive eligible managed logs? All clients and servers must be stopped. No log contents will be deleted.','Confirm retention','YesNo','Warning') -eq 'Yes') {
+        Queue-Run @((Job 'Apply stopped-log retention' @('log-retention-apply',$root,([int]$retentionDays.Value).ToString(),([int]$retentionKeep.Value).ToString(),'confirm-stopped-log-archive') 'mutation'))
+    }
 } }
 New-Button $backups 'diskSpace' 'Check free space on build drive' { Try-UI {
     $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($root))
@@ -849,7 +864,7 @@ $form.Add_FormClosing({
 })
 try {
     if ($smoke) {
-        if ($tabs.TabPages.Count -ne 6 -or $script:buttons.Count -ne 46) { throw 'Desktop control inventory mismatch' }
+        if ($tabs.TabPages.Count -ne 6 -or $script:buttons.Count -ne 48) { throw 'Desktop control inventory mismatch' }
         if ($loginButton.Enabled -or $closeClient.Enabled -or -not $passwordBox.UseSystemPasswordChar) { throw 'Desktop client controls unsafe at startup' }
         if ($botStart.Enabled -or $botStop.Enabled -or $dashboard.Enabled -or $modeBox.SelectedIndex -ne 0) { throw 'Unsafe initial admin state' }
         if (@($adminButtons + $botActionButtons + @($restartGroup) | Where-Object Enabled).Count -ne 0) { throw 'Admin actions enabled before ownership' }

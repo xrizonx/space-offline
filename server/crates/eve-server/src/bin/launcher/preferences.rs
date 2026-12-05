@@ -96,6 +96,50 @@ fn decode(data: &str, portrait: bool) -> Option<(String, bool)> {
     Some((folder, enabled))
 }
 
+// Exact schema emitted by the legacy patcher. Reject duplicate/unknown
+// fields and anything outside the three manifest preference keys.
+pub(super) fn legacy_pref_receipt(data:&str)->Option<std::collections::BTreeMap<String,Option<Vec<u8>>>> {
+    let mut p=Parser{data,at:0};
+    if !p.eat(b'{'){return None;}
+    let mut schema=false;let mut created=None;let mut prior=None;
+    loop {
+        let key=p.string()?;
+        if !p.eat(b':'){return None;}
+        match key.as_str(){
+            "schema" if !schema=>{if p.value()?!=Value::Number(1){return None;}schema=true;},
+            "created" if created.is_none()=>{let Value::Bool(v)=p.value()? else{return None;};created=Some(v);},
+            "prior" if prior.is_none()=>{
+                if !p.eat(b'{'){return None;}
+                let mut map=std::collections::BTreeMap::new();
+                loop{
+                    let key=p.string()?;
+                    if !matches!(key.as_str(),"breakpadUpload"|"sentry_io_dsn"|"chatserver_disable_tls")||map.contains_key(&key)||!p.eat(b':'){return None;}
+                    p.ws();
+                    let value=if p.data.get(p.at..)?.starts_with("null"){p.at+=4;None}else{
+                        let s=p.string()?;
+                        let bytes=s.chars().map(|c|u8::try_from(c as u32).ok()).collect::<Option<Vec<_>>>()?;
+                        if bytes.len()>65536||bytes.iter().any(|&b|matches!(b,0|10|13)){return None;}
+                        Some(bytes)
+                    };
+                    map.insert(key,value);
+                    if p.eat(b'}'){break;}
+                    if !p.eat(b','){return None;}
+                }
+                if map.len()!=3{return None;}
+                prior=Some(map);
+            }
+            _=>return None
+        }
+        if p.eat(b'}'){break;}
+        if !p.eat(b','){return None;}
+    }
+    p.ws();
+    if !schema||created.is_none()||p.at!=data.len(){return None;}
+    let prior=prior?;
+    if created==Some(true)&&prior.values().any(Option::is_some){return None;}
+    Some(prior)
+}
+
 fn valid_folder(s: &str) -> bool {
     s.chars().count() <= 4096 && !s.contains('\0')
 }
