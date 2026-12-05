@@ -79,6 +79,7 @@ const ATTR_CATS: Spec = Spec {stride:32,presence:24,repeat:None,fields:&[
 const UNITS: Spec = Spec {stride:32,presence:24,repeat:None,fields:&[
     Field {name:"name",at:8,kind:Scalar::Text,bit:0},
     Field {name:"descriptionID",at:16,kind:Scalar::U32,bit:0x1},
+    Field {name:"displayNameID",at:20,kind:Scalar::U32,bit:0x2},
 ]};
 const ATTRS: Spec = Spec {stride:80,presence:76,repeat:Some(24),fields:&[
     Field {name:"description",at:8,kind:Scalar::Text,bit:0x4},
@@ -86,12 +87,15 @@ const ATTRS: Spec = Spec {stride:80,presence:76,repeat:Some(24),fields:&[
     Field {name:"attributeID",at:24,kind:Scalar::U32,bit:0},
     Field {name:"categoryID",at:28,kind:Scalar::U32,bit:0x1},
     Field {name:"chargeRechargeTimeID",at:32,kind:Scalar::U32,bit:0x2},
+    Field {name:"dataType",at:36,kind:Scalar::U32,bit:0},
     Field {name:"defaultValue",at:40,kind:Scalar::F32,bit:0},
     Field {name:"displayNameID",at:44,kind:Scalar::U32,bit:0x8},
     Field {name:"iconID",at:48,kind:Scalar::U32,bit:0x20},
+    Field {name:"maxAttributeID",at:52,kind:Scalar::U32,bit:0x40},
     Field {name:"minAttributeID",at:56,kind:Scalar::U32,bit:0x80},
     Field {name:"tooltipDescriptionID",at:60,kind:Scalar::U32,bit:0x100},
     Field {name:"tooltipTitleID",at:64,kind:Scalar::U32,bit:0x200},
+    Field {name:"unitID",at:68,kind:Scalar::U32,bit:0x400},
     Field {name:"displayWhenZero",at:72,kind:Scalar::Bool,bit:0x10},
     Field {name:"highIsGood",at:73,kind:Scalar::Bool,bit:0},
     Field {name:"published",at:74,kind:Scalar::Bool,bit:0},
@@ -104,15 +108,22 @@ const EFFECTS: Spec = Spec {stride:112,presence:108,repeat:Some(64),fields:&[
     Field {name:"descriptionID",at:40,kind:Scalar::U32,bit:0x1},
     Field {name:"dischargeAttributeID",at:44,kind:Scalar::U32,bit:0x2},
     Field {name:"displayNameID",at:48,kind:Scalar::U32,bit:0x4},
+    Field {name:"distribution",at:52,kind:Scalar::U32,bit:0x8},
     Field {name:"durationAttributeID",at:56,kind:Scalar::U32,bit:0x10},
     Field {name:"effectCategory",at:60,kind:Scalar::U32,bit:0},
     Field {name:"effectID",at:64,kind:Scalar::U32,bit:0},
+    Field {name:"falloffAttributeID",at:68,kind:Scalar::U32,bit:0x20},
     Field {name:"fittingUsageChanceAttributeID",at:72,kind:Scalar::U32,bit:0x40},
     Field {name:"iconID",at:76,kind:Scalar::U32,bit:0x100},
     Field {name:"npcActivationChanceAttributeID",at:80,kind:Scalar::U32,bit:0x400},
+    Field {name:"npcUsageChanceAttributeID",at:84,kind:Scalar::U32,bit:0x800},
     Field {name:"rangeAttributeID",at:88,kind:Scalar::U32,bit:0x1000},
     Field {name:"resistanceAttributeID",at:92,kind:Scalar::U32,bit:0x2000},
     Field {name:"trackingSpeedAttributeID",at:96,kind:Scalar::U32,bit:0x8000},
+    Field {name:"disallowAutoRepeat",at:100,kind:Scalar::Bool,bit:0},
+    Field {name:"electronicChance",at:101,kind:Scalar::Bool,bit:0},
+    Field {name:"isAssistance",at:102,kind:Scalar::Bool,bit:0},
+    Field {name:"isOffensive",at:103,kind:Scalar::Bool,bit:0},
     Field {name:"isWarpSafe",at:104,kind:Scalar::Bool,bit:0},
     Field {name:"propulsionChance",at:105,kind:Scalar::Bool,bit:0},
     Field {name:"published",at:106,kind:Scalar::Bool,bit:0},
@@ -364,6 +375,12 @@ mod tests{
         }).unwrap();
         p64(&mut raw[32..],56,2);
         assert!(walk(&raw,24,None,|d,_,row,a|{skill_dict(d,row,&a)?;Ok(())}).is_err());
+    }
+    #[test]fn schema_field_inventory(){
+        assert_eq!(ATTR_CATS.fields.len(),2);
+        assert_eq!(UNITS.fields.len(),3);
+        assert_eq!(ATTRS.fields.len(),18);
+        assert_eq!(EFFECTS.fields.len(),26); // modifierInfo is in its own TSV
     }
     #[test]fn scalar_layout_and_presence(){
         let mut raw=table(80,16);let d=&mut raw[32..];p32(d,64,101);p64(d,56,128);p64(d,120,4);d[128..132].copy_from_slice(b"name");
