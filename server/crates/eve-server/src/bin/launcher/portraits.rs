@@ -210,6 +210,14 @@ fn field(out: &mut Vec<u8>, text: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn summary(root: &Path, bundle: &Path, world: &Path) -> Result<(), String> {
+    let root = std::path::absolute(root).map_err(|e| e.to_string())?;
+    let index = scan(&root,&agents(bundle)?,&players(world)?)?;
+    for (name,count) in index.stats { println!("{name}: {count}"); }
+    println!("Portrait coverage checked; HTTP listener not started.");
+    Ok(())
+}
+
 pub(super) fn run(root: &Path, bundle: &Path, world: &Path) -> Result<(), String> {
     let root = std::path::absolute(root).map_err(|e| e.to_string())?;
     let result = scan(&root, &agents(bundle)?, &players(world)?)?;

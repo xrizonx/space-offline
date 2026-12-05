@@ -469,3 +469,10 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 - [x] Source: Setup-Build.cmd / Setup-Build.ps1 checks x64 Windows 11, Git, Python/Tcl/Tk, pinned Rust MSVC, actual compile/link/run, audited crate registry and pinned content wheel probe. Optional individually confirmed winget installs and rustup toolchain installation; existing VS installation guided modification. Explicit GitHub artifact download or local registry staging with digest verification. No execution policy bypass, forced reboot, global Python installs or Docker. Build-From-Source -Setup integrates the wizard and -CheckOnly runs actual prerequisite probes.
 - [x] Source: native desktop original-file restore with explicit closed-process/offline-copy consent, read-only preflight, retained backups, no forced timeout during mutation. Full preference/cache restoration and client preparation remain separate.
 - [x] Source: mandatory setup parser and required package files. CI and real fresh Windows install acceptance pending; Build 68 was running when this work began.
+
+### L7.6 desktop session monitoring, portrait coverage and native binary generation
+
+- [x] Source: server/bot/client working-set and normalized CPU sampling every five seconds while active, separate bounded server/bot log selection and clipboard action, periodic owned-listener check and refusal of new play/admin actions on failed verification. No idle polling.
+- [x] Source: read-only native portrait coverage counts in desktop for selected stopped production/developer world. Actual exclusive HTTP listener integration remains pending.
+- [x] Source: pinned native binary transform for four binary files; whole-file stock/result and local window hashes verified in memory; no file publication. Desktop dry-run, CLI output and synthetic gate/refusal tests. INI/archive generation, transaction writes, registry and full extraction remain open.
+- [ ] CI and real Windows/gameplay qualification pending. Bot/dashboard actions use existing server web UI; embedded configuration and portrait transport parity remain incomplete.

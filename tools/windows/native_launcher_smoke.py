@@ -747,6 +747,11 @@ def main():
                                     input=b"", capture_output=True, timeout=10)
             if result.returncode == 0 or list(Path(tmp).iterdir()):
                 raise ValueError("Invalid desktop mode wrote runtime files")
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run([str(binary), "client-patch-plan", str(launcher.ROOT), tmp],
+                                    capture_output=True, timeout=10)
+            if result.returncode == 0 or list(Path(tmp).iterdir()):
+                raise ValueError("Native patch plan accepted or changed an invalid client")
         desktop = (launcher.ROOT / "tools/windows/native_desktop.ps1").read_text(encoding="utf-8")
         if desktop.count("$timer.Add_Tick(") != 1 or desktop.count("$form.Add_FormClosing(") != 1:
             raise ValueError("Duplicate desktop event handlers")

@@ -62,6 +62,11 @@ $script:botPid = 0
 $script:botPending = $false
 $script:mode = 'solo'
 $script:nextStats = [DateTime]::MinValue
+$script:nextOwnership = [DateTime]::MinValue
+$script:cpuLast = @{}
+$script:botLogPath = ''
+$script:serverLogPath = ''
+$script:logChoice = 'server'
 $script:uptime = $null
 $script:ready = $false
 $script:stopping = $false
@@ -145,6 +150,10 @@ function Set-Busy([bool]$busy) {
     $botStart.Enabled = $adminReady -and $script:botPid -eq 0 -and -not $script:botPending
     $botStop.Enabled = $adminReady -and $script:botPid -ne 0 -and -not $script:botPending
     $dashboard.Enabled = $adminReady
+    $serverLogButton.Enabled = -not [string]::IsNullOrEmpty($script:serverLogPath)
+    $botLogButton.Enabled = -not [string]::IsNullOrEmpty($script:botLogPath)
+    $copyLog.Enabled = $log.TextLength -gt 0
+    $clearLog.Enabled = $true
     $startServer.Enabled = $idle
     $stopServer.Enabled = $null -ne $script:session -and -not $script:stopping
     $canPlay = $null -ne $script:session -and $script:ready -and -not $script:stopping -and -not $script:clientPending -and $script:clientPid -eq 0 -and -not $busy
@@ -254,6 +263,7 @@ $passwordBox.Enabled = $false
 New-Label $play 'Production and developer modes are isolated. Open Bots & admin for controls.'
 $setup = New-Page 'Client setup'
 New-Label $setup 'Read-only Plan and Verify use the existing pinned Rust gates.'
+New-Button $setup 'patchPlan' 'Generate and verify pinned binaries (dry run)' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Native binary generation check' @('client-patch-plan',$root,$c))) } }
 New-Button $setup 'planClient' 'Plan client preparation' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Inspect pinned file states' @('client-maintenance-plan',$root,$c)),(Job 'Inspect client settings' @('client-settings-plan',$root,$c))) } }
 New-Button $setup 'verifyClient' 'Verify prepared client' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Verify client and settings' @('client-launch-verify',$root,$c)),(Job 'Verify content provenance' @('bundle-verify-client',$root,$c))) } }
 New-Button $setup 'restoreOriginals' 'Restore original client files (native)' { Try-UI {
@@ -286,7 +296,12 @@ $portraits.Controls.Add($portraitEnabled)
 New-Button $portraits 'browsePortraits' 'Browse portrait library' { Browse-Folder $portraitPath }
 New-Button $portraits 'readPortraits' 'Load portrait preference' { Queue-Run @((Job 'Read portrait preference' @('prefs-read',$root,'portrait') 'portrait')) }
 New-Button $portraits 'savePortraits' 'Remember portrait preference' { Queue-Run @((Job 'Save portrait preference' @('prefs-write',$root,'portrait',$portraitPath.Text,([int]$portraitEnabled.Checked).ToString()))) }
-New-Label $portraits 'Exclusive portrait listener and preview remain in Launch.cmd.'
+New-Button $portraits 'scanPortraits' 'Check local portrait coverage (Rust)' { Try-UI {
+    if ([string]::IsNullOrWhiteSpace($portraitPath.Text)) { throw 'Select a local portrait folder first.' }
+    $worldFile = if ($modeBox.SelectedIndex -eq 2) { 'var/windows/dev/world.dat' } else { 'var/windows/world.dat' }
+    Queue-Run @((Job 'Native portrait coverage scan' @('portrait-summary',$portraitPath.Text,(Join-Path $root 'out/content'),(Join-Path $root $worldFile))))
+} }
+New-Label $portraits 'Coverage scan is read-only and uses the selected stopped world. Exclusive portrait HTTP transport is not yet integrated.'
 $diagnostics = New-Page 'Runtime & diagnostics'
 New-Label $diagnostics 'Select a log to read its last 12,000 bytes. Output is local and may be sensitive.'
 $logPath = New-PathBox $diagnostics 'logPath'
@@ -299,6 +314,16 @@ New-Button $diagnostics 'browseLog' 'Browse log file' {
 }
 New-Button $diagnostics 'tailLog' 'Read bounded log tail' { Queue-Run @((Job 'Read log tail' @('log-tail',$logPath.Text,'12000'))) }
 New-Button $diagnostics 'clearLog' 'Clear displayed output' { $log.Clear() }
+$clearLog = $script:buttons[$script:buttons.Count-1]
+New-Button $diagnostics 'serverLog' 'Show current / last server log' { $script:logChoice = 'server'; $script:logSignature = ''; if ($null -eq $script:session) { Show-SessionLog } }
+$serverLogButton = $script:buttons[$script:buttons.Count-1]
+New-Button $diagnostics 'botLog' 'Show current / last bot log' { $script:logChoice = 'bot'; $script:logSignature = ''; if ($null -eq $script:session) { Show-SessionLog } }
+$botLogButton = $script:buttons[$script:buttons.Count-1]
+New-Button $diagnostics 'copyLog' 'Copy displayed log (may contain private data)' { if ($log.TextLength) { [Windows.Forms.Clipboard]::SetText($log.Text) } }
+$copyLog = $script:buttons[$script:buttons.Count-1]
+$serverLogButton.Enabled = $false
+$botLogButton.Enabled = $false
+$copyLog.Enabled = $false
 # The persistent Rust session owns the server process. Closing the pipe is
 # cooperative shutdown; no GUI action force-kills the server or supervisor.
 function Start-Session {
@@ -334,6 +359,11 @@ function Start-Session {
     $script:mode = $mode
     $script:nextStats = [DateTime]::MinValue
     $script:uptime = [Diagnostics.Stopwatch]::StartNew()
+    $script:serverLogPath = $script:session.Log
+    $script:botLogPath = ''
+    $script:logChoice = 'server'
+    $script:cpuLast = @{}
+    $script:nextOwnership = [DateTime]::MinValue
     $runtimeStats.Text = 'Checking startup prerequisites...'
     $status.Text = 'Checking pinned client provenance and content before startup...'
     Set-Busy $true
@@ -388,6 +418,7 @@ function Start-Bots {
     $botLog = Join-Path $root "logs/windows/bots-$id.log"
     try {
         Send-SessionFrame @('start-bot',$marker,$botLog)
+        $script:botLogPath = $botLog
         $script:botPending = $true
         $status.Text = 'Starting owned bot worker...'
         Set-Busy $false
@@ -490,38 +521,59 @@ function Refresh-Session {
         $adminFlag = if ($script:mode -eq 'solo') { '0' } else { '1' }
         Queue-Run @((Job 'Checking server readiness' @('server-ready',$root,$script:serverPid.ToString(),$adminFlag) 'ready'))
     }
+    if ($script:ready -and -not $script:stopping -and $null -eq $script:active -and [DateTime]::UtcNow -ge $script:nextOwnership) {
+        $script:nextOwnership = [DateTime]::UtcNow.AddSeconds(30)
+        $adminFlag = if ($script:mode -eq 'solo') { '0' } else { '1' }
+        Queue-Run @((Job 'Rechecking local listener ownership' @('listeners-owned',$script:serverPid.ToString(),$adminFlag) 'ownership'))
+    }
     if ([DateTime]::UtcNow -ge $script:nextStats) {
         $script:nextStats = [DateTime]::UtcNow.AddSeconds(5)
-        $memory = 'n/a'
-        if ($script:serverPid -ne 0) {
-            try {
-                $proc = [Diagnostics.Process]::GetProcessById([int]$script:serverPid)
-                try { $memory = '{0:N0} MiB' -f ($proc.WorkingSet64 / 1MB) } finally { $proc.Dispose() }
-            } catch { }
-        }
-        $botState = if ($script:botPid -ne 0) { 'running' } else { 'stopped' }
-        $runtimeStats.Text = "Mode: $script:mode | Session elapsed: $($script:uptime.Elapsed.ToString('hh\:mm\:ss')) | Server RAM: $memory | Bots: $botState"
+        $serverStats = Get-ProcessStats $script:serverPid
+        $botStats = Get-ProcessStats $script:botPid
+        $clientStats = Get-ProcessStats $script:clientPid
+        $runtimeStats.Text = "Mode: $script:mode | Elapsed: $($script:uptime.Elapsed.ToString('hh\:mm\:ss')) | Server: $serverStats | Bots: $botStats | Client: $clientStats"
     }
-    # Metadata-only check; do not reload an unchanged log or poll idle disk.
-    if ([IO.File]::Exists($s.Log)) {
+    Show-SessionLog
+}
+function Get-ProcessStats([uint32]$processId) {
+    if ($processId -eq 0) { return 'stopped' }
+    try {
+        $proc = [Diagnostics.Process]::GetProcessById([int]$processId)
         try {
-            $item = Get-Item -LiteralPath $s.Log
-            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
-            $signature = "$($item.Length):$($item.LastWriteTimeUtc.Ticks)"
-            if ($signature -ne $script:logSignature) {
-                $stream = [IO.File]::Open($s.Log,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
-                try {
-                    [void]$stream.Seek([Math]::Max(0,$stream.Length-12000),[IO.SeekOrigin]::Begin)
-                    $buffer = New-Object byte[] 12000
-                    $n = $stream.Read($buffer,0,$buffer.Length)
-                    $log.Text = [Text.Encoding]::UTF8.GetString($buffer,0,$n)
-                    $log.SelectionStart = $log.TextLength
-                    $log.ScrollToCaret()
-                    $script:logSignature = $signature
-                } finally { $stream.Dispose() }
+            $now = $script:uptime.Elapsed.TotalSeconds
+            $cpu = $proc.TotalProcessorTime.TotalSeconds
+            $key = $processId.ToString()
+            $old = $script:cpuLast[$key]
+            $pct = '--'
+            if ($null -ne $old -and $now -gt $old.Time -and $cpu -ge $old.Cpu) {
+                $pct = '{0:N1}%' -f (100 * ($cpu-$old.Cpu) / (($now-$old.Time)*[Environment]::ProcessorCount))
             }
-        } catch { }
-    }
+            $script:cpuLast[$key] = @{Time=$now;Cpu=$cpu}
+            return ('{0:N0} MiB / {1} CPU' -f ($proc.WorkingSet64/1MB),$pct)
+        } finally { $proc.Dispose() }
+    } catch { return 'unavailable' }
+}
+function Show-SessionLog {
+    $path = if ($script:logChoice -eq 'bot') { $script:botLogPath } else { $script:serverLogPath }
+    if ([string]::IsNullOrEmpty($path) -or -not [IO.File]::Exists($path)) { return }
+    try {
+        $item = Get-Item -LiteralPath $path
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+        $signature = "$($path):$($item.Length):$($item.LastWriteTimeUtc.Ticks)"
+        if ($signature -ne $script:logSignature) {
+            $stream = [IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
+            try {
+                [void]$stream.Seek([Math]::Max(0,$stream.Length-12000),[IO.SeekOrigin]::Begin)
+                $buffer = New-Object byte[] 12000
+                $n = $stream.Read($buffer,0,$buffer.Length)
+                $log.Text = [Text.Encoding]::UTF8.GetString($buffer,0,$n)
+                $log.SelectionStart = $log.TextLength
+                $log.ScrollToCaret()
+                $script:logSignature = $signature
+                $copyLog.Enabled = $log.TextLength -gt 0
+            } finally { $stream.Dispose() }
+        }
+    } catch { }
 }
 $timer = New-Object Windows.Forms.Timer
 $timer.Interval = 200
@@ -543,9 +595,16 @@ $timer.Add_Tick({
         if ($script:current.Kind -eq 'ready') {
             if ($code -eq 0 -and $null -ne $script:session -and -not $script:stopping -and $script:serverPid -ne 0) {
                 $script:ready = $true
+                $script:nextOwnership = [DateTime]::UtcNow.AddSeconds(30)
                 $status.Text = "Server ready (owned PID $script:serverPid)."
             } elseif ($null -ne $script:session -and -not $script:stopping) {
                 $status.Text = 'Waiting for local server readiness...'
+            }
+        } elseif ($script:current.Kind -eq 'ownership') {
+            if ($code -ne 0 -and $null -ne $script:session -and -not $script:stopping) {
+                $script:ready = $false
+                $script:nextProbe = [DateTime]::UtcNow.AddSeconds(5)
+                $status.Text = 'Listener ownership check failed; new play and admin actions blocked pending re-verification.'
             }
         } elseif ($script:current.Kind -eq 'dashboard') {
             if ($code -eq 0 -and $null -ne $script:session -and $script:ready -and -not $script:stopping -and $script:mode -ne 'solo' -and $script:current.Argv[1] -eq $script:serverPid.ToString()) {
@@ -563,7 +622,7 @@ $timer.Add_Tick({
     } catch { $code = 1; Add-Log $_.Exception.Message }
     $a.Process.Dispose()
     $script:active = $null
-    if ($script:current.Kind -eq 'ready' -or $script:current.Kind -eq 'dashboard') {
+    if ($script:current.Kind -eq 'ready' -or $script:current.Kind -eq 'dashboard' -or $script:current.Kind -eq 'ownership') {
         $script:queue.Clear()
         Set-Busy $false
     } elseif ($code -ne 0) {
@@ -588,7 +647,7 @@ $form.Add_FormClosing({
 })
 try {
     if ($smoke) {
-        if ($tabs.TabPages.Count -ne 5 -or $script:buttons.Count -ne 20) { throw 'Desktop control inventory mismatch' }
+        if ($tabs.TabPages.Count -ne 5 -or $script:buttons.Count -ne 25) { throw 'Desktop control inventory mismatch' }
         if ($loginButton.Enabled -or $closeClient.Enabled -or -not $passwordBox.UseSystemPasswordChar) { throw 'Desktop client controls unsafe at startup' }
         if ($botStart.Enabled -or $botStop.Enabled -or $dashboard.Enabled -or $modeBox.SelectedIndex -ne 0) { throw 'Unsafe initial admin state' }
         if (-not $log.ReadOnly -or $null -ne $script:active) { throw 'Unexpected desktop startup state' }
