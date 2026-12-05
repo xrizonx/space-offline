@@ -22,6 +22,10 @@ mod portrait_http;
 mod session;
 #[path = "launcher/session_runtime.rs"]
 mod session_runtime;
+#[path = "launcher/sha256.rs"]
+mod sha256;
+#[path = "launcher/bundle_verify.rs"]
+mod bundle_verify;
 
 const HOST: &str = "127.0.0.1";
 const GAME: &str = "127.0.0.1:26000";
@@ -319,6 +323,9 @@ fn run() -> Result<(), String> {
         if cmd == "portrait-worker" { return portrait_http::serve_pipe(Path::new(root)); }
     }
     if args.first().is_some_and(|arg| arg == "shutdown-next") { return session::run(&args[1..]); }
+    if let [cmd, root] = args.as_slice() {
+        if cmd == "bundle-verify" { return bundle_verify::run(Path::new(root)); }
+    }
     if let Some(result) = session_runtime::run(&args) { return result; }
     if let Some(result) = preferences::run(&args) { return result; }
     if let Some(result) = windows_control::run(&args) { return result; }
@@ -338,6 +345,7 @@ fn run() -> Result<(), String> {
         println!("prepare-private DIRECTORY");
         println!("listener-owned PORT PID");
         println!("server-ready ROOT PID ADMIN");
+        println!("bundle-verify ROOT (read-only pinned bundle integrity)");
         println!("supervise-client ROOT OFFLINE_CLIENT DIAGNOSTICS_OR_EMPTY (credential via stdin)");
         println!("log-tail PATH LIMIT");
         println!("shutdown-next CLIENT BOTS BOTS_STOPPING SERVER SERVER_STOPPING PORTRAITS");

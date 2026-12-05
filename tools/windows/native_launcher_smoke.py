@@ -335,6 +335,59 @@ def shutdown_fixture(binary):
     print("PASS: ordered native session shutdown policy")
 
 
+def bundle_integrity_fixture(binary):
+    import hashlib
+    with tempfile.TemporaryDirectory(prefix="native bundle ") as tmp:
+        root = Path(tmp)
+        tools = root / "tools"
+        tools.mkdir()
+        (tools / "content.py").write_bytes(b"# synthetic extractor\n")
+        bundle = root / "out/content"
+        bundle.mkdir(parents=True)
+        content = b"# synthetic fixture\r\n1\tvalue\r\n2\tvalue\n"
+        digest = hashlib.sha256(content).hexdigest()
+        extractor = hashlib.sha256((tools / "content.py").read_bytes()).hexdigest()
+        files = ["universe/celestials.tsv", "belts/rocks.tsv", "planets/pi-statics.tsv",
+                 "types/typedata.tsv", "types/skills.tsv"]
+        for rel in files:
+            path = bundle / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        data_hash = hashlib.sha256("".join(f"{rel}\t{digest}\n" for rel in sorted(files)).encode()).hexdigest()
+        authored = root / "authored.tsv"
+        authored.write_bytes(b"synthetic\n")
+        input_hash = hashlib.sha256(authored.read_bytes()).hexdigest()
+        manifest = bundle / "MANIFEST.tsv"
+        valid = (f"format\t1.9\nclient_build\t3720952\nsystems\tall\nextractor\t{extractor}\ndata_hash\t{data_hash}\n"
+                 + "".join(f"file\t{rel}\t2\t{digest}\t\n" for rel in files)
+                 + f"input\tauthored.tsv\t{input_hash}\n")
+        manifest.write_text(valid, encoding="utf-8")
+        launcher.verify_native_bundle(root=root, binary=binary)
+        def refused():
+            try:
+                launcher.verify_native_bundle(root=root, binary=binary)
+            except ValueError:
+                return
+            raise ValueError("Native bundle accepted corrupted or invalid fixture")
+        (bundle / files[0]).write_bytes(content + b"unexpected\n")
+        refused()
+        (bundle / files[0]).write_bytes(content)
+        authored.write_bytes(b"changed\n")
+        refused()
+        authored.write_bytes(b"synthetic\n")
+        manifest.write_text(valid + f"file\t{files[0].upper()}\t2\t{digest}\t\n", encoding="utf-8")
+        refused()
+        manifest.write_text(valid + f"input\t../outside\t{input_hash}\n", encoding="utf-8")
+        refused()
+        manifest.write_text(valid, encoding="utf-8")
+        (root / "out/content-preparation.pending").touch()
+        refused()
+        (root / "out/content-preparation.pending").unlink()
+        (tools / "content.py").write_bytes(b"# changed extractor\n")
+        refused()
+    print("PASS: native content integrity matches hashlib, rejects stale inputs, duplicates, traversal and interrupted preparation")
+
+
 def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
     stop = launcher.ROOT / "var/windows/marker with spaces.stop"
@@ -371,6 +424,7 @@ def main():
     persistent_portrait_fixture(binary)
     integrated_session_fixture(binary)
     shutdown_fixture(binary)
+    bundle_integrity_fixture(binary)
     if sys.platform == "win32":
         subprocess.run([sys.executable, "-I", str(launcher.ROOT / "tools/windows/launcher.py"), "--ui-smoke"],
                        cwd=launcher.ROOT, check=True, timeout=30)

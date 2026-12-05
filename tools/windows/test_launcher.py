@@ -12,6 +12,14 @@ SPEC.loader.exec_module(launcher)
 
 
 class LauncherTests(unittest.TestCase):
+    def test_native_bundle_failure_does_not_fall_back(self):
+        error = launcher.subprocess.CalledProcessError(2, ["bundle-verify"], stderr=b"Content file integrity mismatch")
+        with mock.patch.object(launcher, "native_command", side_effect=error), \
+                mock.patch.object(launcher, "verify_bundle") as legacy:
+            with self.assertRaisesRegex(ValueError, "integrity mismatch"):
+                launcher.verify_native_bundle()
+            legacy.assert_not_called()
+
     def test_native_readiness_does_not_bypass_failed_check(self):
         with mock.patch.object(launcher, "native_command", return_value=mock.Mock()) as run:
             self.assertTrue(launcher.probe_server(123, True, native=True)[0])

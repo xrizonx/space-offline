@@ -70,3 +70,7 @@ The optional Experimental integrated Rust session control consolidates the actua
 ## L4.5 readiness and recovery
 
 The native verification option uses one Rust readiness command for local listener ownership, optional dashboard ownership, bounded existing native protocol greeting and a second ownership check. Integrated client and bot starts recheck ownership. The controller observes pipe loss before executing queued starts, bounds stop retries, and rejected stop acknowledgements restore manual controls. Unconfirmed exits lock new sessions and maintenance in that GUI instance; check Task Manager and logs before reopening. No server/bot force termination. Native GUI and exclusive socket still require an approved audited dependency or qualified OS adapter. Windows CI and live acceptance pending.
+
+## L5.1 native content bundle integrity
+
+The optional native settings/verification path now validates the locally extracted pinned content bundle with a streaming Rust SHA-256 implementation, exact file row counts, core sections, data hash, extractor fingerprint and authored input hashes. It refuses interrupted preparation, malformed or duplicate records and redirected paths. The selected-client source/cache provenance and canonical archive/patch verification remain separate mandatory legacy checks; this is not native extraction or client patching. Synthetic fixture compares independent hashlib values and corruptions; Windows CI pending. Native verification failure refuses startup, not a weaker fallback.

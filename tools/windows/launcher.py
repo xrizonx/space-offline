@@ -836,7 +836,7 @@ def tail_log(path, limit=12000):
         return stream.read(limit).decode("utf-8", errors="replace")
 
 
-def server_preflight(selected, dev=False):
+def server_preflight(selected, dev=False, *, native=False):
     """Validate the local server and selected client without modifying saves."""
     if not (BIN / "eve-offline-server.exe").is_file():
         raise ValueError("Native server executable missing; extract a complete Windows preview.")
@@ -844,7 +844,10 @@ def server_preflight(selected, dev=False):
     if any(reachable(port) for port in ports):
         raise ValueError("A required local server port is occupied. Stop the existing server.")
     client = client_copy(selected)
-    verify_bundle()
+    if native:
+        verify_native_bundle()
+    else:
+        verify_bundle()
     verify_bundle_sources(client)
     return client
 
@@ -866,6 +869,17 @@ def verify_bundle_sources(client, *, allow_preparing=False):
         raise ValueError("Missing local bytecode provenance; prepare content again.")
     bundle_validation.verify_inputs(ROOT, inputs)
     bundle_validation.verify_sources(ROOT, client, sources)
+
+
+def verify_native_bundle(*, root=ROOT, binary=None):
+    """Native file/row/hash verification; client-source provenance remains mandatory."""
+    try:
+        native_command("bundle-verify", root, binary=binary, timeout=180)
+    except subprocess.CalledProcessError as exc:
+        reason = (exc.stderr or b"").decode("utf-8", errors="replace").strip()
+        raise ValueError("Native content verification refused: " + (reason[-500:] or "see content manifest")) from None
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError("Native content verification unavailable or timed out; no server started.") from None
 
 
 def verify_bundle(*, allow_preparing=False):
@@ -1393,7 +1407,7 @@ def main(*, ui_smoke=False):
             result = run_setup_action(selected, action, selected_log, writes, cache_ok)
             control_path = None
             if start_after:
-                server_preflight(selected, use_admin)
+                server_preflight(selected, use_admin, native=use_native_controls)
                 if use_admin:
                     control_path = prepare_control_directory(dev=options[0], native=use_native_controls)
             diag_path = prepare_diagnostic_directory(native=use_native_controls) if capture_requested else None
@@ -1449,7 +1463,7 @@ def main(*, ui_smoke=False):
         use_native_portraits = native_portraits_enabled.get()
         use_native_controls = native_controls_enabled.get()
         def prepare_server():
-            server_preflight(selected, use_admin)
+            server_preflight(selected, use_admin, native=use_native_controls)
             control_path = prepare_control_directory(dev=options[0], native=use_native_controls) if use_admin else None
             diag_path = prepare_diagnostic_directory(native=use_native_controls) if capture_requested else None
             return (*options, control_path, diag_path, prepare_portraits(*portrait_options, world=DEV_WORLD if options[0] else WORLD, native=use_native_portraits))
