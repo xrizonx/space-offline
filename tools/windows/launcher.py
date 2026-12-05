@@ -796,7 +796,7 @@ def prepare_local_content(selected, confirmed):
     return logpath
 
 
-def setup_command(selected, action, confirmed, write_confirmed=False, cache_confirmed=False):
+def setup_command(selected, action, confirmed, write_confirmed=False, cache_confirmed=False, *, native=False):
     """Construct only the supported setup commands; no credentials or shell."""
     if action not in ("plan", "prepare", "verify", "restore"):
         raise ValueError("Unknown client setup action.")
@@ -811,11 +811,13 @@ def setup_command(selected, action, confirmed, write_confirmed=False, cache_conf
         cmd.append("--confirm-copy-write")
         if cache_confirmed:
             cmd.append("--confirm-cache-write")
+    if native:
+        cmd.append("--native-maintenance")
     return cmd
 
 
-def run_setup_action(selected, action, logpath, write_confirmed=False, cache_confirmed=False):
-    command = setup_command(selected, action, True, write_confirmed, cache_confirmed)
+def run_setup_action(selected, action, logpath, write_confirmed=False, cache_confirmed=False, *, native=False):
+    command = setup_command(selected, action, True, write_confirmed, cache_confirmed, native=True) if native else setup_command(selected, action, True, write_confirmed, cache_confirmed)
     logpath = Path(logpath)
     logpath.parent.mkdir(parents=True, exist_ok=True)
     with logpath.open("xb") as log:
@@ -1433,7 +1435,7 @@ def main(*, ui_smoke=False):
         selected_log = live_log
         status.set(f"{action.capitalize()} running; progress is shown below.")
         def setup_worker():
-            result = run_setup_action(selected, action, selected_log, writes, cache_ok)
+            result = run_setup_action(selected, action, selected_log, writes, cache_ok, native=use_native_controls)
             control_path = None
             if start_after:
                 server_preflight(selected, use_admin, native=use_native_controls)

@@ -557,6 +557,26 @@ def client_settings_fixture(binary):
     print("PASS: native preferences, read-only check, cache path match, profile name and launch refusal")
 
 
+def maintenance_refusal_fixture(binary):
+    with tempfile.TemporaryDirectory(prefix="native maintenance ") as tmp:
+        root=Path(tmp)
+        client=root/"tq-offline"
+        client.mkdir()
+        sentinel=client/"unrelated.txt"
+        sentinel.write_bytes(b"untouched")
+        for command, args in [
+            ("client-maintenance-plan", (launcher.ROOT, client)),
+            ("client-restore-files", (launcher.ROOT, client, "no")),
+            ("client-restore-files", (launcher.ROOT, client, "confirm-closed-and-copy-write")),
+        ]:
+            result=subprocess.run([str(binary),command,*map(str,args)],capture_output=True,timeout=15)
+            if result.returncode==0:
+                raise ValueError("Native maintenance accepted unpinned or unconfirmed client")
+        if sentinel.read_bytes()!=b"untouched" or list(client.iterdir())!=[sentinel]:
+            raise ValueError("Native maintenance refusal modified fixture")
+    print("PASS: native maintenance refuses invalid client and missing consent")
+
+
 def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
     stop = launcher.ROOT / "var/windows/marker with spaces.stop"
@@ -597,6 +617,7 @@ def main():
     client_provenance_fixture(binary)
     canonical_archive_fixture(binary)
     client_settings_fixture(binary)
+    maintenance_refusal_fixture(binary)
     if sys.platform == "win32":
         subprocess.run([sys.executable, "-I", str(launcher.ROOT / "tools/windows/launcher.py"), "--ui-smoke"],
                        cwd=launcher.ROOT, check=True, timeout=30)

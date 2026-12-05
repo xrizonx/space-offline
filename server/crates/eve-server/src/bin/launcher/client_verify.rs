@@ -9,7 +9,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
 const MANIFEST: &[u8] = include_bytes!("../../../../../../tools/patches/3720952.json");
-const FILES: &[(&str,&str,&str,bool)] = &[
+pub(super) const FILES: &[(&str,&str,&str,bool)] = &[
     ("bin64/blue.dll", "b0f414928f17d745d0f84b21babdf81f3f80f37ff5ef5ccaf52111bd96989518", "6e7a147623aa5be03f856959b6ccb11c1111d0884953fd3ebd96b0f5c421da1a", false),
     ("start.ini", "37d10cbd7bfbb5d69b1f234afd72661bffe0a06b490083d6e712594d13ea2899", "474f46c83c735c316294d450571a9d3e8264c6c8b2c9419034dbbdcdf223a5d9", false),
     ("bin64/exefile.exe", "0576f516229b54fa20c38c2b2f08ba7543be2c99c85a5de30890597fa510bc0b", "3e28b2625083b490225fba08bf426b4ba38c364a0b2919bed5da7aa569d3bf13", false),
@@ -56,7 +56,7 @@ fn hex_bytes(s: &str) -> Result<Vec<u8>,String> {
     }
     (0..64).step_by(2).map(|i|u8::from_str_radix(&s[i..i+2],16).map_err(|_|"Invalid digest".into())).collect()
 }
-fn sha(data: &[u8])->String { let mut h=Sha256::new();h.update(data);h.finish() }
+pub(super) fn sha(data: &[u8])->String { let mut h=Sha256::new();h.update(data);h.finish() }
 
 fn canonical(data: &[u8], members: &[Member<'_>]) -> Result<String,String> {
     let end = data.windows(4).rposition(|w|w==b"PK\x05\x06").ok_or("Missing archive end record")?;
@@ -163,17 +163,24 @@ fn verify_resources(client: &Path)->Result<u64,String> {
     Ok(count)
 }
 
-pub(super) fn verify(root: &Path, client: &Path)->Result<u64,String> {
+pub(super) fn verify_manifest(root: &Path, client: &Path)->Result<(),String> {
     super::client_runtime::check_client(root,client)?;
     let local=rel_path(root,"tools/patches/3720952.json")?;
     let mut bytes=Vec::new();
     File::open(local).map_err(|e|e.to_string())?.take(MANIFEST.len() as u64+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
     if bytes!=MANIFEST {return Err("Pinned client manifest differs from compiled contract".into());}
+    Ok(())
+}
+pub(super) fn canonical_file(path:&Path)->Result<String,String> {
+    canonical(&read_archive(path,ARCHIVE_SIZE)?,MEMBERS)
+}
+pub(super) fn verify(root: &Path, client: &Path)->Result<u64,String> {
+    verify_manifest(root,client)?;
     for &(rel,stock,patched,archive) in FILES {
         let current=rel_path(client,rel)?;
         let backup=format!("{rel}.eveoffline-orig");
         if digest(client,&backup)?!=stock {return Err(format!("Original backup hash mismatch: {rel}"));}
-        let actual=if archive {canonical(&read_archive(&current,ARCHIVE_SIZE)?,MEMBERS)?} else {digest(client,rel)?};
+        let actual=if archive {canonical_file(&current)?} else {digest(client,rel)?};
         if actual!=patched {return Err(format!("Prepared client hash mismatch: {rel}"));}
     }
     verify_resources(client)

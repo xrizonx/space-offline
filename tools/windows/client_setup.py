@@ -80,7 +80,18 @@ def patch_command(client, action):
             action, "--client", str(client), "--server", "127.0.0.1"]
 
 
-def run_action(selected, action, confirmed, write_confirmed=False, cache_confirmed=False):
+def native_maintenance(client, command, *args):
+    print("Setup stage: native " + command, flush=True)
+    try:
+        result = launcher.native_command(command, launcher.ROOT, client, *args, timeout=320)
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or b"").decode("utf-8", errors="replace").strip()
+        raise ValueError("Native maintenance refused: " + (detail[-1000:] or command)) from None
+    # No credentials are included in native maintenance output.
+    print(result.stdout.decode("utf-8", errors="replace").rstrip(), flush=True)
+
+
+def run_action(selected, action, confirmed, write_confirmed=False, cache_confirmed=False, *, native=False):
     if action not in ("plan", "prepare", "verify", "restore"):
         raise ValueError("Unknown setup action")
     if action in ("prepare", "restore") and not write_confirmed:
@@ -102,6 +113,8 @@ def run_action(selected, action, confirmed, write_confirmed=False, cache_confirm
 
     if action in ("plan", "prepare", "verify"):
         inspect_start_ini(client, prepared=action == "verify")
+    if native and action in ("plan", "prepare", "restore"):
+        native_maintenance(client, "client-maintenance-plan")
     if action == "plan":
         run(patch_command(client, "plan"))
         _, lines = cachefolder.check(client)
@@ -121,10 +134,18 @@ def run_action(selected, action, confirmed, write_confirmed=False, cache_confirm
         run(launcher.content_prepare_command(str(client), True))
         print("PASS: client and local content verified. Open Launch.cmd.")
     elif action == "verify":
-        run(patch_command(client, "verify"))
-        run(launcher.content_prepare_command(str(client), True) + ["--check-only"])
+        if native:
+            launcher.prepare_launch(str(client), native=True)
+            launcher.verify_native_bundle(client=client)
+        else:
+            run(patch_command(client, "verify"))
+            run(launcher.content_prepare_command(str(client), True) + ["--check-only"])
         print("PASS: client and existing local content verified.")
     else:
+        if native:
+            native_maintenance(client, "client-restore-files", "confirm-closed-and-copy-write")
+        # The existing revert validates that every target is now stock and
+        # restores only recorded preferences whose values remain ours.
         run(patch_command(client, "revert"))
         cachefolder.restore(client, cache_confirmed)
         print("Client restore finished. Prepare again before offline play.")
@@ -139,6 +160,8 @@ def main():
     parser.add_argument("--confirm-copy-write", action="store_true")
     parser.add_argument("--confirm-cache-write", action="store_true",
                         help="allow changing/restoring the shared current-user CACHEFOLDER registry value")
+    parser.add_argument("--native-maintenance", action="store_true",
+                        help="use the optional Rust plan, verify and original-file restore")
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("Windows only")
@@ -165,7 +188,7 @@ def main():
             client, action = args.client or "", args.action
             confirmed, write_confirmed = args.confirm_closed, args.confirm_copy_write
             cache_confirmed = args.confirm_cache_write
-        run_action(client, action, confirmed, write_confirmed, cache_confirmed)
+        run_action(client, action, confirmed, write_confirmed, cache_confirmed, native=args.native_maintenance)
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, EOFError) as exc:
         print("Client preparation stopped:", exc, file=sys.stderr)

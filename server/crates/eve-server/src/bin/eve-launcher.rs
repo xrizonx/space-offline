@@ -32,6 +32,8 @@ mod bundle_verify;
 mod client_verify;
 #[path = "launcher/client_settings.rs"]
 mod client_settings;
+#[path = "launcher/client_maintenance.rs"]
+mod client_maintenance;
 
 const HOST: &str = "127.0.0.1";
 const GAME: &str = "127.0.0.1:26000";
@@ -340,6 +342,12 @@ fn run() -> Result<(), String> {
     if let [cmd, root, client] = args.as_slice() {
         if cmd == "client-verify" { return client_verify::run(Path::new(root),Path::new(client)); }
         if cmd == "client-launch-verify" { return client_settings::launch(Path::new(root),Path::new(client)); }
+        if cmd == "client-maintenance-plan" { return client_maintenance::plan(Path::new(root),Path::new(client)); }
+    }
+    if let [cmd, root, client, confirm] = args.as_slice() {
+        if cmd == "client-restore-files" {
+            return client_maintenance::restore_files(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid confirmation")?);
+        }
     }
     if let [cmd, path, name, slot, raw, expected] = args.as_slice() {
         if cmd == "archive-fixture" {
@@ -371,6 +379,8 @@ fn run() -> Result<(), String> {
         println!("bundle-verify ROOT (read-only pinned bundle integrity)");
         println!("client-verify ROOT OFFLINE_CLIENT (read-only files, backups and resources)");
         println!("client-launch-verify ROOT OFFLINE_CLIENT (complete read-only verification and launch JSON)");
+        println!("client-maintenance-plan ROOT OFFLINE_CLIENT (read-only file and backup states)");
+        println!("client-restore-files ROOT OFFLINE_CLIENT confirm-closed-and-copy-write (original files only)");
         println!("bundle-verify-client ROOT OFFLINE_CLIENT (full bundle and client source verification)");
         println!("bundle-verify-sources ROOT OFFLINE_CLIENT (source provenance only)");
         println!("supervise-client ROOT OFFLINE_CLIENT DIAGNOSTICS_OR_EMPTY (credential via stdin)");

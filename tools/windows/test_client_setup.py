@@ -18,6 +18,42 @@ setup = load("client_setup")
 
 
 class ClientSetupTests(unittest.TestCase):
+    def test_native_maintenance_restore_keeps_legacy_preferences_and_cache(self):
+        client = Path("fixture/tq-offline")
+        with mock.patch.object(setup, "preflight", return_value=client), \
+                mock.patch.object(setup, "verify_writable_copy") as writable, \
+                mock.patch.object(setup, "native_maintenance") as native, \
+                mock.patch.object(setup.subprocess, "run") as legacy, \
+                mock.patch.object(setup.cachefolder, "restore") as cache:
+            setup.run_action(str(client), "restore", True, True, True, native=True)
+            writable.assert_called_once_with(client)
+            self.assertEqual(native.call_args_list, [
+                mock.call(client, "client-maintenance-plan"),
+                mock.call(client, "client-restore-files", "confirm-closed-and-copy-write"),
+            ])
+            self.assertEqual(legacy.call_args.args[0][3], "revert")
+            cache.assert_called_once_with(client, True)
+            native.reset_mock()
+            legacy.reset_mock()
+            cache.reset_mock()
+            native.side_effect = ValueError("unknown client state")
+            with self.assertRaisesRegex(ValueError, "unknown client"):
+                setup.run_action(str(client), "restore", True, True, True, native=True)
+            legacy.assert_not_called()
+            cache.assert_not_called()
+
+    def test_native_verify_uses_read_only_native_gates(self):
+        client = Path("fixture/tq-offline")
+        with mock.patch.object(setup, "preflight", return_value=client), \
+                mock.patch.object(setup, "inspect_start_ini"), \
+                mock.patch.object(setup.launcher, "prepare_launch") as launch, \
+                mock.patch.object(setup.launcher, "verify_native_bundle") as bundle, \
+                mock.patch.object(setup.subprocess, "run") as legacy:
+            setup.run_action(str(client), "verify", True, native=True)
+            launch.assert_called_once_with(str(client), native=True)
+            bundle.assert_called_once_with(client=client)
+            legacy.assert_not_called()
+
     def test_unpack_inert_local_data(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
