@@ -16,7 +16,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = "x86_64-pc-windows-msvc"
 BIN_REL = f"out/windows-build/{TARGET}/release"
-REQUIRED = ("eve-offline-server.exe", "eve-server.exe", "eve-bots.exe", "eve-dns.exe", "evecap.exe")
+REQUIRED = ("eve-offline-server.exe", "eve-server.exe", "eve-bots.exe", "eve-dns.exe", "evecap.exe", "eve-launcher.exe")
 STEPS = ("registry", "toolchain", "target_dependency_check", "workspace_check", "release_build", "workspace_tests",
          "python_tests", "private_acl_tests", "bot_control_tests",
          "server_smoke", "controls_smoke", "binary_hashes")

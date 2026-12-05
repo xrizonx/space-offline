@@ -2,7 +2,7 @@
 name: Windows 11 native preview
 on:
   push:
-    branches: [windows11-port]
+    branches: [windows11-port, windows11-rust-launcher]
   workflow_dispatch:
     inputs:
       preview:
@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   registry:
-    if: github.ref == 'refs/heads/windows11-port'
+    if: github.ref == 'refs/heads/windows11-port' || github.ref == 'refs/heads/windows11-rust-launcher'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

@@ -279,6 +279,37 @@ def server_args(stopfile, signup, dev=False, control=None, diagnostics=None):
     return args
 
 
+def native_core_plan(command, fields, reference, *, binary=None):
+    """One-shot native planner; reject divergence before starting a process."""
+    binary = BIN / "eve-launcher.exe" if binary is None else Path(binary)
+    try:
+        refuse_linked_path(binary)
+        if not binary.is_file():
+            raise ValueError("Native launcher core missing; use the legacy planner if needed.")
+        result = subprocess.run([str(binary), command, *map(str, fields)], cwd=ROOT,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                timeout=10, check=True,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        data = result.stdout
+        if not data or len(data) > 128 * 1024 or not data.endswith(b"\0"):
+            raise ValueError("Malformed native launcher plan.")
+        plan = data[:-1].decode("utf-8", errors="strict").split("\0")
+        if any(not item for item in plan) or plan != reference:
+            raise ValueError("Native launcher plan differs from the legacy policy; no process started.")
+        return plan
+    except (OSError, UnicodeError, subprocess.SubprocessError) as exc:
+        raise ValueError("Native launcher core failed; no process started. Uncheck the native core to use the legacy planner.") from exc
+
+
+def planned_server_args(stopfile, signup, dev=False, control=None, diagnostics=None, *, native=False):
+    reference = server_args(stopfile, signup, dev, control, diagnostics)
+    if not native:
+        return reference
+    return native_core_plan("server-plan", (ROOT, stopfile, int(signup), int(dev),
+                                           control if control is not None else "",
+                                           diagnostics if diagnostics is not None else ""), reference)
+
+
 def can_stop_server(server, stopfile, stopping, busy, client, bot):
     # A failed or slow readiness probe must not trap a running server.
     # The stop marker is honored once initialization reaches its stop loop.
@@ -293,6 +324,13 @@ def bot_args(control, stopfile, dev=True):
     if not dev:
         args += ["--closed", "--login-rate", "1", "--max-online", "20"]
     return args
+
+
+def planned_bot_args(control, stopfile, dev=True, *, native=False):
+    reference = bot_args(control, stopfile, dev)
+    if not native:
+        return reference
+    return native_core_plan("bot-plan", (ROOT, control, stopfile, int(dev)), reference)
 
 
 def content_module():
@@ -567,6 +605,9 @@ def main():
     dev = tk.BooleanVar(value=False)
     production_admin = tk.BooleanVar(value=False)
     agency_diagnostics = tk.BooleanVar(value=False)
+    native_available = (BIN / "eve-launcher.exe").is_file()
+    native_core_enabled = tk.BooleanVar(value=native_available)
+    active_native_core = False
     saved_portrait_folder, saved_portrait_enabled = load_portrait_settings()
     portrait_path = tk.StringVar(value=saved_portrait_folder)
     portrait_enabled = tk.BooleanVar(value=saved_portrait_enabled)
@@ -579,6 +620,7 @@ def main():
     server_log = None
     bot_log = None
     shown_log = ""
+    shown_log_signature = None
     server = None
     client = None
     bot = None
@@ -634,6 +676,8 @@ def main():
     dev_check.grid(sticky="w")
     agency_check = ttk.Checkbutton(frame, text="Agency diagnostics (private client logs and protocol captures; may contain sensitive data)", variable=agency_diagnostics)
     agency_check.grid(sticky="w")
+    native_check = ttk.Checkbutton(frame, text="Use native Rust launch core (preview; Python GUI retained)", variable=native_core_enabled)
+    native_check.grid(sticky="w")
     # CarbonIO is the network layer; do not disable it or invent a cosmetic flag.
     ttk.Checkbutton(frame, text="Hide Carbon.io overlay (awaiting verified client setting)", state="disabled").grid(sticky="w")
     portrait_panel = ttk.LabelFrame(frame, text="Agent and player portraits (local library)", padding=8)
@@ -727,7 +771,7 @@ def main():
 
     def start_done(options):
         nonlocal server, stopfile, ready, started, stopping, next_probe, active_dev, active_signup, control, live_log, server_log, listener_fault
-        nonlocal diagnostic_dir, portrait_service
+        nonlocal diagnostic_dir, portrait_service, active_native_core
         requested_dev, requested_signup, selected_control, selected_diagnostics, portrait_result = options
         ports = (PORT, 5222, 8443, ADMIN_PORT) if selected_control is not None else (PORT, 5222, 8443)
         if any(reachable(port) for port in ports):
@@ -740,11 +784,14 @@ def main():
         stopfile = world.parent / ("launcher-" + runid + ".stop")
         live_log = server_log = logdir / ("server-" + runid + ".log")
         diagnostic_dir = selected_diagnostics
+        selected_native = native_core_enabled.get()
+        args = planned_server_args(stopfile, requested_signup, requested_dev, selected_control, diagnostic_dir, native=selected_native)
         with live_log.open("xb") as log:
-            server = subprocess.Popen(server_args(stopfile, requested_signup, requested_dev, selected_control, diagnostic_dir),
+            server = subprocess.Popen(args,
                                       cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
                                       creationflags=subprocess.CREATE_NO_WINDOW)
         active_dev, active_signup, control = requested_dev, requested_signup, selected_control
+        active_native_core = selected_native
         library, report = portrait_result
         portrait_status.set(report)
         if library is not None:
@@ -917,12 +964,13 @@ def main():
         bot_stopfile = (DEV_WORLD if active_dev else WORLD).parent / ("bots-" + runid + ".stop")
         try:
             bot_log = ROOT / "logs/windows" / ("bots-" + runid + ".log")
+            args = planned_bot_args(control, bot_stopfile, active_dev, native=active_native_core)
             with bot_log.open("xb") as log:
-                bot = subprocess.Popen(bot_args(control, bot_stopfile, active_dev), cwd=ROOT,
+                bot = subprocess.Popen(args, cwd=ROOT,
                                        stdout=log, stderr=subprocess.STDOUT,
                                        creationflags=subprocess.CREATE_NO_WINDOW)
-        except OSError:
-            messagebox.showerror("Bot worker", "Worker could not start.")
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Bot worker", "Worker could not start. " + str(exc))
             return
         bot_stopping = False
         live_log = bot_log
@@ -1065,7 +1113,7 @@ def main():
             local_listener_fault()
 
     def refresh():
-        nonlocal server, client, bot, bot_stopfile, bot_stopping, ready, busy, stopping, stopfile, next_probe, next_listener_check, shown_log, portrait_service
+        nonlocal server, client, bot, bot_stopfile, bot_stopping, ready, busy, stopping, stopfile, next_probe, next_listener_check, shown_log, shown_log_signature, portrait_service
         if portrait_service is not None and not portrait_service.alive():
             failure = portrait_service.failure
             portrait_service = None
@@ -1148,6 +1196,7 @@ def main():
         diag_button.configure(state="normal" if idle else "disabled")
         signup_check.configure(state="normal" if idle else "disabled")
         agency_check.configure(state="normal" if idle else "disabled")
+        native_check.configure(state="normal" if idle and native_available else "disabled")
         agency_folder_button.configure(state="normal" if diagnostic_dir is not None else "disabled")
         dev_check.configure(state="normal" if idle else "disabled")
         admin_check.configure(state="normal" if idle and not dev.get() else "disabled")
@@ -1169,8 +1218,15 @@ def main():
             progress["value"] = 0
         if live_log is not None:
             try:
-                new_log = tail_log(live_log)
+                info = live_log.stat()
+                signature = (live_log, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                if signature != shown_log_signature:
+                    new_log = tail_log(live_log)
+                    shown_log_signature = signature
+                else:
+                    new_log = shown_log
             except OSError:
+                shown_log_signature = None
                 new_log = ""
             if new_log != shown_log:
                 shown_log = new_log

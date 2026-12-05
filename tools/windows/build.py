@@ -192,7 +192,11 @@ def native_build(args, out):
                     failed.append("loopback")
                 if failed:
                     raise RuntimeError("Targeted failures: " + ", ".join(failed))
-            report.step("targeted_tests", targeted_tests)
+            def targeted_with_launcher():
+                targeted_tests()
+                focused = [flag for flag in flags if flag != "--workspace"]
+                run(common + ["test", "-p", "eve-server", "--bin", "eve-launcher"] + focused, ROOT / "server")
+            report.step("targeted_tests", targeted_with_launcher)
             if args.targeted:
                 report.finish(ROOT, True)
                 print("PASS: targeted checks only; not a qualified release", flush=True)
@@ -212,13 +216,14 @@ def native_build(args, out):
         report.step("release_build", lambda: run(common + ["build", "--release"] + flags, ROOT / "server"))
         binary = out / TARGET / "release"
         required = ["eve-offline-server.exe", "eve-server.exe", "eve-bots.exe",
-                    "eve-dns.exe", "evecap.exe"]
+                    "eve-dns.exe", "evecap.exe", "eve-launcher.exe"]
         def binaries():
             missing = [name for name in required if not (binary / name).is_file()]
             if missing:
                 raise RuntimeError("missing binaries: " + ", ".join(missing))
             report.data["binaries"] = [receipt.hash_binary(binary / name) for name in required]
         report.step("binary_hashes", binaries)
+        run([sys.executable, "-I", str(ROOT / "tools/windows/native_launcher_smoke.py"), str(binary / "eve-launcher.exe")])
         print("Windows binaries:", binary)
         if args.smoke:
             report.step("server_smoke", lambda: run([sys.executable, "-I", str(ROOT / "tools/windows/smoke.py"),

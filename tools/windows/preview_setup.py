@@ -8,7 +8,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 BIN = ROOT / "out/windows-build/x86_64-pc-windows-msvc/release"
-REQUIRED = {"eve-offline-server.exe", "eve-server.exe", "eve-bots.exe", "eve-dns.exe", "evecap.exe"}
+REQUIRED = {"eve-offline-server.exe", "eve-server.exe", "eve-bots.exe", "eve-dns.exe", "evecap.exe", "eve-launcher.exe"}
 
 
 def main():
@@ -25,7 +25,7 @@ def main():
         for name in ("Launch.cmd", "Setup.cmd", "Prepare-Client.cmd", "WINDOWS-QUICKSTART.md",
                      "tools/windows/client_setup.py", "tools/windows/cachefolder.py", "tools/windows/prepare_content.py",
                      "tools/windows/prepare_bytecode.py", "tools/windows/launcher.py", "tools/windows/portrait_library.py",
-                     "tools/windows/client_contracts.py",
+                     "tools/windows/client_contracts.py", "tools/windows/native_launcher_smoke.py",
                      "tools/eve_patch.py", "tools/patches/3720952.json", "docs/guides/windows11.md",
                      "docs/guides/windows-agency-compatibility.md"):
             if not (ROOT / name).is_file():
@@ -47,6 +47,7 @@ def main():
         if not all(flag in decoder.stdout for flag in ("--calls", "--alerts", "--triage")):
             raise ValueError("Packaged capture decoder is missing required diagnostic modes")
         print("PASS: native capture decoder starts and advertises diagnostic modes")
+        subprocess.run([sys.executable, "-I", str(ROOT / "tools/windows/native_launcher_smoke.py"), str(BIN / "eve-launcher.exe")], cwd=ROOT, check=True)
         subprocess.run([sys.executable, "-I", str(ROOT / "tools/windows/content_dependencies.py"), "--probe"],
                        cwd=ROOT, check=True)
         print("Build mode:", report.get("build_mode", "unknown"))

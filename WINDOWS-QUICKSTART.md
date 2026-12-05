@@ -110,3 +110,7 @@ The **Agent portraits (local library)** launcher panel now supports Browse, Chec
 ### Player portraits and cosmetic controls
 
 Native Security Agent Finder and NPC images were confirmed by the operator. New characters now have recognized creator appearance data preserved by the server; old missing creator data is not reconstructed. The portrait panel includes owned player IDs from the selected stopped world, and can serve matching local files. Native rendering still needs testing. Use Inspect client contracts to locate candidate client portrait and overlay modules. Hide Carbon.io is disabled pending a verified cosmetic setting; networking is unchanged.
+
+### Experimental Rust launcher migration
+
+On the `windows11-rust-launcher` development branch, the preview includes `eve-launcher.exe`, a std-only native launch-policy core. The existing GUI uses it when **Use native Rust launch core** is selected and compares every plan against the existing policy before starting the real server or worker. Uncheck it to use the legacy planner. Setup checks both native binary integrity and 18 synthetic policy cases, including developer-mode refusal and Unicode paths. No extra background helper process. The GUI, portrait service, client preparation and process supervision still use Python. See [migration plan](docs/guides/windows-rust-launcher.md).

@@ -294,3 +294,13 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 - [ ] Native existing player portrait recovery (old creator data was discarded), default fallback from locally extracted compatible catalogue or verified local cache/HTTP routing; re-test newly created pilot selection, Neocom, chat and Show Info.
 - [ ] Verify exact 3720952 overlay switch, then enable launcher checkbox with reversible behavior.
 - [ ] Remaining older log exceptions are Flatbuffer content absence, pre-selection title authorization, localization and expected blocked telemetry. Do not replace checkpoints with invented successful payloads or relax authentication. Audit other views with new diagnostics as exercised.
+
+### L1 native Rust launcher migration
+
+- [x] Source: dependency-free Rust launch core for server and bot plans, explicit normal/dev separation, loopback and signup/admin policy, diagnostics flags, production bot caps, Unicode paths and bounded non-shell output. Existing GUI compares plans exactly before starting real processes. Optional legacy fallback. Unchanged private ACL, content and client checks.
+- [x] Source: package/receipt verification, native unit tests and 18 cross-language policy cases in build and extracted-package setup. Skip log-tail rereads when the path/size/timestamps are unchanged. No runtime benchmark claimed.
+- [ ] CI compile, unit and package smoke results on isolated windows11-rust-launcher branch; existing Windows player portrait build not cancelled.
+- [ ] L2 native owned-process supervisor and cooperative stop; migrate status/log streaming without losing diagnostics.
+- [ ] L3 native settings, private ACL/client verification bridge and native portrait service.
+- [ ] L4 full graphical launcher, credentials, controls and all maintenance actions; preserve separate client setup/extraction tools until migrated.
+- [ ] L5 operator acceptance and rollback; replace default Python GUI only after full parity and native Windows tests. Carbon.io cosmetic switch and native player rendering remain separate unresolved features.
