@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       preview:
-        description: 'Build development preview ZIP (targeted tests and smokes)'
+        description: 'Build downloadable development preview ZIP; uncheck for targeted checks only'
         type: boolean
-        default: false
+        default: true
       qualification:
         description: 'Run full release qualification (may hit hard budget cap)'
         type: boolean
@@ -94,6 +94,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -I tools/windows/prepare_registry.py --source out/ci-input/windows-registry
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Report selected build mode
+        shell: pwsh
+        run: |
+          "## Windows build mode: $env:BUILD_MODE" >> $env:GITHUB_STEP_SUMMARY
+          if ($env:BUILD_MODE -eq 'targeted') {
+            'Checks only: no release compilation or ZIP is requested. Run this workflow manually with preview enabled, or use a windows-preview: commit subject.' >> $env:GITHUB_STEP_SUMMARY
+          } else {
+            'A downloadable ZIP and SHA-256 sidecar are required after the selected build gates pass.' >> $env:GITHUB_STEP_SUMMARY
+          }
       - name: Budgeted targeted checks
         if: env.BUILD_MODE == 'targeted'
         shell: pwsh
@@ -135,6 +144,15 @@ jobs:
         run: |
           $zips = @(Get-ChildItem -LiteralPath out/windows-dist -Filter '*.zip' -File)
           if ($zips.Count -ne 1) { throw 'Expected exactly one package ZIP' }
+          $sidecars = @(Get-ChildItem -LiteralPath out/windows-dist -Filter '*.zip.sha256' -File)
+          if ($sidecars.Count -ne 1 -or $sidecars[0].Name -cne ($zips[0].Name + '.sha256')) {
+            throw 'Expected a matching SHA-256 sidecar'
+          }
+          $actual = (Get-FileHash -LiteralPath $zips[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expected = "$actual  $($zips[0].Name)"
+          if ((Get-Content -LiteralPath $sidecars[0].FullName -Raw).TrimEnd() -cne $expected) {
+            throw 'Package checksum or filename mismatch'
+          }
           $dest = Join-Path $PWD 'out/ci-package smoke'
           if (Test-Path -LiteralPath $dest) { throw 'Package smoke destination already exists' }
           python -m zipfile -e $zips[0].FullName $dest
@@ -152,6 +170,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally { Pop-Location }
       - name: Upload native preview
+        id: preview_upload
         if: env.BUILD_MODE != 'targeted'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -161,8 +180,21 @@ jobs:
             out/windows-dist/*.zip.sha256
           if-no-files-found: error
           retention-days: 30
-      - name: Upload native build and package logs even on failure
+      - name: Publish package outcome
         if: always() && env.BUILD_MODE != 'targeted'
+        shell: pwsh
+        env:
+          PREVIEW_ARTIFACT_URL: ${{ steps.preview_upload.outputs.artifact-url }}
+          PREVIEW_UPLOAD_OUTCOME: ${{ steps.preview_upload.outcome }}
+        run: |
+          if ($env:PREVIEW_UPLOAD_OUTCOME -eq 'success' -and $env:PREVIEW_ARTIFACT_URL) {
+            "[Download validated Windows $env:BUILD_MODE artifact]($env:PREVIEW_ARTIFACT_URL)" >> $env:GITHUB_STEP_SUMMARY
+            'Extract the inner ZIP; keep its SHA-256 file. This is not live client gameplay verification.' >> $env:GITHUB_STEP_SUMMARY
+          } else {
+            'No validated preview was uploaded. Inspect failed/skipped build or packaging steps and logs.' >> $env:GITHUB_STEP_SUMMARY
+          }
+      - name: Upload native build and package logs even on failure
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-native-build-logs

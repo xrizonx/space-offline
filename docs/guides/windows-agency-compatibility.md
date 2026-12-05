@@ -19,3 +19,17 @@ The first source milestone records both sides of the offline session with the ex
 - No world reset, no changes to the live client copy, no new external requests, no redistributed client data.
 
 The confirmed repository exceptions from earlier investigation are candidates, not proof of the spinner's cause. R1.0 adds instrumentation; R1.1 onward remains unverified until actual client evidence is available.
+
+## Decode captures without a compiler
+
+New previews include the same native Rust `evecap.exe` used by the server project. Setup validates its receipt hash and checks its command help. From the extracted preview root in PowerShell (set the file to the actual private session capture):
+
+```powershell
+$decoder = '.\out\windows-build\x86_64-pc-windows-msvc\release\evecap.exe'
+$capture = 'C:\path\to\private\capture\session.evecap'
+& $decoder $capture --triage
+& $decoder $capture --alerts
+& $decoder $capture --calls
+```
+
+Only decode trusted local captures. The output can include client locals or other sensitive data. Review/redact before sharing. The decoder is read-only; these commands do not contact a server, patch the client or modify the world.

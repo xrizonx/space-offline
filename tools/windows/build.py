@@ -208,7 +208,7 @@ def native_build(args, out):
         report.step("release_build", lambda: run(common + ["build", "--release"] + flags, ROOT / "server"))
         binary = out / TARGET / "release"
         required = ["eve-offline-server.exe", "eve-server.exe", "eve-bots.exe",
-                    "eve-dns.exe"]
+                    "eve-dns.exe", "evecap.exe"]
         def binaries():
             missing = [name for name in required if not (binary / name).is_file()]
             if missing:

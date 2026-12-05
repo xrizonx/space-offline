@@ -8,7 +8,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 BIN = ROOT / "out/windows-build/x86_64-pc-windows-msvc/release"
-REQUIRED = {"eve-offline-server.exe", "eve-server.exe", "eve-bots.exe", "eve-dns.exe"}
+REQUIRED = {"eve-offline-server.exe", "eve-server.exe", "eve-bots.exe", "eve-dns.exe", "evecap.exe"}
 
 
 def main():
@@ -25,7 +25,8 @@ def main():
         for name in ("Launch.cmd", "Setup.cmd", "Prepare-Client.cmd", "WINDOWS-QUICKSTART.md",
                      "tools/windows/client_setup.py", "tools/windows/cachefolder.py", "tools/windows/prepare_content.py",
                      "tools/windows/prepare_bytecode.py", "tools/windows/launcher.py",
-                     "tools/eve_patch.py", "tools/patches/3720952.json", "docs/guides/windows11.md"):
+                     "tools/eve_patch.py", "tools/patches/3720952.json", "docs/guides/windows11.md",
+                     "docs/guides/windows-agency-compatibility.md"):
             if not (ROOT / name).is_file():
                 raise ValueError("Missing preview setup file: " + name)
         entries = report["binaries"]
@@ -39,7 +40,12 @@ def main():
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
             if digest != entry["sha256"] or path.stat().st_size != entry["size_bytes"]:
                 raise ValueError("Binary receipt mismatch: " + path.name)
-        print("PASS: four executable hashes match the bundled receipt")
+        print(f"PASS: {len(REQUIRED)} executable hashes match the bundled receipt")
+        decoder = subprocess.run([str(BIN / "evecap.exe"), "--help"], cwd=ROOT,
+                                 check=True, capture_output=True, text=True, timeout=15)
+        if not all(flag in decoder.stdout for flag in ("--calls", "--alerts", "--triage")):
+            raise ValueError("Packaged capture decoder is missing required diagnostic modes")
+        print("PASS: native capture decoder starts and advertises diagnostic modes")
         subprocess.run([sys.executable, "-I", str(ROOT / "tools/windows/content_dependencies.py"), "--probe"],
                        cwd=ROOT, check=True)
         print("Build mode:", report.get("build_mode", "unknown"))

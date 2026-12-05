@@ -16,7 +16,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = "x86_64-pc-windows-msvc"
 BIN_REL = f"out/windows-build/{TARGET}/release"
-REQUIRED = ("eve-offline-server.exe", "eve-server.exe", "eve-bots.exe", "eve-dns.exe")
+REQUIRED = ("eve-offline-server.exe", "eve-server.exe", "eve-bots.exe", "eve-dns.exe", "evecap.exe")
 STEPS = ("registry", "toolchain", "target_dependency_check", "workspace_check", "release_build", "workspace_tests",
          "python_tests", "private_acl_tests", "bot_control_tests",
          "server_smoke", "controls_smoke", "binary_hashes")
@@ -84,6 +84,7 @@ def check_archive(archive, prefix, source_links=False):
                                           "tools/windows/launcher.py",
                                           "tools/eve_patch.py", "tools/patches/3720952.json",
                                           "docs/guides/windows11.md",
+                                          "docs/guides/windows-agency-compatibility.md",
                                           "WINDOWS-QUICKSTART.md", "server/THIRD-PARTY.txt")}
     names = set()
     for member in archive.infolist():

@@ -269,3 +269,7 @@ preparation still require operator verification. Targeted CI only.
 - [ ] R1.5 integrate optional build-specific compatibility recipes with verification, rollback, isolated client copy and native CI; no extracted client code or data in Git.
 
 Operator test: tick Agency diagnostics before starting the server, launch the separate pinned client, reproduce the spinner, close client and stop server normally. Open Agency logs. Inspect/redact both client logs and captures before sharing; they can contain sensitive information. Do not upload the directory to a repository. No native Agency fix is claimed by the diagnostic feature alone.
+
+### Agency R1.0 packaging follow-up
+
+Run 47484680119 succeeded in targeted mode; development release build, package, extraction check and preview upload were skipped by the existing commit-subject mode selector. Preserve the 5+25 minute routine and 5+40 minute preview budgets. Explicit preview request for this follow-up; manual dispatch defaults to preview with an opt-out, and the run summary explains the mode and outcome. Validate the ZIP sidecar before extraction. Include `evecap.exe` in native release receipts, package verification and Setup command-help smoke so captures can be decoded without Rust. Synthetic missing/changed decoder regression added. Native preview CI and Agency gameplay verification pending.

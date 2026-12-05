@@ -45,6 +45,17 @@ class PackageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pack.validate_report(self.report, self.state, self.root)
 
+    def test_capture_decoder_required_and_hash_verified(self):
+        decoder = self.root / "evecap.exe"
+        self.assertIn("evecap.exe", pack.REQUIRED)
+        self.assertTrue(decoder.is_file())
+        decoder.unlink()
+        with self.assertRaisesRegex(ValueError, "Missing or linked executable: evecap.exe"):
+            pack.validate_report(self.report, self.state, self.root)
+        decoder.write_bytes(b"changed decoder")
+        with self.assertRaisesRegex(ValueError, "Executable does not match validated receipt: evecap.exe"):
+            pack.validate_report(self.report, self.state, self.root)
+
     def test_changed_binary_refused(self):
         (self.root / pack.REQUIRED[0]).write_bytes(b"changed")
         with self.assertRaises(ValueError):
