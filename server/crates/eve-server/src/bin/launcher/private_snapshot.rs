@@ -192,6 +192,24 @@ pub(super) fn run(args:&[std::ffi::OsString])->Option<Result<(),String>>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn protected_capture_detects_changed_private_file(){
+        let id=format!("{:016x}{:016x}",u64::from(std::process::id()),eve_server::game_clock::clock::wall_unix_secs());
+        let parent=private_acl::control_root().unwrap();
+        let control=parent.join(format!("SpaceOffline-Control-test-{id}"));
+        let snapshot=parent.join(format!("SpaceOffline-Control-backup-{id}"));
+        // Both names must be fresh; do not remove any preexisting folder.
+        assert!(!control.exists()&&!snapshot.exists());
+        private_acl::prepare_dir(&control).unwrap();
+        let file=control.join("bots.tsv");
+        private_acl::create_maintenance_file(&file).unwrap();
+        fs::write(&file,b"synthetic-test-only\n").unwrap();
+        let pin=capture(&control,&snapshot,true,&"a".repeat(64)).unwrap();
+        assert_eq!(inspect(&snapshot).unwrap(),pin);
+        fs::write(snapshot.join("bots.tsv"),b"changed-fixture\n").unwrap();
+        assert!(inspect(&snapshot).is_err());
+        fs::remove_dir_all(&snapshot).unwrap();
+        fs::remove_dir_all(&control).unwrap();
+    }
     #[test]fn receipt_is_exact_and_mode_bound(){
         let p=Pin{mode:"prod".into(),control:"SpaceOffline-Control-prod-0123456789abcdef".into(),world:"a".repeat(64),files:[None,Some("b".repeat(64)),Some("c".repeat(64))]};
         assert_eq!(Pin::parse(&p.encode()).unwrap(),p);

@@ -10,7 +10,7 @@ param(
     [switch]$Fixture
 )
 $ErrorActionPreference='Stop'
-if ($Fixture) { $ProcessId=@($PID); $Seconds=1; $Interval=1; $Drive='' }
+if ($Fixture) { $ProcessId=@($PID); $Seconds=1; $Interval=1 }
 if (-not $ProcessId -or $ProcessId.Count -gt 8) { throw 'Supply one to eight explicit process IDs.' }
 $ids=@($ProcessId | Select-Object -Unique)
 function Sample-Process([int]$id) {
@@ -31,9 +31,9 @@ function Sample-Drive {
 }
 $first=@{};$last=@{};$peak=@{}
 $driveReads=[decimal]0;$driveWrites=[decimal]0;$driveCount=0
-$timer=[Diagnostics.Stopwatch]::StartNew()
 foreach ($id in $ids) { $v=Sample-Process $id;$first[$id]=$v;$last[$id]=$v;$peak[$id]=$v.Rss }
-while ($timer.Elapsed.TotalSeconds -lt $Seconds) {
+$timer=[Diagnostics.Stopwatch]::StartNew()
+do {
     $left=[Math]::Max(1,[Math]::Ceiling(1000*($Seconds-$timer.Elapsed.TotalSeconds)))
     Start-Sleep -Milliseconds ([int][Math]::Min(1000*$Interval,$left))
     foreach ($id in $ids) {
@@ -43,7 +43,7 @@ while ($timer.Elapsed.TotalSeconds -lt $Seconds) {
         if ($v.Rss -gt $peak[$id]) { $peak[$id]=$v.Rss }
     }
     if ($Drive) { $d=Sample-Drive;$driveReads+=$d.Read;$driveWrites+=$d.Write;$driveCount++ }
-}
+} while ($timer.Elapsed.TotalSeconds -lt $Seconds)
 $elapsed=$timer.Elapsed.TotalSeconds
 if ($elapsed -le 0) { throw 'Invalid measurement interval.' }
 $summary=foreach ($id in $ids) {
