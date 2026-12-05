@@ -301,6 +301,73 @@ def native_core_plan(command, fields, reference, *, binary=None):
         raise ValueError("Native launcher core failed; no process started. Uncheck the native core to use the legacy planner.") from exc
 
 
+class NativeChild:
+    """Popen-compatible view of the native supervisor's actual owned child.
+
+    The reader consumes the single PID handshake off the GUI thread. Until it
+    arrives, the listener probe is gated. The control pipe remains open for
+    the whole session; closing it requests the child's normal stop marker.
+    """
+    def __init__(self, command, *, binary=None):
+        binary = BIN / "eve-launcher.exe" if binary is None else Path(binary)
+        refuse_linked_path(binary)
+        self.process = subprocess.Popen([str(binary), *map(str, command)], cwd=ROOT,
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL,
+                                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        self.pid = None
+        self.handshake_error = False
+        self.reader = threading.Thread(target=self._read_pid, name="native-child-pid", daemon=True)
+        self.reader.start()
+
+    def _read_pid(self):
+        try:
+            line = self.process.stdout.readline(80)
+            match = re.fullmatch(rb"PID ([1-9][0-9]{0,9})\r?\n", line)
+            if match and int(match.group(1)) <= 0xffffffff:
+                self.pid = int(match.group(1))
+            else:
+                self.handshake_error = True
+                self.request_stop()
+        except (OSError, ValueError):
+            self.handshake_error = True
+            self.request_stop()
+        finally:
+            self.process.stdout.close()
+
+    def request_stop(self):
+        # Idempotent, no signal or force termination; EOF is the protocol.
+        try:
+            self.process.stdin.close()
+        except (OSError, ValueError):
+            pass
+
+    def poll(self):
+        result = self.process.poll()
+        if result is not None:
+            self.request_stop()
+        return result
+
+    @property
+    def returncode(self):
+        return self.process.returncode
+
+
+def start_owned_process(args, log, *, native_command=None):
+    if native_command is not None:
+        return NativeChild(native_command)
+    with log.open("xb") as stream:
+        return subprocess.Popen(args, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def cooperative_stop(child, marker, *, existing_ok=False):
+    if isinstance(child, NativeChild):
+        child.request_stop()
+    else:
+        marker.touch(exist_ok=existing_ok)
+
+
 def planned_server_args(stopfile, signup, dev=False, control=None, diagnostics=None, *, native=False):
     reference = server_args(stopfile, signup, dev, control, diagnostics)
     if not native:
@@ -608,6 +675,8 @@ def main():
     native_available = (BIN / "eve-launcher.exe").is_file()
     native_core_enabled = tk.BooleanVar(value=native_available)
     active_native_core = False
+    native_supervisor_enabled = tk.BooleanVar(value=False)
+    active_native_supervisor = False
     saved_portrait_folder, saved_portrait_enabled = load_portrait_settings()
     portrait_path = tk.StringVar(value=saved_portrait_folder)
     portrait_enabled = tk.BooleanVar(value=saved_portrait_enabled)
@@ -678,6 +747,8 @@ def main():
     agency_check.grid(sticky="w")
     native_check = ttk.Checkbutton(frame, text="Use native Rust launch core (preview; Python GUI retained)", variable=native_core_enabled)
     native_check.grid(sticky="w")
+    native_supervisor_check = ttk.Checkbutton(frame, text="Experimental Rust process supervisor (server and bots)", variable=native_supervisor_enabled)
+    native_supervisor_check.grid(sticky="w")
     # CarbonIO is the network layer; do not disable it or invent a cosmetic flag.
     ttk.Checkbutton(frame, text="Hide Carbon.io overlay (awaiting verified client setting)", state="disabled").grid(sticky="w")
     portrait_panel = ttk.LabelFrame(frame, text="Agent and player portraits (local library)", padding=8)
@@ -771,7 +842,7 @@ def main():
 
     def start_done(options):
         nonlocal server, stopfile, ready, started, stopping, next_probe, active_dev, active_signup, control, live_log, server_log, listener_fault
-        nonlocal diagnostic_dir, portrait_service, active_native_core
+        nonlocal diagnostic_dir, portrait_service, active_native_core, active_native_supervisor
         requested_dev, requested_signup, selected_control, selected_diagnostics, portrait_result = options
         ports = (PORT, 5222, 8443, ADMIN_PORT) if selected_control is not None else (PORT, 5222, 8443)
         if any(reachable(port) for port in ports):
@@ -784,14 +855,18 @@ def main():
         stopfile = world.parent / ("launcher-" + runid + ".stop")
         live_log = server_log = logdir / ("server-" + runid + ".log")
         diagnostic_dir = selected_diagnostics
-        selected_native = native_core_enabled.get()
+        selected_supervisor = native_supervisor_enabled.get()
+        selected_native = native_core_enabled.get() or selected_supervisor
         args = planned_server_args(stopfile, requested_signup, requested_dev, selected_control, diagnostic_dir, native=selected_native)
-        with live_log.open("xb") as log:
-            server = subprocess.Popen(args,
-                                      cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
-                                      creationflags=subprocess.CREATE_NO_WINDOW)
+        command = None
+        if selected_supervisor:
+            command = ("supervise-server", ROOT, stopfile, int(requested_signup), int(requested_dev),
+                       selected_control if selected_control is not None else "",
+                       diagnostic_dir if diagnostic_dir is not None else "", live_log)
+        server = start_owned_process(args, live_log, native_command=command)
         active_dev, active_signup, control = requested_dev, requested_signup, selected_control
         active_native_core = selected_native
+        active_native_supervisor = selected_supervisor
         library, report = portrait_result
         portrait_status.set(report)
         if library is not None:
@@ -911,7 +986,7 @@ def main():
         if not can_stop_server(server, stopfile, stopping, busy, client, bot):
             return
         try:
-            stopfile.touch(exist_ok=False)
+            cooperative_stop(server, stopfile)
             stopping = time.monotonic()
             status.set("Saving and stopping server; do not force-close.")
         except OSError:
@@ -965,10 +1040,8 @@ def main():
         try:
             bot_log = ROOT / "logs/windows" / ("bots-" + runid + ".log")
             args = planned_bot_args(control, bot_stopfile, active_dev, native=active_native_core)
-            with bot_log.open("xb") as log:
-                bot = subprocess.Popen(args, cwd=ROOT,
-                                       stdout=log, stderr=subprocess.STDOUT,
-                                       creationflags=subprocess.CREATE_NO_WINDOW)
+            command = ("supervise-bot", ROOT, control, bot_stopfile, int(active_dev), bot_log) if active_native_supervisor else None
+            bot = start_owned_process(args, bot_log, native_command=command)
         except (OSError, ValueError) as exc:
             messagebox.showerror("Bot worker", "Worker could not start. " + str(exc))
             return
@@ -981,7 +1054,7 @@ def main():
         if bot is None or bot_stopping:
             return
         try:
-            bot_stopfile.touch(exist_ok=True)
+            cooperative_stop(bot, bot_stopfile, existing_ok=True)
             bot_stopping = True
             status.set("Bot worker stopping cooperatively; server remains running.")
         except OSError:
@@ -1122,7 +1195,7 @@ def main():
             code = bot.returncode
             bot = None
             bot_stopping = False
-            if bot_stopfile is not None:
+            if bot_stopfile is not None and code == 0:
                 try:
                     bot_stopfile.unlink(missing_ok=True)
                 except OSError:
@@ -1151,7 +1224,7 @@ def main():
                     portrait_status.set("Stopping portrait service...")
                 ready = False
                 stopping = 0.0
-                if stopfile is not None:
+                if stopfile is not None and code == 0:
                     try:
                         stopfile.unlink(missing_ok=True)
                     except OSError:
@@ -1167,7 +1240,7 @@ def main():
             elif not stopping and not ready:
                 if time.monotonic() - started > 120:
                     status.set("Server greeting not received. Check logs/windows; no force-stop performed.")
-                if not busy and time.monotonic() >= next_probe:
+                if not busy and server.pid is not None and time.monotonic() >= next_probe:
                     next_probe = time.monotonic() + 5
                     pid, admin_run = server.pid, control is not None
                     work(lambda: probe_server(pid, admin_run), probe_done)
@@ -1197,6 +1270,7 @@ def main():
         signup_check.configure(state="normal" if idle else "disabled")
         agency_check.configure(state="normal" if idle else "disabled")
         native_check.configure(state="normal" if idle and native_available else "disabled")
+        native_supervisor_check.configure(state="normal" if idle and native_available else "disabled")
         agency_folder_button.configure(state="normal" if diagnostic_dir is not None else "disabled")
         dev_check.configure(state="normal" if idle else "disabled")
         admin_check.configure(state="normal" if idle and not dev.get() else "disabled")

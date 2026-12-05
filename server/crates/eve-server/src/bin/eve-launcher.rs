@@ -1,7 +1,11 @@
-//! Phase 1 native launcher core: read-only launch plans, with the existing
-//! GUI retaining process ownership, ACL verification and client preparation.
+//! Phase 2 native launcher core: launch plans and optional owned-child supervision.
+//! The existing GUI retains ACL, client preparation and listener verification.
 use std::ffi::{OsStr, OsString};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
+use std::fs::{self, OpenOptions};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+use std::time::Duration;
 use std::path::{Path, PathBuf};
 
 const HOST: &str = "127.0.0.1";
@@ -117,12 +121,185 @@ fn encode(args: &[OsString]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+
+// Refuse redirected ancestors and existing destination files. The GUI's
+// private ACL, content, and port checks still run before using this command.
+fn unlinked(path: &Path) -> Result<(), String> {
+    for entry in path.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+        let meta = match fs::symlink_metadata(entry) {
+            Ok(meta) => meta,
+            Err(e) => return Err(format!("Cannot inspect {}: {e}", entry.display())),
+        };
+        #[cfg(windows)]
+        let reparse = {
+            use std::os::windows::fs::MetadataExt;
+            meta.file_attributes() & 0x400 != 0
+        };
+        #[cfg(not(windows))]
+        let reparse = false;
+        if meta.file_type().is_symlink() || reparse {
+            return Err("Linked or redirected launch path refused".into());
+        }
+    }
+    Ok(())
+}
+
+fn fresh(path: &Path) -> Result<(), String> {
+    unlinked(path.parent().ok_or("Missing destination parent")?)?;
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+        Ok(_) => Err(format!("Destination already exists: {}", path.display())),
+    }
+}
+
+fn managed_paths(root: &Path, stop: &Path, log: &Path, dev: bool, bot: bool) -> Result<(), String> {
+    let world_path = world(root, dev);
+    let parent = world_path.parent().ok_or("Missing world parent")?;
+    let prefix = if bot { "bots-" } else { "launcher-" };
+    let name = stop.file_name().and_then(OsStr::to_str).ok_or("Invalid stop marker name")?;
+    let id = name.strip_prefix(prefix).and_then(|s| s.strip_suffix(".stop"))
+        .ok_or("Invalid stop marker name")?;
+    if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) ||
+        stop.parent() != Some(parent) {
+        return Err("Stop marker is not in the selected world directory".into());
+    }
+    let log_name = format!("{}{id}.log", if bot { "bots-" } else { "server-" });
+    if log != under(root, "logs/windows").join(log_name) {
+        return Err("Log path is not the managed session log".into());
+    }
+    fresh(stop)?;
+    fresh(log)?;
+    Ok(())
+}
+
+fn request_stop(stop: &Path) -> Result<(), String> {
+    unlinked(stop.parent().ok_or("Missing stop marker parent")?)?;
+    match OpenOptions::new().write(true).create_new(true).open(stop) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            unlinked(stop)?;
+            if stop.is_file() { Ok(()) } else { Err("Stop marker is not a regular file".into()) }
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+// Only the actual spawned child handle is observed. Never kill a process by
+// name or PID. Closing the control pipe requests the normal stop-file path.
+fn supervise(root: &Path, args: &[OsString], stop: &Path, log: &Path) -> Result<i32, String> {
+    let (exe, argv) = args.split_first().ok_or("Missing executable")?;
+    unlinked(Path::new(exe))?;
+    fresh(stop)?;
+    fresh(log)?;
+    let file = OpenOptions::new().write(true).create_new(true).open(log).map_err(|e| e.to_string())?;
+    let stderr = file.try_clone().map_err(|e| e.to_string())?;
+    let mut command = Command::new(exe);
+    command.args(argv).current_dir(root).stdin(Stdio::null())
+        .stdout(Stdio::from(file)).stderr(Stdio::from(stderr));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let mut child = command.spawn().map_err(|e| format!("Child start failed: {e}"))?;
+    let requested = Arc::new(AtomicBool::new(false));
+    let signal = Arc::clone(&requested);
+    // Any byte or EOF is a cooperative stop request. No arbitrary commands.
+    let reader = std::thread::Builder::new().name("launcher-control".into()).spawn(move || {
+        let _ = io::stdin().lock().read(&mut [0_u8; 1]);
+        signal.store(true, Ordering::Release);
+    });
+    if reader.is_err() { requested.store(true, Ordering::Release); }
+    {
+        let mut output = io::stdout().lock();
+        if writeln!(output, "PID {}", child.id()).and_then(|_| output.flush()).is_err() {
+            requested.store(true, Ordering::Release);
+        }
+    }
+    let mut marked = false;
+    let mut warned = false;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status.code().unwrap_or(1)),
+            Ok(None) => {}
+            Err(_) => {
+                requested.store(true, Ordering::Release);
+                if !warned {
+                    eprintln!("Child status unavailable; requesting cooperative stop");
+                    warned = true;
+                }
+            }
+        }
+        if requested.load(Ordering::Acquire) && !marked {
+            match request_stop(stop) {
+                Ok(()) => marked = true,
+                Err(e) => {
+                    if !warned { eprintln!("Cooperative stop marker failed; retrying: {e}"); warned = true; }
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+fn supervision(args: &[OsString]) -> Option<Result<i32, String>> {
+    let run = || -> Result<i32, String> {
+        match args {
+            [cmd, root, stop, signup, dev, control, diag, log] if cmd == "supervise-server" => {
+                let (root, stop, log) = (Path::new(root), Path::new(stop), Path::new(log));
+                let dev = flag(dev)?;
+                managed_paths(root, stop, log, dev, false)?;
+                let plan = server_plan(root, stop, flag(signup)?, dev, optional_path(control), optional_path(diag))?;
+                supervise(root, &plan, stop, log)
+            }
+            [cmd, root, control, stop, dev, log] if cmd == "supervise-bot" => {
+                let (root, stop, log) = (Path::new(root), Path::new(stop), Path::new(log));
+                let dev = flag(dev)?;
+                managed_paths(root, stop, log, dev, true)?;
+                let plan = bot_plan(root, Path::new(control), stop, dev)?;
+                supervise(root, &plan, stop, log)
+            }
+            // A bounded self-fixture for native package tests. No world or
+            // server executable is used; this cannot run arbitrary commands.
+            [cmd, root] if cmd == "supervise-fixture" => {
+                let root = Path::new(root);
+                let stop = root.join("fixture.stop");
+                let log = root.join("fixture.log");
+                let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                supervise(root, &[exe.into_os_string(), "fixture-child".into(), stop.clone().into_os_string()], &stop, &log)
+            }
+            [cmd, stop] if cmd == "fixture-child" => {
+                println!("fixture-start");
+                for _ in 0..80 {
+                    if Path::new(stop).is_file() {
+                        eprintln!("fixture-stop");
+                        return Ok(7);
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Err("Fixture timed out waiting for cooperative stop".into())
+            }
+            _ => Err("Invalid supervision command or argument count".into()),
+        }
+    };
+    match args.first().and_then(|v| v.to_str()) {
+        Some("supervise-server" | "supervise-bot" | "supervise-fixture" | "fixture-child") => Some(run()),
+        _ => None,
+    }
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = supervision(&args) {
+        std::process::exit(result?);
+    }
     if args.len() == 1 && args[0] == "--help" {
-        println!("eve-launcher core protocol 1 (read-only command planner)");
+        println!("eve-launcher core protocol 2 (command planner and cooperative supervisor)");
         println!("server-plan ROOT STOP SIGNUP DEV CONTROL_OR_EMPTY DIAGNOSTICS_OR_EMPTY");
         println!("bot-plan ROOT CONTROL STOP DEV");
+        println!("supervise-server ROOT STOP SIGNUP DEV CONTROL_OR_EMPTY DIAGNOSTICS_OR_EMPTY LOG");
+        println!("supervise-bot ROOT CONTROL STOP DEV LOG");
         return Ok(());
     }
     let output = encode(&plan(&args)?)?;
@@ -197,6 +374,16 @@ mod tests {
             assert_eq!(bytes.last(), Some(&0));
             assert_eq!(std::str::from_utf8(&bytes).unwrap().split_terminator('\0').count(), args.len());
         }
+    }
+    #[test]
+    fn managed_paths_keep_markers_in_selected_world() {
+        let root = Path::new("install");
+        let id = "0123456789abcdef0123456789abcdef";
+        let bad = under(root, "var/windows").join(format!("launcher-{id}.stop"));
+        let log = under(root, "logs/windows").join(format!("server-{id}.log"));
+        assert!(managed_paths(root, &bad, &log, true, false).is_err());
+        assert!(managed_paths(root, &bad, &log, false, true).is_err());
+        assert!(managed_paths(root, &bad, Path::new("wrong.log"), false, false).is_err());
     }
     #[test]
     fn malformed_requests_fail_without_a_plan() {

@@ -69,6 +69,18 @@ class LauncherTests(unittest.TestCase):
             with self.subTest(name=name, pw=pw), self.assertRaises(ValueError):
                 launcher.login_token(name, pw)
 
+    def test_cooperative_stop_legacy_and_native(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "test.stop"
+            launcher.cooperative_stop(object(), marker)
+            self.assertTrue(marker.is_file())
+            with self.assertRaises(FileExistsError):
+                launcher.cooperative_stop(object(), marker)
+            native = launcher.NativeChild.__new__(launcher.NativeChild)
+            with mock.patch.object(native, "request_stop") as stop:
+                launcher.cooperative_stop(native, marker)
+                stop.assert_called_once()
+
     def test_server_local_and_signup_off(self):
         args = launcher.server_args(Path("test.stop"), False)
         self.assertEqual(args[args.index("--bind") + 1], "127.0.0.1:26000,signup=off")

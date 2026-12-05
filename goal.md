@@ -304,3 +304,10 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 - [ ] L3 native settings, private ACL/client verification bridge and native portrait service.
 - [ ] L4 full graphical launcher, credentials, controls and all maintenance actions; preserve separate client setup/extraction tools until migrated.
 - [ ] L5 operator acceptance and rollback; replace default Python GUI only after full parity and native Windows tests. Carbon.io cosmetic switch and native player rendering remain separate unresolved features.
+
+### L2 native owned-child supervision and branch synchronization
+
+- [x] Branch check: windows11-port at 5063de7 is the ancestor of windows11-rust-launcher at 1699e9b. No common-source conflict at L2 start. On each development pass, compare both heads, integrate common fixes on the Windows port then merge into Rust branch; never force-push or merge experimental launcher work into the port before qualification. This is a development procedure, not unattended synchronization.
+- [x] Source: optional Rust-owned server/bot child handles, actual child PID handshake, combined output log, cooperative stop on control-pipe close, native exit status, fresh managed stop/log paths, refusal of linked paths and existing files. Preserve stop markers on nonzero exit. Python retains client ownership, ACL and preflight, listener checks, dashboard, portraits and fallback. Native supervisor off by default.
+- [x] Source: native path-policy regression, cross-language fixture tests in build and extracted package for PID, stop marker, log and exit status; legacy stop regression retained.
+- [ ] L2 Windows compile, real server/bot lifecycle and crash/recovery acceptance; native client supervision, log/status event transport and performance measurements. No live parity claim.

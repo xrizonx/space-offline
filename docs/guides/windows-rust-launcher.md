@@ -11,7 +11,8 @@ The existing GUI is the compatibility reference. Phase L1 is an incremental nati
 | Production and developer bot flags | Native L1 with exact legacy comparison |
 | Optional diagnostic capture argument | Native L1 with exact legacy comparison |
 | Owned listener and greeting checks | Existing Python; L2 |
-| Server/client/bot process ownership and safe stop | Existing Python; L2 |
+| Server/bot process ownership and safe stop | Optional native L2; Windows acceptance pending |
+| Client process ownership and safe stop | Existing Python; L2 remainder |
 | Log view, status and dashboards | Existing Python; L2 |
 | Client folder, remembered preferences, credentials | Existing Python; L3/L4 |
 | Private ACL directory verification | Existing Python; L3 |
@@ -20,6 +21,14 @@ The existing GUI is the compatibility reference. Phase L1 is an incremental nati
 | Client contract inspection and disabled Carbon.io option | Existing Python; L4; cosmetic switch unverified |
 | Full GUI, rollback and native acceptance | L4/L5 |
 
-The native executable plans commands but never starts them. It emits NUL-delimited UTF-8 arguments; the GUI refuses any mismatch and still owns the actual child handles. No shell parsing or credentials pass through the new binary. The new helper exits after each plan. Use the existing checkbox to fall back before starting a server. It is enabled by default only when the binary exists. Neither the Python GUI nor Python setup requirement has been removed. This release has no verified speed/RAM improvement; measure the final runtime rather than infer from language choice.
+The native executable plans commands and optionally supervises the real server/bot child. It emits NUL-delimited UTF-8 arguments; the GUI refuses any mismatch and still owns the actual child handles. No shell parsing or credentials pass through the new binary. The planner exits after each plan; an optional L2 supervisor remains active for the child lifetime. Use the existing checkbox to fall back before starting a server. It is enabled by default only when the binary exists. Neither the Python GUI nor Python setup requirement has been removed. This release has no verified speed/RAM improvement; measure the final runtime rather than infer from language choice.
 
 CI includes Rust tests, exact cross-language tests for 16 server configurations (including 4 refusals) and 2 bot configurations, and the same tests from an extracted preview. No actual client is launched by CI. Native end-to-end acceptance is mandatory before switching the default launcher.
+
+## L2: experimental runtime supervision
+
+Enable **Experimental Rust process supervisor (server and bots)** to use the native child handle. Off by default. Existing launch preflight, private ACL checks and exact Rust/Python argument comparison remain mandatory. The supervisor sends the real child PID to the GUI over its stdout pipe, redirects child output to a new per-session log, and observes its exit status. The existing listener ownership and game greeting checks use the actual PID, not the supervisor PID. Stop closes the control pipe; Rust creates the ordinary cooperative stop marker, never force-kills the server or bot. If the GUI disappears, pipe EOF requests the same stop. The GUI continues owning the client and existing stop ordering. The supervisor does not claim to recover from arbitrary supervisor termination or OS crashes; inspect logs and remaining processes after a failed run. Preserve stop markers on nonzero exits. The synthetic self-fixture checks child PID, marker, combined logs, nonzero exit propagation and refusal of already-existing destinations. The native runtime is not yet a complete launcher.
+
+## Branch synchronization
+
+Treat windows11-port as the shared compatibility baseline and windows11-rust-launcher as a feature branch. Before each feature change compare heads, merge accepted shared fixes from the port into Rust, and resolve any conflicts explicitly with both test gates. Do not automatically merge incomplete Rust work back or rewrite published history. Integrate only qualified milestones into the port after review. This is not a background synchronization service.
