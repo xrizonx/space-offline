@@ -768,19 +768,22 @@ def require_manifest(*, allow_preparing=False):
     return manifest
 
 
-def content_prepare_command(selected, confirmed):
+def content_prepare_command(selected, confirmed, *, native=False):
     """Build an operator-requested command, never patch or launch a client."""
     if not confirmed:
         raise ValueError("Close all client, helper and server processes before preparing content.")
     if not selected.strip():
         raise ValueError("Select your separate tq-offline client folder first.")
     client = client_copy(selected)
-    return [sys.executable, "-I", str(ROOT / "tools/windows/prepare_content.py"),
-            "--client", str(client), "--confirm-closed"]
+    command = [sys.executable, "-I", str(ROOT / "tools/windows/prepare_content.py"),
+               "--client", str(client), "--confirm-closed"]
+    if native:
+        command.append("--native-bytecode")
+    return command
 
 
-def prepare_local_content(selected, confirmed):
-    command = content_prepare_command(selected, confirmed)
+def prepare_local_content(selected, confirmed, *, native=False):
+    command = content_prepare_command(selected, confirmed, native=True) if native else content_prepare_command(selected, confirmed)
     if any(reachable(port) for port in (PORT, 5222, 8443, ADMIN_PORT)):
         raise ValueError("Stop all local server processes before preparing content.")
     logdir = ROOT / "logs/windows"
@@ -1472,7 +1475,8 @@ def main(*, ui_smoke=False):
             status.set("Content prepared and verified. Start server when ready.")
             messagebox.showinfo("Content ready", "The local bundle passed verification.\nLog: " + str(logpath.relative_to(ROOT)))
         status.set("Extracting and verifying local content; see logs/windows.")
-        work(lambda: prepare_local_content(selected, True), prepared)
+        use_native = native_controls_enabled.get()
+        work(lambda: prepare_local_content(selected, True, native=use_native), prepared)
 
     def start():
         if recovery_required or native_session is not None or shutdown_requested or busy or server is not None or bot is not None or client is not None or portrait_service is not None:

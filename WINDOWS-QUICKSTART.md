@@ -144,3 +144,5 @@ Native verification now checks prepared client files, original backups, canonica
 Native play verification now includes client preferences and read-only CACHEFOLDER verification, then returns the compiled launch configuration. It no longer invokes the Python patcher for normal play verification. The GUI and explicit client maintenance remain transitional.
 
 The experimental native verification option now also enables native maintenance planning, native Verify, and backup-based native original-file restoration. The existing consent and hard-link checks, preference/cache restoration, and preparation tools remain. Keep all original backups; if restoration is interrupted, rerun Plan before proceeding.
+
+Native verification also selects native inert bytecode extraction during preparation. The existing extraction lock, staging, provenance checks and content section tools remain. Unsupported native archive forms can be inspected using the legacy option; no incomplete stage is published.

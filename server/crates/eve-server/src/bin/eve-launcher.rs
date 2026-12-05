@@ -34,6 +34,8 @@ mod client_verify;
 mod client_settings;
 #[path = "launcher/client_maintenance.rs"]
 mod client_maintenance;
+#[path = "launcher/bytecode_extract.rs"]
+mod bytecode_extract;
 
 const HOST: &str = "127.0.0.1";
 const GAME: &str = "127.0.0.1:26000";
@@ -344,6 +346,12 @@ fn run() -> Result<(), String> {
         if cmd == "client-launch-verify" { return client_settings::launch(Path::new(root),Path::new(client)); }
         if cmd == "client-maintenance-plan" { return client_maintenance::plan(Path::new(root),Path::new(client)); }
     }
+    if let [cmd, source, stage] = args.as_slice() {
+        if cmd == "bytecode-unpack-fixture" { return bytecode_extract::fixture(Path::new(source),Path::new(stage)); }
+    }
+    if let [cmd, root, client, stage] = args.as_slice() {
+        if cmd == "bytecode-unpack" { return bytecode_extract::run(Path::new(root),Path::new(client),Path::new(stage)); }
+    }
     if let [cmd, root, client, confirm] = args.as_slice() {
         if cmd == "client-restore-files" {
             return client_maintenance::restore_files(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid confirmation")?);
@@ -380,6 +388,7 @@ fn run() -> Result<(), String> {
         println!("client-verify ROOT OFFLINE_CLIENT (read-only files, backups and resources)");
         println!("client-launch-verify ROOT OFFLINE_CLIENT (complete read-only verification and launch JSON)");
         println!("client-maintenance-plan ROOT OFFLINE_CLIENT (read-only file and backup states)");
+        println!("bytecode-unpack ROOT OFFLINE_CLIENT FRESH_STAGE (inert pinned local data)");
         println!("client-restore-files ROOT OFFLINE_CLIENT confirm-closed-and-copy-write (original files only)");
         println!("bundle-verify-client ROOT OFFLINE_CLIENT (full bundle and client source verification)");
         println!("bundle-verify-sources ROOT OFFLINE_CLIENT (source provenance only)");

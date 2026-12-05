@@ -48,11 +48,13 @@ class ClientSetupTests(unittest.TestCase):
                 mock.patch.object(setup, "inspect_start_ini"), \
                 mock.patch.object(setup.launcher, "prepare_launch") as launch, \
                 mock.patch.object(setup.launcher, "verify_native_bundle") as bundle, \
+                mock.patch.object(setup.launcher, "content_prepare_command", return_value=["content"]) as content, \
                 mock.patch.object(setup.subprocess, "run") as legacy:
             setup.run_action(str(client), "verify", True, native=True)
             launch.assert_called_once_with(str(client), native=True)
             bundle.assert_called_once_with(client=client)
-            legacy.assert_not_called()
+            content.assert_called_once_with(str(client), True)
+            self.assertEqual(legacy.call_args.args[0], ["content", "--check-only"])
 
     def test_unpack_inert_local_data(self):
         with tempfile.TemporaryDirectory() as temp:

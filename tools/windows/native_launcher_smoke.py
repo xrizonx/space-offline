@@ -577,6 +577,52 @@ def maintenance_refusal_fixture(binary):
     print("PASS: native maintenance refuses invalid client and missing consent")
 
 
+def bytecode_extraction_fixture(binary):
+    import zipfile
+    import zlib
+    import warnings
+    import stat
+    with tempfile.TemporaryDirectory(prefix="native bytecode ") as tmp:
+        root=Path(tmp)
+        archive=root/"fixture.ccp"
+        stage=root/"stage"
+        stage.mkdir()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            with zipfile.ZipFile(archive,"w",compression=zipfile.ZIP_STORED) as z:
+                for name,data in (("A.pyj",b"first"),("a.pyj",b"last"),("folder/B.pyj",b"other")):
+                    z.writestr(name,zlib.compress(data))
+        result=launcher.native_command("bytecode-unpack-fixture",archive,stage,binary=binary)
+        if result.stdout.strip()!=b"2" or (stage/"a.pyc").read_bytes()!=b"last" or (stage/"folder/B.pyc").read_bytes()!=b"other":
+            raise ValueError("Native archive duplicate/extraction parity failed")
+        def refused(records,label):
+            fresh=root/label
+            fresh.mkdir()
+            with zipfile.ZipFile(archive,"w",compression=zipfile.ZIP_STORED) as z:
+                for name,raw in records:
+                    z.writestr(name,raw)
+            result=subprocess.run([str(binary),"bytecode-unpack-fixture",str(archive),str(fresh)],
+                                  capture_output=True,timeout=15)
+            if result.returncode==0:
+                raise ValueError("Native extraction accepted invalid archive: "+label)
+            return fresh
+        payload=zlib.compress(b"synthetic")
+        for i,name in enumerate(("../escape.pyj","CON.pyj","folder./x.pyj","a//b.pyj","C:/escape.pyj")):
+            if list(refused([(name,payload)],f"bad{i}").iterdir()):
+                raise ValueError("Unsafe inventory wrote files")
+        if list(refused([("dir.pyj",payload),("DIR.pyc/file.pyj",payload)],"collision").iterdir()):
+            raise ValueError("Collision inventory wrote files")
+        link=zipfile.ZipInfo("linked.pyj")
+        link.create_system=3
+        link.external_attr=(stat.S_IFLNK|0o777)<<16
+        if list(refused([(link,payload),("linked.pyj",payload)],"link").iterdir()):
+            raise ValueError("Shadowed linked member wrote files")
+        refused([("bad.pyj",payload[:-1])],"truncated")
+        if (root/"escape.pyc").exists():
+            raise ValueError("Archive escaped staging directory")
+    print("PASS: native inert bytecode extraction, duplicate winner, path and link refusal, bounded invalid stream")
+
+
 def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
     stop = launcher.ROOT / "var/windows/marker with spaces.stop"
@@ -618,6 +664,7 @@ def main():
     canonical_archive_fixture(binary)
     client_settings_fixture(binary)
     maintenance_refusal_fixture(binary)
+    bytecode_extraction_fixture(binary)
     if sys.platform == "win32":
         subprocess.run([sys.executable, "-I", str(launcher.ROOT / "tools/windows/launcher.py"), "--ui-smoke"],
                        cwd=launcher.ROOT, check=True, timeout=30)

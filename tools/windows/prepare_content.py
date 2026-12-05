@@ -21,6 +21,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client", type=Path, required=True)
     parser.add_argument("--check-only", action="store_true")
+    parser.add_argument("--native-bytecode", action="store_true", help="use Rust inert archive extraction")
     parser.add_argument("--confirm-closed", "--confirm-disconnected", dest="confirm_closed", action="store_true",
                         help="confirm all client, helper and server processes are closed (legacy flag accepted)")
     args = parser.parse_args()
@@ -68,7 +69,17 @@ def main():
                 with tempfile.TemporaryDirectory(prefix=".pyc-stage-", dir=out) as tmp:
                     stage = Path(tmp) / "pyc"
                     stage.mkdir()
-                    count = bytecode.unpack_archive(archive, stage)
+                    if args.native_bytecode:
+                        binary = launcher.BIN / "eve-launcher.exe"
+                        launcher.refuse_linked_path(binary)
+                        result = subprocess.run([str(binary), "bytecode-unpack", str(launcher.ROOT),
+                                                 str(client), str(stage)], cwd=launcher.ROOT,
+                                                stdout=subprocess.PIPE, check=True, timeout=600)
+                        count = int(result.stdout.decode("ascii").strip())
+                        if not 1 <= count <= bytecode.MAX_FILES:
+                            raise ValueError("Invalid native bytecode extraction count")
+                    else:
+                        count = bytecode.unpack_archive(archive, stage)
                     if launcher.bundle_validation.digest(archive, "sha256") != before:
                         raise ValueError("Client archive changed while extracting; close the client and retry")
                     content.publish_bundle(str(stage), str(dest))

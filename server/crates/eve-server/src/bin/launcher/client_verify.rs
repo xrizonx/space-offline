@@ -33,16 +33,16 @@ const ARCHIVE_SIZE: usize = 32383830;
 const MAX_RAW: usize = 16 * 1024 * 1024;
 const MAX_ROW: u64 = 4 * 1024 * 1024;
 
-fn le16(data: &[u8], p: usize) -> Result<usize,String> {
+pub(super) fn le16(data: &[u8], p: usize) -> Result<usize,String> {
     Ok(u16::from_le_bytes(data.get(p..p+2).ok_or("Truncated archive field")?.try_into().unwrap()) as usize)
 }
-fn le32(data: &[u8], p: usize) -> Result<usize,String> {
+pub(super) fn le32(data: &[u8], p: usize) -> Result<usize,String> {
     Ok(u32::from_le_bytes(data.get(p..p+4).ok_or("Truncated archive field")?.try_into().unwrap()) as usize)
 }
-fn span(data: &[u8], p: usize, n: usize) -> Result<&[u8],String> {
+pub(super) fn span(data: &[u8], p: usize, n: usize) -> Result<&[u8],String> {
     data.get(p..p.checked_add(n).ok_or("Archive offset overflow")?).ok_or("Truncated archive range".into())
 }
-fn crc32(data: &[u8]) -> u32 {
+pub(super) fn crc32(data: &[u8]) -> u32 {
     let mut crc = !0_u32;
     for &byte in data {
         crc ^= u32::from(byte);

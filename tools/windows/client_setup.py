@@ -131,12 +131,15 @@ def run_action(selected, action, confirmed, write_confirmed=False, cache_confirm
         # Avoid scanning the entire resource cache a second time.
         run(patch_command(client, "apply"))
         inspect_start_ini(client, prepared=True)
-        run(launcher.content_prepare_command(str(client), True))
+        command = launcher.content_prepare_command(str(client), True, native=True) if native else launcher.content_prepare_command(str(client), True)
+        run(command)
         print("PASS: client and local content verified. Open Launch.cmd.")
     elif action == "verify":
         if native:
             launcher.prepare_launch(str(client), native=True)
             launcher.verify_native_bundle(client=client)
+            # Preserve section-specific content checks in addition to hashes.
+            run(launcher.content_prepare_command(str(client), True) + ["--check-only"])
         else:
             run(patch_command(client, "verify"))
             run(launcher.content_prepare_command(str(client), True) + ["--check-only"])
