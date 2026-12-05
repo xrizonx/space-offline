@@ -163,6 +163,65 @@ def save_portrait_settings(folder, enabled, file=PORTRAIT_SETTINGS):
         tmp.unlink(missing_ok=True)
 
 
+def native_command(command, *args, binary=None, timeout=20):
+    binary = BIN / "eve-launcher.exe" if binary is None else Path(binary)
+    refuse_linked_path(binary)
+    return subprocess.run([str(binary), command, *map(str, args)], cwd=ROOT,
+                          capture_output=True, timeout=timeout, check=True,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def native_preferences_read(category, *, root=ROOT, binary=None):
+    data = native_command("prefs-read", root, category, binary=binary).stdout
+    if len(data) > 65536:
+        raise ValueError("Oversized native preferences")
+    doc = json.loads(data.decode("utf-8"))
+    expected = {"schema", "folder", "enabled"} if category == "portrait" else {"schema", "client_folder"}
+    field = "folder" if category == "portrait" else "client_folder"
+    if (not isinstance(doc, dict) or set(doc) != expected or doc["schema"] != 1
+            or not isinstance(doc[field], str) or len(doc[field]) > 4096
+            or (category == "portrait" and type(doc["enabled"]) is not bool)):
+        raise ValueError("Invalid native preferences")
+    return (doc[field], doc["enabled"]) if category == "portrait" else doc[field]
+
+
+def native_preferences_write(category, folder, enabled=False, *, root=ROOT, binary=None):
+    native_command("prefs-write", root, category, folder, int(enabled), binary=binary)
+
+
+def selected_preference(category, native):
+    if native:
+        try:
+            return native_preferences_read(category)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass  # legacy settings remain the compatibility fallback
+    return load_portrait_settings() if category == "portrait" else load_settings()
+
+
+def remember_preference(category, folder, enabled=False, *, native=False):
+    if native:
+        try:
+            native_preferences_write(category, folder, enabled)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            raise ValueError("Native preference write refused; disable the Rust controls option to use legacy settings.") from exc
+    elif category == "portrait":
+        save_portrait_settings(folder, enabled)
+    else:
+        save_settings(folder)
+
+
+def listener_owned(port, pid, *, native=False):
+    if not native:
+        return listener.owned(port, pid)
+    if type(pid) is not int or pid <= 0:
+        return False
+    try:
+        native_command("listener-owned", port, pid, timeout=12)
+        return True
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False  # never bypass an ownership failure
+
+
 def portrait_summary(library):
     counts = library.stats
     return (f"{counts['agents']:,} agents matched | {counts['images']:,} images | "
@@ -261,7 +320,7 @@ def control_directory(root=ROOT, parent=None, dev=True):
     return local / ("SpaceOffline-Control-" + ("dev-" if dev else "prod-") + identity)
 
 
-def prepare_control_directory(root=ROOT, dev=True, *, diagnostic_id=None):
+def prepare_control_directory(root=ROOT, dev=True, *, diagnostic_id=None, native=False):
     """Choose only a profile directory accepted by the same server ACL helper.
     No permissions on the profile or existing directories are changed.
     """
@@ -297,6 +356,13 @@ def prepare_control_directory(root=ROOT, dev=True, *, diagnostic_id=None):
             # The client parses /fileLogDirectory using split('=') in upstream.
             if "=" in str(candidate):
                 raise ValueError("Diagnostic path contains an unsupported equals sign.")
+        if native:
+            try:
+                native_command("prepare-private", candidate, timeout=20)
+                return candidate
+            except (OSError, ValueError, subprocess.SubprocessError):
+                errors.append(f"{parent}: native private ACL check refused")
+                continue
         env = os.environ.copy()
         env.update(EVE_PRIVATE_ACL_OPERATION="prepare", EVE_PRIVATE_ACL_PATH=str(candidate))
         try:
@@ -315,9 +381,9 @@ def prepare_control_directory(root=ROOT, dev=True, *, diagnostic_id=None):
                      + ". Normal world remains available. Do not change profile ACLs or delete saves.")
 
 
-def prepare_diagnostic_directory():
+def prepare_diagnostic_directory(*, native=False):
     """Opt-in private, fresh directory; never store captures with control tokens."""
-    directory = prepare_control_directory(diagnostic_id=uuid.uuid4().hex)
+    directory = prepare_control_directory(diagnostic_id=uuid.uuid4().hex, **({"native": True} if native else {}))
     refuse_linked_path(directory)
     (directory / "capture").mkdir(exist_ok=False)
     (directory / "client").mkdir(exist_ok=False)
@@ -643,11 +709,11 @@ def prepare_launch(path):
     return client, block
 
 
-def verified_launch(path, server_pid=None):
+def verified_launch(path, server_pid=None, *, native=False):
     """Read-only client verification and local listener ownership checks."""
     client, block = prepare_launch(path)
     verify_bundle_sources(client)
-    if server_pid is not None and not listener.owned(PORT, server_pid):
+    if server_pid is not None and not listener_owned(PORT, server_pid, native=native):
         raise ValueError("Game port no longer belongs to the launched server.")
     return client, block, time.monotonic()
 
@@ -658,10 +724,10 @@ def snapshot_fresh(checked, now=None):
     return 0 <= now - checked <= LISTENER_SNAPSHOT_MAX_AGE
 
 
-def monitor_local_listener(server_pid):
+def monitor_local_listener(server_pid, *, native=False):
     """Check only the owned local game listener, not host connectivity."""
     try:
-        return listener.owned(PORT, server_pid)
+        return listener_owned(PORT, server_pid, native=native)
     except Exception:
         return False
 
@@ -686,12 +752,12 @@ def reachable(port=PORT):
         return False
 
 
-def probe_server(server_pid, admin=False):
+def probe_server(server_pid, admin=False, *, native=False):
     """Require ownership before opening a protocol probe; retain a reason for UI."""
     try:
-        if not listener.owned(PORT, server_pid):
+        if not listener_owned(PORT, server_pid, native=native):
             return False, "Waiting for owned game listener (127.0.0.1:26000)."
-        if admin and not listener.owned(ADMIN_PORT, server_pid):
+        if admin and not listener_owned(ADMIN_PORT, server_pid, native=native):
             return False, "Waiting for owned local dashboard listener."
         result = subprocess.run([str(BIN / "eve-offline-server.exe"),
                                  "--probe", f"{HOST}:{PORT}"], cwd=ROOT,
@@ -699,7 +765,7 @@ def probe_server(server_pid, admin=False):
                                 timeout=4, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if result.returncode:
             return False, f"Game greeting probe failed (exit {result.returncode})."
-        if not listener.owned(PORT, server_pid):
+        if not listener_owned(PORT, server_pid, native=native):
             return False, "Game listener ownership changed during the probe."
         return True, "Owned loopback server returned the expected game protocol greeting."
     except subprocess.TimeoutExpired:
@@ -745,7 +811,11 @@ def main():
     frame = ttk.Frame(window, padding=18)
     frame.pack(fill="both", expand=True)
     frame.columnconfigure(0, weight=1)
-    path = tk.StringVar(value=load_settings())
+    native_available = (BIN / "eve-launcher.exe").is_file()
+    # Keep the new trust-control path opt-in until Windows CI and gameplay acceptance.
+    native_controls_enabled = tk.BooleanVar(value=False)
+    active_native_controls = False
+    path = tk.StringVar(value=selected_preference("client", native_available))
     user = tk.StringVar()
     password = tk.StringVar()
     # Local-only listener: first-time players can create accounts without a restart.
@@ -754,13 +824,12 @@ def main():
     dev = tk.BooleanVar(value=False)
     production_admin = tk.BooleanVar(value=False)
     agency_diagnostics = tk.BooleanVar(value=False)
-    native_available = (BIN / "eve-launcher.exe").is_file()
     native_core_enabled = tk.BooleanVar(value=native_available)
     active_native_core = False
     native_supervisor_enabled = tk.BooleanVar(value=False)
     native_portraits_enabled = tk.BooleanVar(value=False)
     active_native_supervisor = False
-    saved_portrait_folder, saved_portrait_enabled = load_portrait_settings()
+    saved_portrait_folder, saved_portrait_enabled = selected_preference("portrait", native_available)
     portrait_path = tk.StringVar(value=saved_portrait_folder)
     portrait_enabled = tk.BooleanVar(value=saved_portrait_enabled)
     portrait_status = tk.StringVar(value="Portraits: not checked; native client image binding is experimental.")
@@ -807,7 +876,7 @@ def main():
     browse_button.grid(row=0, column=1, padx=(6, 0))
     def remember():
         try:
-            save_settings(path.get())
+            remember_preference("client", path.get(), native=native_controls_enabled.get())
             status.set("Client folder preference saved; no credentials saved.")
         except (OSError, ValueError):
             messagebox.showerror("Settings", "Could not save folder preference.")
@@ -834,6 +903,8 @@ def main():
     native_supervisor_check.grid(sticky="w")
     native_portraits_check = ttk.Checkbutton(frame, text="Experimental Rust portrait index (read-only, legacy HTTP listener)", variable=native_portraits_enabled)
     native_portraits_check.grid(sticky="w")
+    native_controls_check = ttk.Checkbutton(frame, text="Experimental Rust settings and Windows verification", variable=native_controls_enabled)
+    native_controls_check.grid(sticky="w")
     # CarbonIO is the network layer; do not disable it or invent a cosmetic flag.
     ttk.Checkbutton(frame, text="Hide Carbon.io overlay (awaiting verified client setting)", state="disabled").grid(sticky="w")
     portrait_panel = ttk.LabelFrame(frame, text="Agent and player portraits (local library)", padding=8)
@@ -852,7 +923,7 @@ def main():
     portrait_browse.grid(row=1, column=1, padx=(6, 0))
     def remember_portraits():
         try:
-            save_portrait_settings(portrait_path.get(), portrait_enabled.get())
+            remember_preference("portrait", portrait_path.get(), portrait_enabled.get(), native=native_controls_enabled.get())
             portrait_status.set("Portrait preferences saved. Images are not copied.")
         except (OSError, ValueError) as exc:
             messagebox.showerror("Portrait preferences", str(exc))
@@ -928,7 +999,7 @@ def main():
 
     def start_done(options):
         nonlocal server, stopfile, ready, started, stopping, next_probe, active_dev, active_signup, control, live_log, server_log, listener_fault
-        nonlocal diagnostic_dir, portrait_service, active_native_core, active_native_supervisor
+        nonlocal diagnostic_dir, portrait_service, active_native_core, active_native_supervisor, active_native_controls
         requested_dev, requested_signup, selected_control, selected_diagnostics, portrait_result = options
         ports = (PORT, 5222, 8443, ADMIN_PORT) if selected_control is not None else (PORT, 5222, 8443)
         if any(reachable(port) for port in ports):
@@ -953,6 +1024,7 @@ def main():
         active_dev, active_signup, control = requested_dev, requested_signup, selected_control
         active_native_core = selected_native
         active_native_supervisor = selected_supervisor
+        active_native_controls = native_controls_enabled.get()
         library, report = portrait_result
         portrait_status.set(report)
         if library is not None:
@@ -1000,6 +1072,7 @@ def main():
         capture_requested = agency_diagnostics.get() and start_after
         portrait_options = (portrait_path.get(), portrait_enabled.get() and start_after)
         use_native_portraits = native_portraits_enabled.get()
+        use_native_controls = native_controls_enabled.get()
         live_log = ROOT / "logs/windows" / ("setup-" + uuid.uuid4().hex + ".log")
         selected_log = live_log
         status.set(f"{action.capitalize()} running; progress is shown below.")
@@ -1009,14 +1082,14 @@ def main():
             if start_after:
                 server_preflight(selected, use_admin)
                 if use_admin:
-                    control_path = prepare_control_directory(dev=options[0])
-            diag_path = prepare_diagnostic_directory() if capture_requested else None
+                    control_path = prepare_control_directory(dev=options[0], native=use_native_controls)
+            diag_path = prepare_diagnostic_directory(native=use_native_controls) if capture_requested else None
             return result, control_path, diag_path, prepare_portraits(*portrait_options, world=DEV_WORLD if options[0] else WORLD, native=use_native_portraits)
         def finished(result):
             logpath, control_path, diag_path, portrait_result = result
             if action in ("prepare", "verify"):
                 try:
-                    save_settings(selected)
+                    remember_preference("client", selected, native=use_native_controls)
                 except (OSError, ValueError):
                     messagebox.showwarning("Settings", "Setup passed, but the folder preference could not be saved.")
             if start_after:
@@ -1061,10 +1134,11 @@ def main():
         capture_requested = agency_diagnostics.get()
         portrait_options = (portrait_path.get(), portrait_enabled.get())
         use_native_portraits = native_portraits_enabled.get()
+        use_native_controls = native_controls_enabled.get()
         def prepare_server():
             server_preflight(selected, use_admin)
-            control_path = prepare_control_directory(dev=options[0]) if use_admin else None
-            diag_path = prepare_diagnostic_directory() if capture_requested else None
+            control_path = prepare_control_directory(dev=options[0], native=use_native_controls) if use_admin else None
+            diag_path = prepare_diagnostic_directory(native=use_native_controls) if capture_requested else None
             return (*options, control_path, diag_path, prepare_portraits(*portrait_options, world=DEV_WORLD if options[0] else WORLD, native=use_native_portraits))
         status.set("Verifying content bundle, private controls and optional portrait library...")
         work(prepare_server, start_done)
@@ -1110,7 +1184,7 @@ def main():
             status.set("Client started against the local server." + (" Diagnostics: " + str(diagnostic_dir) if diagnostic_dir is not None else ""))
         server_pid = server.pid
         status.set("Verifying offline client, resources and local server ownership...")
-        work(lambda: verified_launch(selected, server_pid), launch_done)
+        work(lambda: verified_launch(selected, server_pid, native=active_native_controls), launch_done)
 
     def start_bots():
         nonlocal bot, bot_stopfile, bot_stopping, bot_log, live_log
@@ -1303,7 +1377,7 @@ def main():
             elif not busy and time.monotonic() >= next_listener_check:
                 next_listener_check = time.monotonic() + LISTENER_CHECK_INTERVAL
                 pid = server.pid
-                work(lambda: monitor_local_listener(pid), local_listener_done)
+                work(lambda: monitor_local_listener(pid, native=active_native_controls), local_listener_done)
         if server is not None:
             code = server.poll()
             if code is not None:
@@ -1336,7 +1410,7 @@ def main():
                 if not busy and server.pid is not None and time.monotonic() >= next_probe:
                     next_probe = time.monotonic() + 5
                     pid, admin_run = server.pid, control is not None
-                    work(lambda: probe_server(pid, admin_run), probe_done)
+                    work(lambda: probe_server(pid, admin_run, native=active_native_controls), probe_done)
         try:
             done, value, error = results.get_nowait()
         except queue.Empty:
@@ -1365,6 +1439,7 @@ def main():
         native_check.configure(state="normal" if idle and native_available else "disabled")
         native_supervisor_check.configure(state="normal" if idle and native_available else "disabled")
         native_portraits_check.configure(state="normal" if idle and native_available else "disabled")
+        native_controls_check.configure(state="normal" if idle and native_available else "disabled")
         agency_folder_button.configure(state="normal" if diagnostic_dir is not None else "disabled")
         dev_check.configure(state="normal" if idle else "disabled")
         admin_check.configure(state="normal" if idle and not dev.get() else "disabled")

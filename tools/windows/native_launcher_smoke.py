@@ -90,6 +90,53 @@ def portrait_fixture(binary):
     print("PASS: native portrait index matches legacy coverage, paths and HTTP results")
 
 
+def settings_fixture(binary):
+    with tempfile.TemporaryDirectory(prefix="native preferences ") as tmp:
+        root = Path(tmp)
+        target = root / "var/windows/launcher-settings.json"
+        portrait = root / "var/windows/portrait-settings.json"
+        if launcher.native_preferences_read("client", root=root, binary=binary) != "":
+            raise ValueError("Missing settings not empty")
+        folder = "F:\\Offline 雪\\😀"
+        launcher.native_preferences_write("client", folder, root=root, binary=binary)
+        if launcher.load_settings(target) != folder:
+            raise ValueError("Legacy client preference cannot read Rust output")
+        stamp = target.stat().st_mtime_ns
+        launcher.native_preferences_write("client", folder, root=root, binary=binary)
+        if target.stat().st_mtime_ns != stamp:
+            raise ValueError("Identical preference caused unnecessary write")
+        launcher.save_portrait_settings(folder, True, portrait)
+        if launcher.native_preferences_read("portrait", root=root, binary=binary) != (folder, True):
+            raise ValueError("Rust cannot read legacy portrait preferences")
+        launcher.native_preferences_write("portrait", folder, False, root=root, binary=binary)
+        if launcher.load_portrait_settings(portrait) != (folder, False):
+            raise ValueError("Legacy portrait preference cannot read native replacement")
+        before = portrait.read_bytes()
+        result = subprocess.run([str(binary), "prefs-write", str(root), "portrait", "", "1"],
+                                capture_output=True, timeout=10)
+        if result.returncode == 0 or portrait.read_bytes() != before:
+            raise ValueError("Invalid preference mutated existing file")
+    print("PASS: shared native/legacy settings, Unicode, no-op writes, atomic replacement and refusal")
+
+
+def listener_fixture(binary):
+    import socket
+    import os
+    if os.name != "nt":
+        return
+    # Do not attach to or stop an existing game. Check an isolated fixture
+    # only if the expected test port is available.
+    with socket.socket() as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        sock.bind(("127.0.0.1", 26000))
+        sock.listen()
+        launcher.native_command("listener-owned", 26000, os.getpid(), binary=binary, timeout=12)
+        wrong = subprocess.run([str(binary), "listener-owned", "26000", "0"], capture_output=True, timeout=12)
+        if wrong.returncode == 0:
+            raise ValueError("Invalid PID accepted")
+    print("PASS: native Windows listener ownership fixture")
+
+
 def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
     stop = launcher.ROOT / "var/windows/marker with spaces.stop"
@@ -119,6 +166,8 @@ def main():
     print(f"PASS: {cases} native launcher policy cases (including refused plans)")
     supervisor_fixture(binary)
     portrait_fixture(binary)
+    settings_fixture(binary)
+    listener_fixture(binary)
     return 0
 
 if __name__ == "__main__":

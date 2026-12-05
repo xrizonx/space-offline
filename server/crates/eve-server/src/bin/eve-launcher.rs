@@ -10,6 +10,10 @@ use std::path::{Path, PathBuf};
 
 #[path = "launcher/portraits.rs"]
 mod portrait_index;
+#[path = "launcher/preferences.rs"]
+mod preferences;
+#[path = "launcher/windows_control.rs"]
+mod windows_control;
 
 const HOST: &str = "127.0.0.1";
 const GAME: &str = "127.0.0.1:26000";
@@ -300,6 +304,8 @@ fn run() -> Result<(), String> {
             return portrait_index::run(Path::new(root), Path::new(bundle), Path::new(world));
         }
     }
+    if let Some(result) = preferences::run(&args) { return result; }
+    if let Some(result) = windows_control::run(&args) { return result; }
     if let Some(result) = supervision(&args) {
         std::process::exit(result?);
     }
@@ -310,6 +316,10 @@ fn run() -> Result<(), String> {
         println!("supervise-server ROOT STOP SIGNUP DEV CONTROL_OR_EMPTY DIAGNOSTICS_OR_EMPTY LOG");
         println!("supervise-bot ROOT CONTROL STOP DEV LOG");
         println!("portrait-index ROOT BUNDLE STOPPED_WORLD");
+        println!("prefs-read ROOT client|portrait");
+        println!("prefs-write ROOT client|portrait FOLDER ENABLED");
+        println!("prepare-private DIRECTORY");
+        println!("listener-owned PORT PID");
         return Ok(());
     }
     let output = encode(&plan(&args)?)?;
