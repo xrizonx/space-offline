@@ -20,7 +20,7 @@ $tip = New-Object Windows.Forms.ToolTip
 $tip.AutoPopDelay = 10000
 $nl=[Environment]::NewLine
 $form = New-Object Windows.Forms.Form
-$form.Text = 'SPACE OFFLINE // IN RUST WE TRUST | L7.16 preview'
+$form.Text = 'SPACE OFFLINE // IN RUST WE TRUST | L7.17 preview'
 $form.Size = New-Object Drawing.Size(1320,870)
 $form.MinimumSize = New-Object Drawing.Size(1030,700)
 $form.AutoScaleMode = 'Dpi'
@@ -59,7 +59,7 @@ $word.AutoSize = $true
 $word.Location = New-Object Drawing.Point(82,3)
 $header.Controls.Add($word)
 $tagline = New-Object Windows.Forms.Label
-$tagline.Text = '///  IN RUST WE TRUST    |    L7.16  /  WINDOWS PREVIEW'
+$tagline.Text = '///  IN RUST WE TRUST    |    L7.17  /  WINDOWS PREVIEW'
 $tagline.ForeColor = $amber
 $tagline.AutoSize = $true
 $tagline.Location = New-Object Drawing.Point(85,43)
@@ -531,6 +531,12 @@ New-Button $setup 'semanticLocalized' 'Extract localized ship & item names' { Tr
     $c=Selected-Client
     if ([Windows.Forms.MessageBox]::Show('Join the pinned category, group and item type data to verified English message IDs? The output is a separate local preview, not runtime content. Keep game processes stopped.','Localized taxonomy preview','YesNo','Information') -eq 'Yes') {
         Queue-Run @((Job 'Native localized taxonomy extraction' @('semantic-localized',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
+    }
+} }
+New-Button $setup 'semanticClassic' 'Extract classic FSD preview' { Try-UI {
+    $c=Selected-Client
+    if ([Windows.Forms.MessageBox]::Show('Read embedded classic FSD schemas and primary rows for the solar-system and asteroid-count tables? Keep game processes stopped. Outputs are local previews only.','Classic FSD preview','YesNo','Information') -eq 'Yes') {
+        Queue-Run @((Job 'Native classic FSD extraction' @('semantic-classic',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
     }
 } }
 New-Button $setup 'patchPlan' 'Generate and verify pinned files (dry run)' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Native binary generation check' @('client-patch-plan',$root,$c))) } }
@@ -1168,7 +1174,7 @@ $form.PerformLayout()
 Select-Page 0
 try {
     if ($smoke) {
-        if ($script:pages.Count -ne 6 -or $script:navButtons.Count -ne 6 -or $script:buttons.Count -ne 54) { throw 'Desktop control inventory mismatch' }
+        if ($script:pages.Count -ne 6 -or $script:navButtons.Count -ne 6 -or $script:buttons.Count -ne 55) { throw 'Desktop control inventory mismatch' }
         if ($loginButton.Enabled -or $closeClient.Enabled -or -not $passwordBox.UseSystemPasswordChar) { throw 'Desktop client controls unsafe at startup' }
         if ($botStart.Enabled -or $botStop.Enabled -or $dashboard.Enabled -or $modeBox.SelectedIndex -ne 0) { throw 'Unsafe initial admin state' }
         if (@($adminButtons + $botActionButtons + @($restartGroup) | Where-Object Enabled).Count -ne 0) { throw 'Admin actions enabled before ownership' }

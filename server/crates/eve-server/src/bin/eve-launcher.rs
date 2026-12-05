@@ -42,6 +42,8 @@ mod semantic_taxonomy;
 mod semantic_dogma;
 #[path = "launcher/semantic_localization.rs"]
 mod semantic_localization;
+#[path = "launcher/semantic_classic.rs"]
+mod semantic_classic;
 #[path = "launcher/desktop.rs"]
 mod desktop;
 #[path = "launcher/client_patch.rs"]
@@ -398,6 +400,9 @@ fn run() -> Result<(), String> {
         }
         if cmd == "semantic-dogma" {
             return semantic_dogma::run(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
+        }
+        if cmd == "semantic-classic" {
+            return semantic_classic::run(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
         }
         if cmd == "semantic-localized" {
             return semantic_taxonomy::run_localized(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);

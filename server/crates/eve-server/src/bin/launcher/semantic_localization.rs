@@ -14,7 +14,7 @@ const MAX_STACK:usize=65_536;
 const MAX_LINE:usize=2*1024*1024;
 const MAX_MESSAGES:usize=500_000;
 const MARK:usize=usize::MAX;
-enum Node{None,Int(i64),Scalar,Text(String),Tuple(Vec<usize>),List(Vec<usize>),Dict(Vec<usize>)}
+pub(super) enum Node{None,Int(i64),Float(f64),Scalar,Text(String),Tuple(Vec<usize>),List(Vec<usize>),Dict(Vec<usize>),OrderedConstructor}
 fn err()->String{"Malformed or unsupported data-only localization pickle".into()}
 fn hex(b:u8)->Option<u32>{match b{b'0'..=b'9'=>Some(u32::from(b-b'0')),b'a'..=b'f'=>Some(u32::from(b-b'a'+10)),b'A'..=b'F'=>Some(u32::from(b-b'A'+10)),_=>None}}
 fn hex_num(bytes:&[u8])->Result<u32,String>{bytes.iter().try_fold(0u32,|n,&b|n.checked_mul(16).and_then(|v|hex(b).and_then(|h|v.checked_add(h))).ok_or_else(err))}
@@ -57,8 +57,8 @@ fn unicode(bytes:&[u8])->Result<String,String>{
         out.push(char::from_u32(cp).ok_or_else(err)?);
     }Ok(out)
 }
-struct Graph{
-    nodes:Vec<Node>,stack:Vec<usize>,memo:BTreeMap<u32,usize>,text:usize,edges:usize
+pub(super) struct Graph{
+    pub(super) nodes:Vec<Node>,stack:Vec<usize>,memo:BTreeMap<u32,usize>,text:usize,edges:usize
 }
 impl Graph{
     fn new()->Self{Self{nodes:Vec::new(),stack:Vec::new(),memo:BTreeMap::new(),text:0,edges:0}}
@@ -105,7 +105,12 @@ fn decimal(s:&[u8])->Result<&str,String>{
     let digits=s.strip_prefix('-').or_else(||s.strip_prefix('+')).unwrap_or(s);
     if digits.is_empty()||!digits.bytes().all(|b|b.is_ascii_digit())||digits.len()>128{return Err(err());}Ok(s)
 }
-fn parse(raw:&[u8])->Result<(Graph,usize),String>{
+fn parse(raw:&[u8])->Result<(Graph,usize),String>{parse_mode(raw,false)}
+pub(super) fn parse_schema(raw:&[u8])->Result<(Graph,usize),String>{
+    if raw.len()>8*1024*1024{return Err("Classic FSD schema exceeds 8 MiB".into());}
+    parse_mode(raw,true)
+}
+fn parse_mode(raw:&[u8],schema:bool)->Result<(Graph,usize),String>{
     if raw.is_empty()||raw.len() as u64>CAP{return Err("Localization resource size limit".into());}
     let mut g=Graph::new();let mut at=0usize;let mut ops=0usize;
     while let Some(&op)=raw.get(at){
@@ -123,7 +128,9 @@ fn parse(raw:&[u8])->Result<(Graph,usize),String>{
             }
             b'F'=>{
                 let s=std::str::from_utf8(line(raw,&mut at)?).map_err(|_|err())?;
-                if s.len()>128||s.parse::<f64>().is_err(){return Err(err());}g.node(Node::Scalar)?;
+                if s.len()>128{return Err(err());}
+                let value=s.parse::<f64>().map_err(|_|err())?;
+                g.node(Node::Float(value))?;
             }
             b'S'=>g.node(Node::Text(quoted(line(raw,&mut at)?)?))?,
             b'V'=>g.node(Node::Text(unicode(line(raw,&mut at)?)?))?,
@@ -140,6 +147,30 @@ fn parse(raw:&[u8])->Result<(Graph,usize),String>{
             b'g'=>{
                 let memo=decimal(line(raw,&mut at)?)?.parse::<u32>().map_err(|_|err())?;
                 let value=*g.memo.get(&memo).ok_or_else(err)?;g.push(value)?;
+            }
+            // Only the schema reader recognizes the exact symbolic
+            // collections.OrderedDict constructor. No callable is resolved.
+            b'c' if schema=>{
+                let module=line(raw,&mut at)?;let name=line(raw,&mut at)?;
+                if module!=b"collections"||name!=b"OrderedDict"{return Err("Unsupported schema global".into());}
+                g.node(Node::OrderedConstructor)?;
+            }
+            b'R' if schema=>{
+                let args=g.pop()?;let ctor=g.pop()?;
+                if !matches!(g.nodes.get(ctor),Some(Node::OrderedConstructor)){return Err("Unsupported schema reducer".into());}
+                let Some(Node::Tuple(items))=g.nodes.get(args)else{return Err(err());};
+                let mut pairs=Vec::new();
+                if items.len()==1{
+                    let Some(Node::List(rows)|Node::Tuple(rows))=g.nodes.get(items[0])else{return Err(err());};
+                    if rows.len()>65536{return Err(err());}
+                    for &id in rows{
+                        let Some(Node::List(row)|Node::Tuple(row))=g.nodes.get(id)else{return Err(err());};
+                        if row.len()!=2{return Err(err());}
+                        pairs.extend_from_slice(row);
+                    }
+                }else if !items.is_empty(){return Err(err());}
+                g.count_edges(pairs.len())?;
+                g.node(Node::Dict(pairs))?;
             }
             b'0'=>{g.stack.pop().ok_or_else(err)?;}
             b'1'=>{let _=g.marked()?;}

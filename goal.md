@@ -552,3 +552,8 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 - [x] Source: replace light-bordered native TabControl with six-button dark panel navigation, theme all authored fields including nested bot inputs and owner-drawn dropdowns, remove log/inspector borders. Preserve mode/ownership gates, confirmation dialogs and all existing actions. OS-rendered titlebar, scrollbar controls and dialogs may retain Windows theme. CI/DPI visual acceptance pending.
 
 - [x] Source: native localized taxonomy join reads only requested message IDs from the verified English corpus, joins category/group/type keys, escapes text, reports explicit missing names, and stages source pins plus output digests. Taxonomy and localized previews use pending directories until complete. Existing runtime bundle not replaced. Synthetic join test; actual corpus qualification, classic FSD, dogma/skill runtime assembly and full parity remain open.
+
+### L7.17 — embedded classic FSD decoder
+
+- [x] Source: native classic embedded protocol-0 schema compiler with symbolic OrderedDict, scalar/enum/vector/union/list/object/primary integer dictionary decoding, checked footer and relative offsets, optional fields and defaults, depth/row/output caps. Preview the solar-system content and asteroid count tables into separate JSONL staging with source MD5 and output digest. No Python, no executable reducers, no runtime publication. Synthetic tests. Live embedded-schema parity remains unverified.
+- [ ] External YAML schemas, non-integer and secondary indexes, SQLite-backed static resources, remaining content section transforms and complete runtime publication. Legacy preparation remains required for fresh content. No final native default until acceptance.
