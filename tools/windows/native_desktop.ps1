@@ -277,14 +277,21 @@ $setup = New-Page 'Client setup'
 New-Label $setup 'Read-only Plan and Verify use the existing pinned Rust gates.'
 New-Button $setup 'prepareNative' 'Prepare / resume pinned files (native)' { Try-UI {
     $c=Selected-Client
-    if ([Windows.Forms.MessageBox]::Show('Close all clients and servers first. Prepare only the separate tq-offline copy? Verified original backups are retained. Interrupted valid stages can be resumed. Native preferences will be prepared too. Registry and content still need separate verification.','Confirm native preparation','YesNo','Warning') -eq 'Yes') {
-        Queue-Run @((Job 'Native file transaction' @('client-apply-files',$root,$c,'confirm-closed-and-copy-write') 'mutation'),(Job 'Verify prepared files and resources' @('client-verify',$root,$c)),(Job 'Prepare selected offline preferences' @('client-prefs-apply',$root,$c,'confirm-closed-and-copy-write') 'mutation'),(Job 'Check local preferences and registry' @('client-settings-verify',$root,$c)),(Job 'Verify content provenance' @('bundle-verify-client',$root,$c)))
+    if ([Windows.Forms.MessageBox]::Show('Close all clients and servers first. Prepare only the separate tq-offline copy? Verified original backups are retained. Interrupted valid stages can be resumed. Native preferences will be prepared too. The next prompt asks separately for current-user cache registry consent. Semantic content still requires an existing verified bundle.','Confirm native preparation','YesNo','Warning') -eq 'Yes') {
+        if ([Windows.Forms.MessageBox]::Show('Set the current-user EVEONLINE CACHEFOLDER to the selected offline client parent? This shared setting can affect other EVE installations. The previous value will be preserved.','Confirm current-user registry change','YesNo','Warning') -ne 'Yes') { return }
+        Queue-Run @((Job 'Native file transaction' @('client-apply-files',$root,$c,'confirm-closed-and-copy-write') 'mutation'),(Job 'Verify prepared files and resources' @('client-verify',$root,$c)),(Job 'Prepare selected offline preferences' @('client-prefs-apply',$root,$c,'confirm-closed-and-copy-write') 'mutation'),(Job 'Configure current-user cache' @('client-cache-apply',$root,$c,'confirm-closed-and-cache-write') 'mutation'),(Job 'Check local preferences and registry' @('client-settings-verify',$root,$c)),(Job 'Verify content provenance' @('bundle-verify-client',$root,$c)))
     }
 } }
 New-Button $setup 'restorePrefs' 'Restore native preference receipts' { Try-UI {
     $c=Selected-Client
     if ([Windows.Forms.MessageBox]::Show('Close all clients and servers. Restore preferences from native receipts? External changes cause refusal; legacy receipts require the existing tool.','Confirm preference restore','YesNo','Warning') -eq 'Yes') {
         Queue-Run @((Job 'Restore selected offline preferences' @('client-prefs-restore',$root,$c,'confirm-closed-and-copy-write') 'mutation'))
+    }
+} }
+New-Button $setup 'restoreCache' 'Restore native cache registry receipt' { Try-UI {
+    $c=Selected-Client
+    if ([Windows.Forms.MessageBox]::Show('Close all clients and servers. Restore the previous current-user CACHEFOLDER only if it still matches this native receipt? Other registry values are untouched.','Confirm cache restore','YesNo','Warning') -eq 'Yes') {
+        Queue-Run @((Job 'Restore current-user cache registry' @('client-cache-restore',$root,$c,'confirm-closed-and-cache-write') 'mutation'))
     }
 } }
 New-Button $setup 'patchPlan' 'Generate and verify pinned files (dry run)' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Native binary generation check' @('client-patch-plan',$root,$c))) } }
@@ -297,7 +304,7 @@ New-Button $setup 'restoreOriginals' 'Restore original client files (native)' { 
         Queue-Run @((Job 'Inspect original backups' @('client-maintenance-plan',$root,$c)),(Job 'Restore pinned original files' @('client-restore-files',$root,$c,'confirm-closed-and-copy-write') 'restore'))
     }
 } }
-New-Label $setup 'Native original-file restore is separate from preference and registry restoration. Full Prepare / repair and complete Restore still use Prepare-Client.cmd.'
+New-Label $setup 'Native files, preferences and registry now have separate receipt-backed restore actions. Use established tools for legacy receipts and missing semantic content.'
 $bots = New-Page 'Bots & admin'
 New-Label $bots 'Select Production administration or Developer world before starting. Production workers use closed, bounded mode.'
 New-Button $bots 'startBots' 'Start owned bot worker' { Try-UI { Start-Bots } }
@@ -813,7 +820,8 @@ $timer.Add_Tick({
         $status.Text = "Native command refused (exit $code); subsequent checks were not run."
         if ($script:current.Argv[0] -eq 'client-apply-files') { Add-Log 'Recovery: preserve original backups and staging files. Retry native preparation only with all clients and servers stopped; unknown bytes require inspection.' }
         elseif ($script:current.Argv[0] -like 'client-prefs-*') { Add-Log 'Recovery: retain native and legacy receipts. Do not overwrite external settings changes. Use the same native action to resume valid stages.' }
-        elseif ($script:current.Argv[0] -eq 'client-settings-verify') { Add-Log 'Settings check: confirm the current-user CACHEFOLDER points to the selected offline client parent; use the established Prepare-Client tool for registry setup.' }
+        elseif ($script:current.Argv[0] -like 'client-cache-*') { Add-Log 'Cache recovery: keep the original receipt. Close all clients and retry the same operation. Legacy receipts or external registry changes require inspection.' }
+        elseif ($script:current.Argv[0] -eq 'client-settings-verify') { Add-Log 'Settings check: confirm the current-user CACHEFOLDER points to the selected offline client parent; use the native preparation or appropriate receipt restoration.' }
         elseif ($script:current.Argv[0] -eq 'bundle-verify-client') { Add-Log 'Content check: the local extracted bundle must match the selected client. Use established client preparation to regenerate it.' }
     } else {
         try { Start-Next } catch { $script:queue.Clear(); Set-Busy $false; $status.Text = 'Operation failed.'; Add-Log $_.Exception.Message }
@@ -833,7 +841,7 @@ $form.Add_FormClosing({
 })
 try {
     if ($smoke) {
-        if ($tabs.TabPages.Count -ne 6 -or $script:buttons.Count -ne 45) { throw 'Desktop control inventory mismatch' }
+        if ($tabs.TabPages.Count -ne 6 -or $script:buttons.Count -ne 46) { throw 'Desktop control inventory mismatch' }
         if ($loginButton.Enabled -or $closeClient.Enabled -or -not $passwordBox.UseSystemPasswordChar) { throw 'Desktop client controls unsafe at startup' }
         if ($botStart.Enabled -or $botStop.Enabled -or $dashboard.Enabled -or $modeBox.SelectedIndex -ne 0) { throw 'Unsafe initial admin state' }
         if (@($adminButtons + $botActionButtons + @($restartGroup) | Where-Object Enabled).Count -ne 0) { throw 'Admin actions enabled before ownership' }

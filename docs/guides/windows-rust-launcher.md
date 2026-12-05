@@ -154,3 +154,7 @@ The Backups & storage tab supports stopped-world world.dat snapshots, verified r
 ## L7.10 preference transaction and build 73 repair
 
 The native Prepare / resume action now prepares the selected offline preference profile after file verification. Native receipts retain the exact original file bytes and expected prepared hash. Restore native preference receipts only changes files still matching the recorded original or prepared state; external changes and existing legacy receipts refuse. Complete staging may be resumed; preserve partial or unknown files for inspection. Current-user registry and semantic content extraction are not migrated yet. Build 73's clock helpers were accidentally associated functions inside Slot; they now reside at module scope. All existing qualification gates remain enabled.
+
+## L7.11 native cache and portrait transport
+
+The desktop preparation chain includes current-user CACHEFOLDER configuration after a separate consent prompt. Native cache receipt and lock are stored in the selected offline copy. Only the exact owned value is restored; external edits or legacy receipts refuse. The fixed Windows adapter uses .NET registry APIs, not Python, and a receipt-only smoke fixture leaves the registry untouched. Portrait HTTP transport now uses typed binary .NET I/O and the same Rust worker, with bounded header/frame exchange and failure diagnostics. The actual Windows smoke and real client acceptance remain pending. Semantic content still needs the established extraction tools.

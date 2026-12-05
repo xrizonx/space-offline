@@ -44,6 +44,8 @@ mod client_patch;
 mod client_transaction;
 #[path = "launcher/client_pref_transaction.rs"]
 mod client_pref_transaction;
+#[path = "launcher/client_cache_transaction.rs"]
+mod client_cache_transaction;
 #[path = "launcher/desktop_maintenance.rs"]
 mod desktop_maintenance;
 #[path = "launcher/desktop_admin.rs"]
@@ -382,6 +384,9 @@ fn run() -> Result<(), String> {
         if cmd == "bytecode-unpack" { return bytecode_extract::run(Path::new(root),Path::new(client),Path::new(stage)); }
     }
     if let [cmd, root, client, confirm] = args.as_slice() {
+        if cmd == "client-cache-apply" || cmd == "client-cache-restore" {
+            return client_cache_transaction::run(Path::new(root),Path::new(client),cmd=="client-cache-restore",confirm.to_str().ok_or("Invalid confirmation")?);
+        }
         if cmd == "client-prefs-apply" || cmd == "client-prefs-restore" {
             return client_pref_transaction::run(Path::new(root),Path::new(client),cmd=="client-prefs-restore",confirm.to_str().ok_or("Invalid confirmation")?);
         }

@@ -8,7 +8,7 @@ impl Transport { pub(super) fn pid(&self)->u32{self.0.id()} }
 impl Drop for Transport {
     fn drop(&mut self){
         drop(self.0.stdin.take());
-        let deadline=wall()+Duration::from_secs(5);
+        let deadline=wall()+Duration::from_secs(12);
         loop{
             match self.0.try_wait(){
                 Ok(Some(_))=>return,
@@ -31,7 +31,7 @@ pub(super) fn start(root:&Path,folder:&Path,world:&Path)->Result<Transport,Strin
         .env("SPACE_OFFLINE_PORTRAIT_FOLDER",folder)
         .env("SPACE_OFFLINE_PORTRAIT_BUNDLE",super::under(root,"out/content"))
         .env("SPACE_OFFLINE_PORTRAIT_WORLD",world)
-        .current_dir(root).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+        .current_dir(root).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit())
         .creation_flags(0x0800_0000).spawn().map_err(|e|e.to_string())?);
     let output=child.0.stdout.take().ok_or("Missing portrait status pipe")?;
     let (tx,rx)=mpsc::sync_channel(1);

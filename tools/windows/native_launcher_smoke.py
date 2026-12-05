@@ -306,8 +306,10 @@ def desktop_portrait_transport_fixture(binary):
                    SPACE_OFFLINE_PORTRAIT_WORLD=str(root / "missing-world"))
         shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
         script = launcher.ROOT / "tools/windows/native_portrait_transport.ps1"
+        diagnostic = root / "transport-stderr.log"
+        errfile = diagnostic.open("wb")
         proc = subprocess.Popen([str(shell), "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(script)],
-                                env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                                env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errfile)
         try:
             results = queue.Queue(maxsize=1)
             reader = threading.Thread(target=lambda: results.put(proc.stdout.readline(128)), daemon=True)
@@ -336,8 +338,18 @@ def desktop_portrait_transport_fixture(binary):
                         raise ValueError("Desktop portrait response mismatch")
                 finally:
                     conn.close()
+            # Fragmented header should exercise the same persistent worker.
+            with socket.create_connection(("127.0.0.1", 8091), timeout=6) as split:
+                split.sendall(b"GET /Character/3020089_128.jpg HTTP/1.1\r\nHost: 127.0.0.1")
+                time.sleep(0.15)
+                split.sendall(b":8091\r\n\r\n")
+                response = http.client.HTTPResponse(split)
+                response.begin()
+                if response.status != 200 or response.read() != jpg:
+                    raise ValueError("Fragmented portrait request failed")
+                response.close()
             proc.stdin.close()
-            if proc.wait(timeout=10) != 0:
+            if proc.wait(timeout=15) != 0:
                 raise ValueError("Desktop portrait shutdown failed")
         finally:
             if proc.poll() is None:
@@ -346,6 +358,12 @@ def desktop_portrait_transport_fixture(binary):
             if not proc.stdin.closed:
                 proc.stdin.close()
             proc.stdout.close()
+            errfile.close()
+            with diagnostic.open("rb") as trace:
+                trace.seek(max(0, diagnostic.stat().st_size - 8192))
+                detail = trace.read().decode("utf-8", errors="replace")
+                if detail:
+                    print("Portrait transport diagnostic:", detail, file=sys.stderr)
         with socket.socket() as probe:
             probe.settimeout(1)
             if probe.connect_ex(("127.0.0.1",8091)) == 0:
@@ -826,11 +844,16 @@ def main():
             result = subprocess.run([str(binary),"desktop-admin",str(launcher.ROOT),"0",mode,verb,*fields],capture_output=True,timeout=10)
             if result.returncode == 0 or result.stdout:
                 raise ValueError("Desktop admin accepted an invalid action")
-        for cmd in ("client-prefs-apply", "client-prefs-restore", "client-apply-files"):
+        for cmd in ("client-prefs-apply", "client-prefs-restore", "client-apply-files", "client-cache-apply", "client-cache-restore"):
             with tempfile.TemporaryDirectory() as tmp:
                 result = subprocess.run([str(binary),cmd,str(launcher.ROOT),tmp,"invalid-confirmation"],capture_output=True,timeout=10)
                 if result.returncode == 0 or list(Path(tmp).iterdir()):
                     raise ValueError("Native mutation accepted invalid confirmation")
+        import os
+        shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        subprocess.run([str(shell), "-NoLogo", "-NoProfile", "-NonInteractive", "-File",
+                        str(launcher.ROOT / "tools/windows/native_cache_transaction.ps1"), "-Fixture"],
+                       check=True, timeout=20)
         desktop = (launcher.ROOT / "tools/windows/native_desktop.ps1").read_text(encoding="utf-8")
         if desktop.count("$timer.Add_Tick(") != 1 or desktop.count("$form.Add_FormClosing(") != 1:
             raise ValueError("Duplicate desktop event handlers")

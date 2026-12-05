@@ -1,85 +1,135 @@
-# Fixed exclusive Windows loopback socket adapter. Rust owns index and HTTP.
+# Exclusive Windows loopback transport; the persistent Rust worker owns routes,
+# request validation and images. Typed binary I/O avoids PS array coercion.
 $ErrorActionPreference = 'Stop'
-$worker = $null
-$listener = $null
-function Quote-Arg([string]$value) {
-    $builder = New-Object Text.StringBuilder
-    [void]$builder.Append('"'); $slashes = 0
-    foreach ($ch in $value.ToCharArray()) {
-        if ($ch -eq '\') { $slashes++; continue }
-        if ($ch -eq '"') { [void]$builder.Append([char]92,2*$slashes+1) }
-        else { [void]$builder.Append([char]92,$slashes) }
-        [void]$builder.Append($ch); $slashes = 0
+Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+public static class SpaceOfflinePortraitTransport {
+    const int MaxRequest = 8192, MaxReply = 8*1024*1024+1024;
+    static volatile bool closed;
+    static string Quote(string value) {
+        if (value == null) throw new ArgumentException("Missing worker argument");
+        StringBuilder b = new StringBuilder("\"");
+        int n=0;
+        foreach(char c in value) {
+            if(c=='\\') { n++; continue; }
+            if(c=='"') b.Append('\\',2*n+1); else b.Append('\\',n);
+            b.Append(c); n=0;
+        }
+        return b.Append('\\',2*n).Append('"').ToString();
     }
-    [void]$builder.Append([char]92,2*$slashes)
-    [void]$builder.Append('"')
-    return $builder.ToString()
-}
-function Read-Frame($reader,[int]$max) {
-    $n = $reader.ReadUInt32()
-    if ($n -eq 0 -or $n -gt $max) { throw 'Invalid portrait frame length' }
-    $bytes = $reader.ReadBytes([int]$n)
-    if ($bytes.Length -ne $n) { throw 'Truncated portrait frame' }
-    return ,$bytes
-}
-try {
-    $binary = $env:SPACE_OFFLINE_PORTRAIT_BINARY
-    $argv = @('portrait-roster-worker',$env:SPACE_OFFLINE_PORTRAIT_FOLDER,$env:SPACE_OFFLINE_PORTRAIT_BUNDLE,$env:SPACE_OFFLINE_PORTRAIT_WORLD)
-    $info = New-Object Diagnostics.ProcessStartInfo
-    $info.FileName = $binary
-    $info.Arguments = (($argv | ForEach-Object { Quote-Arg $_ }) -join ' ')
-    $info.UseShellExecute = $false
-    $info.CreateNoWindow = $true
-    $info.RedirectStandardInput = $true
-    $info.RedirectStandardOutput = $true
-    $worker = [Diagnostics.Process]::Start($info)
-    $reader = New-Object IO.BinaryReader($worker.StandardOutput.BaseStream)
-    $writer = New-Object IO.BinaryWriter($worker.StandardInput.BaseStream)
-    $ready = Read-Frame $reader 128
-    if ([Text.Encoding]::ASCII.GetString($ready) -cne 'READY portrait-worker-1') { throw 'Portrait worker refused' }
-    $listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback,8091)
-    $listener.ExclusiveAddressUse = $true
-    $listener.Start(8)
-    $control = [Console]::OpenStandardInput()
-    $controlByte = New-Object byte[] 1
-    $closed = $control.ReadAsync($controlByte,0,1)
-    [Console]::WriteLine('READY 8091')
-    [Console]::Out.Flush()
-    while (-not $closed.IsCompleted -and -not $worker.HasExited) {
-        if (-not $listener.Pending()) { Start-Sleep -Milliseconds 100; continue }
-        $client = $listener.AcceptTcpClient()
+    static byte[] Exact(Stream stream,int n) {
+        byte[] b=new byte[n]; int at=0;
+        while(at<n) { int k=stream.Read(b,at,n-at); if(k==0) throw new EndOfStreamException("Worker frame truncated"); at+=k; }
+        return b;
+    }
+    static byte[] Frame(Stream stream,int max) {
+        byte[] h=Exact(stream,4);
+        uint n=(uint)h[0]|((uint)h[1]<<8)|((uint)h[2]<<16)|((uint)h[3]<<24);
+        if(n==0 || n>(uint)max) throw new InvalidDataException("Worker frame length");
+        return Exact(stream,(int)n);
+    }
+    static void Send(Stream stream,byte[] b) {
+        int n=b.Length;
+        byte[] h={(byte)n,(byte)(n>>8),(byte)(n>>16),(byte)(n>>24)};
+        stream.Write(h,0,4); stream.Write(b,0,b.Length); stream.Flush();
+    }
+    static T Bounded<T>(Func<T> work,int ms) {
+        Task<T> task=Task.Factory.StartNew(work);
+        Stopwatch sw=Stopwatch.StartNew();
+        while(!task.IsCompleted) {
+            if(closed || sw.ElapsedMilliseconds>=ms) throw new IOException("Portrait worker deadline or shutdown");
+            Thread.Sleep(25);
+        }
+        return task.GetAwaiter().GetResult();
+    }
+    static byte[] Header(NetworkStream stream) {
+        // Read at most a full header plus one byte. Ignore no unframed
+        // payload: Rust rejects a request containing trailing body bytes.
+        byte[] buf=new byte[MaxRequest+1]; int n=0, scan=0;
+        Stopwatch sw=Stopwatch.StartNew();
+        while(n<buf.Length && sw.ElapsedMilliseconds<2000 && !closed) {
+            if(!stream.DataAvailable) { Thread.Sleep(10); continue; }
+            int k=stream.Read(buf,n,buf.Length-n); if(k==0) return null;
+            n+=k;
+            for(;scan+3<n;scan++) {
+                if(buf[scan]==13&&buf[scan+1]==10&&buf[scan+2]==13&&buf[scan+3]==10) {
+                    byte[] request=new byte[n]; Buffer.BlockCopy(buf,0,request,0,n); return request;
+                }
+            }
+        }
+        return null;
+    }
+    static void Error(NetworkStream s,string status) {
+        byte[] b=Encoding.ASCII.GetBytes("HTTP/1.1 "+status+"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        try { s.Write(b,0,b.Length); } catch(IOException) {}
+    }
+    public static int Run(string binary,string folder,string bundle,string world) {
+        closed=false;
+        Thread stop=new Thread(delegate() {
+            try { Console.OpenStandardInput().ReadByte(); } catch(IOException) {} finally { closed=true; }
+        });
+        stop.IsBackground=true; stop.Start();
+        Process worker=null; TcpListener listener=null;
+        Stream input=null,output=null;
         try {
-            $client.ReceiveTimeout = 250
-            $client.SendTimeout = 2000
-            $stream = $client.GetStream()
-            $request = New-Object IO.MemoryStream
-            $buffer = New-Object byte[] 1024
-            $clock = [Diagnostics.Stopwatch]::StartNew()
-            try {
-                while ($request.Length -le 8192 -and $clock.ElapsedMilliseconds -lt 2000 -and -not $closed.IsCompleted) {
-                    $n = $stream.Read($buffer,0,$buffer.Length)
-                    if ($n -eq 0) { break }
-                    $request.Write($buffer,0,$n)
-                    $data = $request.ToArray()
-                    if ([Text.Encoding]::ASCII.GetString($data).Contains("`r`n`r`n")) {
-                        if ($data.Length -le 8192) {
-                            $writer.Write([uint32]$data.Length)
-                            $writer.Write([byte[]]$data)
-                            $writer.Flush()
-                            $response = Read-Frame $reader (8MB+1024)
-                            $stream.Write($response,0,$response.Length)
+            ProcessStartInfo info=new ProcessStartInfo(binary);
+            info.Arguments="portrait-roster-worker "+Quote(folder)+" "+Quote(bundle)+" "+Quote(world);
+            info.UseShellExecute=false; info.CreateNoWindow=true;
+            info.RedirectStandardInput=true; info.RedirectStandardOutput=true;
+            worker=Process.Start(info);
+            input=worker.StandardInput.BaseStream; output=worker.StandardOutput.BaseStream;
+            byte[] ready=Bounded(delegate { return Frame(output,128); },165000);
+            if(Encoding.ASCII.GetString(ready)!="READY portrait-worker-1") throw new InvalidDataException("Worker readiness mismatch");
+            if(closed) return 0;
+            listener=new TcpListener(IPAddress.Loopback,8091);
+            listener.ExclusiveAddressUse=true; listener.Start(8);
+            Console.WriteLine("READY 8091"); Console.Out.Flush();
+            while(!closed&&!worker.HasExited) {
+                if(!listener.Pending()) { Thread.Sleep(100); continue; }
+                using(TcpClient client=listener.AcceptTcpClient()) {
+                    client.ReceiveTimeout=2000; client.SendTimeout=2000;
+                    using(NetworkStream stream=client.GetStream()) {
+                        byte[] request;
+                        try { request=Header(stream); }
+                        catch(IOException) { continue; }
+                        if(closed) break;
+                        if(request==null) { Error(stream,"400 Bad Request"); continue; }
+                        byte[] response;
+                        try {
+                            response=Bounded(delegate { Send(input,request); return Frame(output,MaxReply); },8000);
+                        } catch(Exception e) {
+                            Console.Error.WriteLine("Portrait worker exchange failed: "+e.GetType().Name);
+                            Error(stream,"503 Service Unavailable");
+                            return closed?0:1; // Never reuse a possibly desynchronized pipe.
                         }
-                        break
+                        try { stream.Write(response,0,response.Length); stream.Flush(); }
+                        catch(IOException) { /* Remote HTTP client went away. */ }
                     }
                 }
-            } finally { $request.Dispose() }
-        } catch { } finally { $client.Dispose() }
-    }
-} finally {
-    if ($null -ne $listener) { $listener.Stop() }
-    if ($null -ne $worker) {
-        try { $worker.StandardInput.Close() } catch {}
-        if (-not $worker.WaitForExit(3000)) { $worker.Kill(); $worker.WaitForExit() }
-        $worker.Dispose()
+            }
+            if(!closed && worker.HasExited) { Console.Error.WriteLine("Portrait worker exited"); return 1; }
+            return 0;
+        } catch(Exception e) {
+            Console.Error.WriteLine("Portrait transport failed: "+e.GetType().Name);
+            return closed?0:1;
+        } finally {
+            if(listener!=null) listener.Stop();
+            if(worker!=null) {
+                try { if(input!=null) input.Close(); } catch(IOException) {}
+                if(!worker.WaitForExit(3000)) { worker.Kill(); worker.WaitForExit(3000); }
+                if(output!=null) output.Dispose();
+                worker.Dispose();
+            }
+        }
     }
 }
+'@
+exit ([SpaceOfflinePortraitTransport]::Run($env:SPACE_OFFLINE_PORTRAIT_BINARY,$env:SPACE_OFFLINE_PORTRAIT_FOLDER,$env:SPACE_OFFLINE_PORTRAIT_BUNDLE,$env:SPACE_OFFLINE_PORTRAIT_WORLD))

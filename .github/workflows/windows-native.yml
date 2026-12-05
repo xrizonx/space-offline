@@ -87,6 +87,10 @@ jobs:
             $portraitErrors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'tools/windows/native_portrait_transport.ps1'),[ref]$portraitTokens,[ref]$portraitErrors)
             if ($portraitErrors.Count) { $portraitErrors | ForEach-Object { Write-Host $_.Message }; throw 'Portrait transport parser validation failed' }
+            $cacheTokens = $null
+            $cacheErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'tools/windows/native_cache_transaction.ps1'),[ref]$cacheTokens,[ref]$cacheErrors)
+            if ($cacheErrors.Count) { $cacheErrors | ForEach-Object { Write-Host $_.Message }; throw 'Cache transaction parser validation failed' }
           }
       - name: Verify native private ACL support before compiling
         shell: pwsh
