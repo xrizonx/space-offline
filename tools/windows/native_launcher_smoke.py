@@ -172,6 +172,51 @@ def client_runtime_fixture(binary):
     print("PASS: native client owned-child lifecycle and bounded log reader")
 
 
+def native_http_fixture(binary):
+    with tempfile.TemporaryDirectory(prefix="native http ") as tmp:
+        root = Path(tmp)
+        folder, bundle, world = root / "library", root / "bundle", root / "world.dat"
+        folder.mkdir()
+        (bundle / "agents").mkdir(parents=True)
+        (bundle / "agents/agents.tsv").write_text("#agent_id\tlevel\n3020089\t1\n", encoding="utf-8")
+        world.write_text("eve-offline-world 2\ncharacter\t90000001\t1000\t42\tPilot\n", encoding="utf-8")
+        jpg = b"\xff\xd8\xffsynthetic\xff\xd9"
+        (folder / "3020089_128.jpg").write_bytes(jpg)
+        (folder / "90000001.jpg").write_bytes(jpg)
+        for method, route, status, body in [
+            ("GET", "/Character/3020089_128.jpg", 200, jpg),
+            ("GET", "/characters/90000001/portrait?size=256", 200, jpg),
+            ("HEAD", "/Character/3020089_128.jpg", 200, b""),
+            ("GET", "/Character/9999999_128.jpg", 404, None),
+            ("POST", "/Character/3020089_128.jpg", 405, None),
+        ]:
+            request = f"{method} {route} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode()
+            result = subprocess.run([str(binary), "portrait-http-fixture", str(folder), str(bundle), str(world)],
+                                    input=request, capture_output=True, check=True, timeout=15)
+            headers, actual = result.stdout.split(b"\r\n\r\n", 1)
+            if not headers.startswith(f"HTTP/1.1 {status} ".encode()) or (body is not None and actual != body):
+                raise ValueError("Native HTTP fixture mismatch")
+            if status == 200 and f"Content-Length: {len(jpg)}".encode() not in headers:
+                raise ValueError("Native HTTP fixture incorrect image length")
+    print("PASS: native portrait HTTP GET/HEAD, player fallback, missing image and method refusal")
+
+
+def shutdown_fixture(binary):
+    for state, expected in [
+        ((1, 1, 0, 1, 0, 1), "close-client"),
+        ((0, 1, 0, 1, 0, 1), "stop-bots"),
+        ((0, 1, 1, 1, 0, 1), "wait-bots"),
+        ((0, 0, 0, 1, 0, 1), "stop-server"),
+        ((0, 0, 0, 1, 1, 1), "wait-server"),
+        ((0, 0, 0, 0, 0, 1), "stop-portraits"),
+        ((0, 0, 0, 0, 0, 0), "done"),
+    ]:
+        actual = launcher.native_command("shutdown-next", *state, binary=binary).stdout.decode().strip()
+        if actual != expected:
+            raise ValueError("Native session shutdown order mismatch")
+    print("PASS: ordered native session shutdown policy")
+
+
 def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
     stop = launcher.ROOT / "var/windows/marker with spaces.stop"
@@ -204,6 +249,8 @@ def main():
     settings_fixture(binary)
     listener_fixture(binary)
     client_runtime_fixture(binary)
+    native_http_fixture(binary)
+    shutdown_fixture(binary)
     return 0
 
 if __name__ == "__main__":

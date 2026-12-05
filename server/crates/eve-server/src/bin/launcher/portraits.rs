@@ -13,11 +13,11 @@ const MAX_OUTPUT: usize = 32 * 1024 * 1024;
 const MAX_DEPTH: usize = 64;
 const MAX_LINE: u64 = 4 * 1024 * 1024;
 const SIZES: [u16; 7] = [16, 32, 64, 128, 256, 512, 1024];
-type Key = (u64, Option<u16>, &'static str);
+pub(super) type Key = (u64, Option<u16>, &'static str);
 
 #[derive(Default)]
-struct Index {
-    images: BTreeMap<Key, PathBuf>,
+pub(super) struct Index {
+    pub(super) images: BTreeMap<Key, PathBuf>,
     duplicates: BTreeSet<Key>,
     stats: BTreeMap<&'static str, usize>,
 }
@@ -60,7 +60,7 @@ fn parse_name(path: &Path) -> Option<Key> {
     Some((parent?, Some(number(stem, 4, true)? as u16), fmt))
 }
 
-fn regular(path: &Path) -> Result<(), String> {
+pub(super) fn regular(path: &Path) -> Result<(), String> {
     unlinked(path)?;
     if !path.is_file() { return Err("Nonregular file refused".into()); }
     Ok(())
@@ -95,7 +95,7 @@ fn line(reader: &mut impl BufRead, buf: &mut String) -> Result<bool, String> {
     Ok(n != 0)
 }
 
-fn agents(bundle: &Path) -> Result<BTreeSet<u64>, String> {
+pub(super) fn agents(bundle: &Path) -> Result<BTreeSet<u64>, String> {
     let path = under(bundle, "agents/agents.tsv");
     regular(&path)?;
     let mut rd = BufReader::new(File::open(path).map_err(|e| e.to_string())?);
@@ -119,7 +119,7 @@ fn agents(bundle: &Path) -> Result<BTreeSet<u64>, String> {
     Ok(ids)
 }
 
-fn players(world: &Path) -> Result<BTreeSet<u64>, String> {
+pub(super) fn players(world: &Path) -> Result<BTreeSet<u64>, String> {
     match fs::symlink_metadata(world) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
         Err(e) => return Err(e.to_string()),
@@ -146,7 +146,7 @@ fn players(world: &Path) -> Result<BTreeSet<u64>, String> {
     Ok(ids)
 }
 
-fn scan(root: &Path, npc: &BTreeSet<u64>, pilot: &BTreeSet<u64>) -> Result<Index, String> {
+pub(super) fn scan(root: &Path, npc: &BTreeSet<u64>, pilot: &BTreeSet<u64>) -> Result<Index, String> {
     unlinked(root)?;
     if !root.is_dir() { return Err("Portrait root must be a directory".into()); }
     let mut result = Index::default();
