@@ -738,6 +738,7 @@ def main():
     maintenance_refusal_fixture(binary)
     bytecode_extraction_fixture(binary)
     if sys.platform == "win32":
+        subprocess.run([str(binary), "desktop-gui-smoke", str(launcher.ROOT)], cwd=launcher.ROOT, check=True, timeout=40)
         subprocess.run([sys.executable, "-I", str(launcher.ROOT / "tools/windows/launcher.py"), "--ui-smoke"],
                        cwd=launcher.ROOT, check=True, timeout=30)
     return 0

@@ -110,3 +110,7 @@ Experimental native Plan/Prepare now checks the selected offline profile before 
 ## L6.1 native preference transformation
 
 The optional native Prepare path now invokes a bounded Rust preference byte transform before the legacy patcher's write loop. Its exact output must agree with the existing Python policy; disagreement is a refusal, not a fallback. The writer keeps existing prior receipts and restoration behavior. This migrates the transformation, not the complete write transaction or registry mutation. Synthetic parity and idempotence fixtures are included; Windows CI and operator testing remain pending.
+
+## L7.1 desktop renderer preview
+
+Build 64 succeeded. Launch-Native.cmd opens a separate dark Windows desktop window via Rust and a fixed WinForms OS adapter. Its available preference, read-only verification and log operations do not require Python. The five pages state unavailable live features. Use Launch.cmd for gameplay and Prepare-Client.cmd for preparation/restore. The adapter honors local PowerShell execution policy; do not weaken system policy. This is not the final native GUI or Python-free distribution. A real control-construction smoke is included.

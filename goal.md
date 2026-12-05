@@ -436,3 +436,10 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 - [x] Source: precompute native preference changes before patch file writes, refuse linked or occupied preference destinations/receipt/temp paths and detect changed input before publication. Existing Python prior-value receipt and atomic writer remain responsible for mutation and revert; this is not full Rust receipt ownership. No registry writer changes.
 - [x] Source: Rust unit and packaged synthetic parity fixture, plus setup argument regression. CI and actual client acceptance pending. No new crates, no stable branch changes.
 - [ ] Native binary/archive patch generation, full native receipt-aware preferences/cache mutation and recovery, native domain content extraction, GUI/exclusive socket dependency gates, benchmarks and cumulative acceptance remain open.
+
+### L7.1 Windows desktop renderer foundation (parallel with L6)
+
+- [x] Build 64 (47511935158), d4dac9a, completed successfully.
+- [x] Source: separate Python-free Windows desktop preview, Rust entrypoint and fixed WinForms adapter; dark five-tab layout, client/portrait preferences, read-only native Plan/Verify and content verification, bounded log tail. Async operation queue with fail-closed sequencing. No game processes, credentials or client writes in this preview. No new crates or unsafe code.
+- [x] Source: real control-construction and argument encoding smoke added to mandatory native launcher smoke. Existing Launch.cmd remains unchanged; Launch-Native.cmd is experimental. CI pending.
+- [ ] Integrate live session, bot/dashboard and portrait controls; native patch writes/restore and domain extraction parity. PowerShell/.NET renderer is not a pure Rust widget toolkit. Full package still needs Python. Final acceptance pending.

@@ -36,6 +36,8 @@ mod client_settings;
 mod client_maintenance;
 #[path = "launcher/bytecode_extract.rs"]
 mod bytecode_extract;
+#[path = "launcher/desktop.rs"]
+mod desktop;
 
 const HOST: &str = "127.0.0.1";
 const GAME: &str = "127.0.0.1:26000";
@@ -321,6 +323,11 @@ fn supervision(args: &[OsString]) -> Option<Result<i32, String>> {
 
 fn run() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let [cmd, root] = args.as_slice() {
+        if cmd == "desktop-gui" || cmd == "desktop-gui-smoke" {
+            return desktop::run(Path::new(root), cmd == "desktop-gui-smoke");
+        }
+    }
     if let [cmd, root, bundle, world] = args.as_slice() {
         if cmd == "portrait-index" {
             return portrait_index::run(Path::new(root), Path::new(bundle), Path::new(world));
