@@ -47,7 +47,7 @@ $log.Font = New-Object Drawing.Font('Consolas',10)
 $log.Dock = 'Fill'
 $layout.Controls.Add($log,0,2)
 $status = New-Object Windows.Forms.Label
-$status.Text = 'Idle - local server preview; client login and patch writes remain in Launch.cmd.'
+$status.Text = 'Idle - start local server, then log in. Patch writes remain in Prepare-Client.cmd.'
 $status.Dock = 'Fill'
 $layout.Controls.Add($status,0,3)
 $script:buttons = New-Object 'System.Collections.Generic.List[Windows.Forms.Button]'
@@ -56,6 +56,8 @@ $script:queue = New-Object 'System.Collections.Generic.Queue[object]'
 $script:current = $null
 $script:session = $null
 $script:serverPid = 0
+$script:clientPid = 0
+$script:clientPending = $false
 $script:ready = $false
 $script:stopping = $false
 $script:recovery = $false
@@ -135,6 +137,11 @@ function Set-Busy([bool]$busy) {
     $signup.Enabled = $idle
     $startServer.Enabled = $idle
     $stopServer.Enabled = $null -ne $script:session -and -not $script:stopping
+    $canPlay = $null -ne $script:session -and $script:ready -and -not $script:stopping -and -not $script:clientPending -and $script:clientPid -eq 0 -and -not $busy
+    $loginButton.Enabled = $canPlay
+    $accountBox.Enabled = $canPlay
+    $passwordBox.Enabled = $canPlay
+    $closeClient.Enabled = $null -ne $script:session -and $script:clientPid -ne 0 -and -not $script:stopping -and -not $script:clientPending
     if ($null -ne $script:session) { $timer.Interval = 500 }
     elseif ($busy) { $timer.Interval = 200 }
     else { $timer.Stop() }
@@ -209,7 +216,21 @@ $startServer = $script:buttons[$script:buttons.Count-1]
 New-Button $play 'stopServer' 'Save and stop server' { Try-UI { Stop-Session } }
 $stopServer = $script:buttons[$script:buttons.Count-1]
 $stopServer.Enabled = $false
-New-Label $play 'Solo production world only. Login, developer world and bot controls remain in Launch.cmd.'
+New-Label $play 'Local account name and password (not saved).'
+$accountBox = New-PathBox $play 'account'
+$accountBox.MaxLength = 24
+$passwordBox = New-PathBox $play 'password'
+$passwordBox.UseSystemPasswordChar = $true
+$passwordBox.MaxLength = 512
+New-Button $play 'login' 'Verify and play' { Try-UI { Start-Client } }
+$loginButton = $script:buttons[$script:buttons.Count-1]
+New-Button $play 'closeClient' 'Close owned game client' { Try-UI { Close-Client } }
+$closeClient = $script:buttons[$script:buttons.Count-1]
+$loginButton.Enabled = $false
+$closeClient.Enabled = $false
+$accountBox.Enabled = $false
+$passwordBox.Enabled = $false
+New-Label $play 'Solo production world only. Developer world and bot controls remain in Launch.cmd.'
 $setup = New-Page 'Client setup'
 New-Label $setup 'Read-only Plan and Verify use the existing pinned Rust gates.'
 New-Button $setup 'planClient' 'Plan client preparation' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Inspect pinned file states' @('client-maintenance-plan',$root,$c)),(Job 'Inspect client settings' @('client-settings-plan',$root,$c))) } }
@@ -267,16 +288,60 @@ function Start-Session {
     $script:stopping = $false
     $script:logSignature = ''
     $script:nextProbe = [DateTime]::MinValue
+    $script:clientPid = 0
+    $script:clientPending = $false
     $status.Text = 'Checking pinned client provenance and content before startup...'
     Set-Busy $true
     $timer.Start()
+}
+# Credentials go only through the bounded private session pipe, not helper
+# argv, preferences or logs. The existing game client uses its normal local token.
+function Send-SessionFrame([string[]]$fields) {
+    if ($null -eq $script:session -or $script:stopping) { throw 'No active session' }
+    foreach ($field in $fields) {
+        if ($field.IndexOf([char]0) -ge 0) { throw 'Invalid session field' }
+    }
+    $bytes = [Text.Encoding]::UTF8.GetBytes([string]::Join([string][char]0,$fields))
+    if ($bytes.Length -lt 1 -or $bytes.Length -gt 32768) { throw 'Invalid session frame size' }
+    $size = [BitConverter]::GetBytes([uint32]$bytes.Length)
+    $stream = $script:session.Process.StandardInput.BaseStream
+    try {
+        $stream.Write($size,0,$size.Length)
+        $stream.Write($bytes,0,$bytes.Length)
+        $stream.Flush()
+    } finally { [Array]::Clear($bytes,0,$bytes.Length) }
+}
+function Start-Client {
+    if (-not $loginButton.Enabled) { return }
+    if ([string]::IsNullOrWhiteSpace($accountBox.Text) -or [string]::IsNullOrEmpty($passwordBox.Text)) { throw 'Enter local account credentials first.' }
+    $credential = $accountBox.Text + ':' + $passwordBox.Text
+    $passwordBox.Clear()
+    try {
+        Send-SessionFrame @('start-client',(Selected-Client),$credential)
+        $script:clientPending = $true
+        $status.Text = 'Verifying client and local listener before launch...'
+        Set-Busy $false
+    } catch {
+        Stop-Session
+        $status.Text = 'Session command failed; cooperative shutdown requested.'
+    } finally { $credential = $null }
+}
+function Close-Client {
+    if (-not $closeClient.Enabled) { return }
+    if ([Windows.Forms.MessageBox]::Show('Close the owned game client?','Space Offline','YesNo','Warning') -ne [Windows.Forms.DialogResult]::Yes) { return }
+    try {
+        Send-SessionFrame @('stop-client')
+        $script:clientPending = $true
+        Set-Busy $false
+    } catch { Stop-Session }
 }
 function Stop-Session {
     if ($null -eq $script:session -or $script:stopping) { return }
     $script:stopping = $true
     $script:ready = $false
-    $script:session.Process.StandardInput.Close()
-    $stopServer.Enabled = $false
+    try { $script:session.Process.StandardInput.Close() } catch { }
+    $passwordBox.Clear()
+    Set-Busy ($null -ne $script:active)
     $status.Text = 'Cooperative shutdown requested; waiting for final save.'
 }
 function Refresh-Session {
@@ -286,7 +351,81 @@ function Refresh-Session {
     for ($i=0; $i -lt 16 -and $null -ne $s.Line -and $s.Line.IsCompleted; $i++) {
         $line = $s.Line.GetAwaiter().GetResult()
         if ($null -eq $line) { $s.Line = $null; break }
-        if ($line -match '^START server ([0-9]+)
+        if ($line -match '^START server ([0-9]+)$') {
+            $script:serverPid = [uint32]$Matches[1]
+            if (-not $script:stopping) { $status.Text = "Server PID $script:serverPid - waiting for owned listener and game greeting." }
+        } elseif ($line -match '^EXIT server (-?[0-9]+)$') {
+            $s.ExitSeen = $true
+            $script:ready = $false
+            $script:serverPid = 0
+            Add-Log "Server exit code: $($Matches[1])"
+            if ($Matches[1] -ne '0') { $script:recovery = $true }
+        } elseif ($line -match '^START client ([0-9]+)$') {
+            $script:clientPid = [uint32]$Matches[1]
+            $script:clientPending = $false
+            if (-not $script:stopping) { $status.Text = 'Game client running.' }
+            Set-Busy ($null -ne $script:active)
+        } elseif ($line -match '^EXIT client (-?[0-9]+)$') {
+            $script:clientPid = 0
+            $script:clientPending = $false
+            if (-not $script:stopping) { $status.Text = 'Game client closed.' }
+            Set-Busy ($null -ne $script:active)
+        } elseif ($line -match '^FAIL client ' -or $line -match '^ERROR client ') {
+            $script:clientPending = $false
+            if (-not $script:stopping) { $status.Text = 'Client operation refused. Check pinned client, local account and listener.' }
+            Set-Busy ($null -ne $script:active)
+        } elseif ($line -match '^ERROR server ') {
+            $status.Text = 'Cooperative stop error; supervisor will retry. Do not force-close.'
+        } elseif ($line -match '^STOP server ') {
+            $status.Text = 'Server saving and stopping...'
+        }
+        $s.Line = $s.Process.StandardOutput.ReadLineAsync()
+    }
+    if ($s.Process.HasExited -and $null -eq $s.Line -and $s.Err.IsCompleted) {
+        $errorText = $s.Err.GetAwaiter().GetResult()
+        if ($errorText) { Add-Log $errorText }
+        if ($script:serverPid -ne 0 -and -not $s.ExitSeen) { $script:recovery = $true }
+        $code = $s.Process.ExitCode
+        $s.Process.Dispose()
+        $script:session = $null
+        $script:clientPid = 0
+        $script:clientPending = $false
+        $script:serverPid = 0
+        $script:ready = $false
+        Set-Busy ($null -ne $script:active)
+        $status.Text = if ($script:recovery) { 'Recovery required - server exit was not clean. Inspect logs before using Launch.cmd.' } elseif ($code -ne 0) { 'Native startup refused. Inspect output.' } else { 'Server stopped.' }
+        return
+    }
+    if (-not $script:stopping -and -not $script:ready -and $script:serverPid -ne 0 -and $null -eq $script:active -and [DateTime]::UtcNow -ge $script:nextProbe) {
+        $script:nextProbe = [DateTime]::UtcNow.AddSeconds(5)
+        Queue-Run @((Job 'Checking server readiness' @('server-ready',$root,$script:serverPid.ToString(),'0') 'ready'))
+    }
+    # Metadata-only check; do not reload an unchanged log or poll idle disk.
+    if ([IO.File]::Exists($s.Log)) {
+        try {
+            $item = Get-Item -LiteralPath $s.Log
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+            $signature = "$($item.Length):$($item.LastWriteTimeUtc.Ticks)"
+            if ($signature -ne $script:logSignature) {
+                $stream = [IO.File]::Open($s.Log,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
+                try {
+                    [void]$stream.Seek([Math]::Max(0,$stream.Length-12000),[IO.SeekOrigin]::Begin)
+                    $buffer = New-Object byte[] 12000
+                    $n = $stream.Read($buffer,0,$buffer.Length)
+                    $log.Text = [Text.Encoding]::UTF8.GetString($buffer,0,$n)
+                    $log.SelectionStart = $log.TextLength
+                    $log.ScrollToCaret()
+                    $script:logSignature = $signature
+                } finally { $stream.Dispose() }
+            }
+        } catch { }
+    }
+}
+$timer = New-Object Windows.Forms.Timer
+$timer.Interval = 200
+$timer.Add_Tick({
+    Refresh-Session
+    if ($null -eq $script:active) { return }
     $a = $script:active
     if (-not $a.Process.HasExited) {
         if ($a.Clock.Elapsed.TotalSeconds -gt 320) {
@@ -342,179 +481,14 @@ $form.Add_FormClosing({
 })
 try {
     if ($smoke) {
-        if ($tabs.TabPages.Count -ne 5 -or $script:buttons.Count -ne 14) { throw 'Desktop control inventory mismatch' }
+        if ($tabs.TabPages.Count -ne 5 -or $script:buttons.Count -ne 16) { throw 'Desktop control inventory mismatch' }
+        if ($loginButton.Enabled -or $closeClient.Enabled -or -not $passwordBox.UseSystemPasswordChar) { throw 'Desktop client controls unsafe at startup' }
         if (-not $log.ReadOnly -or $null -ne $script:active) { throw 'Unexpected desktop startup state' }
         if ((Quote-Arg '') -ne '""' -or (Quote-Arg 'a b') -ne '"a b"' -or (Quote-Arg 'C:\a\') -ne '"C:\a\\"') { throw 'Desktop argv encoding mismatch' }
         [Console]::WriteLine('PASS: Windows desktop renderer controls and argv policy')
     } else {
         # Load remembered paths once; the timer stops completely while idle.
         $form.Add_Shown({ Queue-Run @((Job 'Read client preference' @('prefs-read',$root,'client') 'client'),(Job 'Read portrait preference' @('prefs-read',$root,'portrait') 'portrait')) })
-        [void]$form.ShowDialog()
-    }
-} finally {
-    $timer.Stop()
-    $timer.Dispose()
-    $form.Dispose()
-}
-) {
-            $script:serverPid = [uint32]$Matches[1]
-            if (-not $script:stopping) { $status.Text = "Server PID $script:serverPid - waiting for owned listener and game greeting." }
-        } elseif ($line -match '^EXIT server (-?[0-9]+)
-    $a = $script:active
-    if (-not $a.Process.HasExited) {
-        if ($a.Clock.Elapsed.TotalSeconds -gt 320) {
-            try { $a.Process.Kill() } catch {}
-        }
-        return
-    }
-    if (-not $a.Out.IsCompleted -or -not $a.Err.IsCompleted) { return }
-    $code = $a.Process.ExitCode
-    try {
-        $out = $a.Out.GetAwaiter().GetResult()
-        $err = $a.Err.GetAwaiter().GetResult()
-        if ($code -eq 0 -and $script:current.Kind -eq 'client') {
-            $clientPath.Text = ($out | ConvertFrom-Json).client_folder
-        } elseif ($code -eq 0 -and $script:current.Kind -eq 'portrait') {
-            $value = $out | ConvertFrom-Json
-            $portraitPath.Text = $value.folder
-            $portraitEnabled.Checked = $value.enabled
-        } elseif ($out) { Add-Log $out }
-        if ($err) { Add-Log $err }
-    } catch { $code = 1; Add-Log $_.Exception.Message }
-    $a.Process.Dispose()
-    $script:active = $null
-    if ($code -ne 0) {
-        $script:queue.Clear()
-        Set-Busy $false
-        $status.Text = "Native command refused (exit $code); subsequent checks were not run."
-    } else {
-        try { Start-Next } catch { $script:queue.Clear(); Set-Busy $false; $status.Text = 'Operation failed.'; Add-Log $_.Exception.Message }
-    }
-})
-$form.Add_FormClosing({
-    param($sender,$eventArgs)
-    if ($null -ne $script:active) {
-        $eventArgs.Cancel = $true
-        $status.Text = 'A native operation is active. Close after it completes.'
-    }
-})
-try {
-    if ($smoke) {
-        if ($tabs.TabPages.Count -ne 5 -or $script:buttons.Count -ne 12) { throw 'Desktop control inventory mismatch' }
-        if (-not $log.ReadOnly -or $null -ne $script:active) { throw 'Unexpected desktop startup state' }
-        if ((Quote-Arg '') -ne '""' -or (Quote-Arg 'a b') -ne '"a b"' -or (Quote-Arg 'C:\a\') -ne '"C:\a\\"') { throw 'Desktop argv encoding mismatch' }
-        [Console]::WriteLine('PASS: Windows desktop renderer controls and argv policy')
-    } else {
-        $timer.Start()
-        [void]$form.ShowDialog()
-    }
-} finally {
-    $timer.Stop()
-    $timer.Dispose()
-    $form.Dispose()
-}
-) {
-            $s.ExitSeen = $true
-            $script:ready = $false
-            $script:serverPid = 0
-            Add-Log "Server exit code: $($Matches[1])"
-            if ($Matches[1] -ne '0') { $script:recovery = $true }
-        } elseif ($line -match '^ERROR server ') {
-            $status.Text = 'Cooperative stop error; supervisor will retry. Do not force-close.'
-        } elseif ($line -match '^STOP server ') {
-            $status.Text = 'Server saving and stopping...'
-        }
-        $s.Line = $s.Process.StandardOutput.ReadLineAsync()
-    }
-    if ($s.Process.HasExited -and $null -eq $s.Line -and $s.Err.IsCompleted) {
-        $errorText = $s.Err.GetAwaiter().GetResult()
-        if ($errorText) { Add-Log $errorText }
-        if ($script:serverPid -ne 0 -and -not $s.ExitSeen) { $script:recovery = $true }
-        $code = $s.Process.ExitCode
-        $s.Process.Dispose()
-        $script:session = $null
-        $script:serverPid = 0
-        $script:ready = $false
-        Set-Busy ($null -ne $script:active)
-        $status.Text = if ($script:recovery) { 'Recovery required - server exit was not clean. Inspect logs before using Launch.cmd.' } elseif ($code -ne 0) { 'Native startup refused. Inspect output.' } else { 'Server stopped.' }
-        return
-    }
-    if (-not $script:stopping -and -not $script:ready -and $script:serverPid -ne 0 -and $null -eq $script:active -and [DateTime]::UtcNow -ge $script:nextProbe) {
-        $script:nextProbe = [DateTime]::UtcNow.AddSeconds(5)
-        Queue-Run @((Job 'Checking server readiness' @('server-ready',$root,$script:serverPid.ToString(),'0') 'ready'))
-    }
-    # Metadata-only check; do not reload an unchanged log or poll idle disk.
-    if ([IO.File]::Exists($s.Log)) {
-        try {
-            $item = Get-Item -LiteralPath $s.Log
-            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
-            $signature = "$($item.Length):$($item.LastWriteTimeUtc.Ticks)"
-            if ($signature -ne $script:logSignature) {
-                $stream = [IO.File]::Open($s.Log,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
-                try {
-                    [void]$stream.Seek([Math]::Max(0,$stream.Length-12000),[IO.SeekOrigin]::Begin)
-                    $buffer = New-Object byte[] 12000
-                    $n = $stream.Read($buffer,0,$buffer.Length)
-                    $log.Text = [Text.Encoding]::UTF8.GetString($buffer,0,$n)
-                    $log.SelectionStart = $log.TextLength
-                    $log.ScrollToCaret()
-                    $script:logSignature = $signature
-                } finally { $stream.Dispose() }
-            }
-        } catch { }
-    }
-}
-$timer = New-Object Windows.Forms.Timer
-$timer.Interval = 200
-$timer.Add_Tick({
-    Refresh-Session
-    if ($null -eq $script:active) { return }
-    $a = $script:active
-    if (-not $a.Process.HasExited) {
-        if ($a.Clock.Elapsed.TotalSeconds -gt 320) {
-            try { $a.Process.Kill() } catch {}
-        }
-        return
-    }
-    if (-not $a.Out.IsCompleted -or -not $a.Err.IsCompleted) { return }
-    $code = $a.Process.ExitCode
-    try {
-        $out = $a.Out.GetAwaiter().GetResult()
-        $err = $a.Err.GetAwaiter().GetResult()
-        if ($code -eq 0 -and $script:current.Kind -eq 'client') {
-            $clientPath.Text = ($out | ConvertFrom-Json).client_folder
-        } elseif ($code -eq 0 -and $script:current.Kind -eq 'portrait') {
-            $value = $out | ConvertFrom-Json
-            $portraitPath.Text = $value.folder
-            $portraitEnabled.Checked = $value.enabled
-        } elseif ($out) { Add-Log $out }
-        if ($err) { Add-Log $err }
-    } catch { $code = 1; Add-Log $_.Exception.Message }
-    $a.Process.Dispose()
-    $script:active = $null
-    if ($code -ne 0) {
-        $script:queue.Clear()
-        Set-Busy $false
-        $status.Text = "Native command refused (exit $code); subsequent checks were not run."
-    } else {
-        try { Start-Next } catch { $script:queue.Clear(); Set-Busy $false; $status.Text = 'Operation failed.'; Add-Log $_.Exception.Message }
-    }
-})
-$form.Add_FormClosing({
-    param($sender,$eventArgs)
-    if ($null -ne $script:active) {
-        $eventArgs.Cancel = $true
-        $status.Text = 'A native operation is active. Close after it completes.'
-    }
-})
-try {
-    if ($smoke) {
-        if ($tabs.TabPages.Count -ne 5 -or $script:buttons.Count -ne 12) { throw 'Desktop control inventory mismatch' }
-        if (-not $log.ReadOnly -or $null -ne $script:active) { throw 'Unexpected desktop startup state' }
-        if ((Quote-Arg '') -ne '""' -or (Quote-Arg 'a b') -ne '"a b"' -or (Quote-Arg 'C:\a\') -ne '"C:\a\\"') { throw 'Desktop argv encoding mismatch' }
-        [Console]::WriteLine('PASS: Windows desktop renderer controls and argv policy')
-    } else {
-        $timer.Start()
         [void]$form.ShowDialog()
     }
 } finally {

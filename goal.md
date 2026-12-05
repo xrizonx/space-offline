@@ -450,3 +450,9 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 - [x] Source: load remembered folders on first show, disable incompatible controls during a session, show bounded server log only on metadata change, stop UI timer while idle, 500 ms active session polling and five-second readiness backoff. No extra crates or Python in these desktop actions.
 - [x] Source: invalid identifier path/refusal unit and executable fixture; existing synthetic session lifecycle tests retained. Build 65 still in progress at development start; new cumulative qualification pending. No real server/client run performed by the new GUI.
 - [ ] Client login, developer/production admin, bots, portrait runtime, native patch write/restore and extraction parity remain outstanding. Measure CPU/RAM/SSD before declaring performance targets met.
+
+### L7.3 desktop repair and client launch
+
+- [x] Build 66 failed at the new PowerShell desktop smoke: duplicated event-handler fragments broke regex literals and parsing. Rust build and other listed native executable fixtures passed. Reconstructed a single handler and added Windows PowerShell parser/control construction before expensive compilation, plus duplicate handler guard.
+- [x] Source: desktop client login and owned-client close controls, masked password cleared after use, private bounded session frame, no credential logging or preference persistence. Rust session verifies selected directory, pinned files/resources/preferences/cache and listener ownership before desktop client spawn. Legacy session behavior retained.
+- [ ] CI qualification pending; no real client or gameplay tested. Production administration/dev/bots/portrait integration, full native patch writer/content extraction, and benchmarks still open.

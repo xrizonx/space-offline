@@ -60,6 +60,20 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+      - name: Validate desktop script and construct controls before compiling
+        shell: powershell
+        run: |
+          $script = Join-Path $PWD 'tools/windows/native_desktop.ps1'
+          if (Test-Path -LiteralPath $script) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($script,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { $errors | ForEach-Object { Write-Host $_.Message }; throw 'Desktop parser validation failed' }
+            $env:SPACE_OFFLINE_DESKTOP_ROOT = $PWD.Path
+            $env:SPACE_OFFLINE_DESKTOP_BINARY = (Join-Path $PSHOME 'powershell.exe')
+            $env:SPACE_OFFLINE_DESKTOP_SMOKE = '1'
+            & $script
+          }
       - name: Verify native private ACL support before compiling
         shell: pwsh
         run: ./tools/windows/ci_acl_preflight.ps1

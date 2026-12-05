@@ -77,6 +77,7 @@ struct Config {
     control: Option<PathBuf>,
     diagnostics: Option<PathBuf>,
     fixture: bool,
+    desktop_client: Option<PathBuf>,
 }
 impl Config {
     fn bot(&self, stop: &Path, log: &Path) -> Result<Owned, String> {
@@ -197,6 +198,15 @@ fn session(config: Config, server: Owned) -> Result<(), String> {
                                 let pid = children[2].as_ref().unwrap().child.id();
                                 super::windows_control::owned_cancellable(26000, pid, || disconnected.load(Ordering::Acquire)).and_then(|_| {
                                     if disconnected.load(Ordering::Acquire) { return Err("Session closing".into()); }
+                                    if let Some(selected) = &config.desktop_client {
+                                        if selected != Path::new(directory) || !super::client_runtime::valid_token(credential) {
+                                            return Err("Invalid selected client or credential".into());
+                                        }
+                                        super::client_settings::verify_launch(&config.root, selected)?;
+                                        if disconnected.load(Ordering::Acquire) { return Err("Session closing".into()); }
+                                        super::windows_control::owned_cancellable(26000,pid,|| disconnected.load(Ordering::Acquire))?;
+                                        if disconnected.load(Ordering::Acquire) { return Err("Session closing".into()); }
+                                    }
                                     config.client(Path::new(directory), credential)
                                 })
                             };
@@ -260,7 +270,7 @@ fn desktop_start(root: &Path, client: &Path, signup: bool, id: &str) -> Result<(
     }
     managed_paths(&root,&stop,&log,false,false)?;
     let args=server_plan(&root,&stop,signup,false,None,None)?;
-    let config=Config { root:root.clone(),dev:false,control:None,diagnostics:None,fixture:false };
+    let config=Config { root:root.clone(),dev:false,control:None,diagnostics:None,fixture:false,desktop_client:Some(client.to_path_buf()) };
     session(config,logged(&root,&args,&stop,&log)?)
 }
 #[cfg(not(windows))]
@@ -279,7 +289,7 @@ pub(super) fn run(args: &[OsString]) -> Option<Result<(), String>> {
                 let diagnostics = optional_path(diagnostics);
                 let args = server_plan(root, stop, flag(signup)?, dev, control, diagnostics)?;
                 let config = Config { root: root.to_path_buf(), dev, control: control.map(Path::to_path_buf),
-                    diagnostics: diagnostics.map(Path::to_path_buf), fixture: false };
+                    diagnostics: diagnostics.map(Path::to_path_buf), fixture: false, desktop_client:None };
                 session(config, logged(root, &args, stop, log)?)
             }
             [cmd,root,client,signup,id] if cmd=="desktop-session" => {
@@ -288,7 +298,7 @@ pub(super) fn run(args: &[OsString]) -> Option<Result<(), String>> {
             [cmd, root] if cmd == "session-fixture" => {
                 let root = Path::new(root);
                 unlinked(root)?;
-                let config = Config { root: root.to_path_buf(), dev: false, control: None, diagnostics: None, fixture: true };
+                let config = Config { root: root.to_path_buf(), dev: false, control: None, diagnostics: None, fixture: true, desktop_client:None };
                 session(config, fixture_child(root, 2)?)
             }
             _ => Err("Invalid integrated session request".into()),

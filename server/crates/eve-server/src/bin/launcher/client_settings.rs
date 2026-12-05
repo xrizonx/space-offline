@@ -305,12 +305,16 @@ pub(super) fn preparation_verify(root:&Path,client:&Path)->Result<(),String>{
     Ok(())
 }
 
-pub(super) fn launch(root:&Path,client:&Path)->Result<(),String>{
-    // Full file and resource verification must succeed before returning the
-    // launch block. No partial success or JSON is written on refusal.
+pub(super) fn verify_launch(root:&Path,client:&Path)->Result<(),String>{
     super::client_verify::verify(root,client)?;
     verify_prefs(client)?;
     verify_registry(client)?;
+    Ok(())
+}
+
+pub(super) fn launch(root:&Path,client:&Path)->Result<(),String>{
+    // Full file and resource verification must succeed before returning JSON.
+    verify_launch(root,client)?;
     println!("{LAUNCH_BLOCK}");
     Ok(())
 }

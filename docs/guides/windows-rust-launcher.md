@@ -118,3 +118,7 @@ Build 64 succeeded. Launch-Native.cmd opens a separate dark Windows desktop wind
 ## L7.2 desktop server preview
 
 The new desktop window can request a solo production server session after native pinned content/source and local port preflight. Rust owns the process and cooperative shutdown; the GUI never force-kills the server. Readiness is a separate owned-listener/greeting check. The UI loads remembered folders on first show, stops its timer when idle, and reads only a bounded tail when the server log metadata changes. A failed/unconfirmed exit blocks desktop restart. Full live testing is still required. Use the legacy launcher for client login, admin/dev, bots and portraits.
+
+## L7.3 desktop repair and client login
+
+Build 66 failed at desktop parsing, after Rust and earlier native fixtures passed. The duplicate event fragments are removed; CI now parses and constructs the controls before compilation. The desktop adds masked local login and owned-client close via the existing private Rust session pipe. The Rust desktop owner rechecks the pinned selected client, resources, settings and local listener before spawning. The complete legacy launcher remains available; live acceptance and new CI are pending.
