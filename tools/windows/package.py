@@ -167,7 +167,8 @@ def package(report_file, destination, development_preview=False):
                              + ("DEVELOPMENT ONLY: targeted tests and smokes passed; full suite NOT run.\n"
                                 if development_preview else "Full workspace qualification gates passed.\n")
                              + "Complete corresponding source: complete-source.tar.gz\n"
-                             "Run Setup.cmd, then follow docs/guides/windows11.md.\n"
+                             "Run Setup.cmd for preparation; Launch-Native.cmd for the Python-free desktop preview.\n"
+                             "Build-From-Source.cmd is the source build entrypoint; see the guide.\n"
                              "Source revision: " + revision + "\n"
                              "Native build receipt: out/windows-build/validated-build.json\n"
                              "Requires 64-bit Python 3.11+ with tkinter; content dependencies bundled; no client data included.\n"

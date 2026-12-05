@@ -456,3 +456,10 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 - [x] Build 66 failed at the new PowerShell desktop smoke: duplicated event-handler fragments broke regex literals and parsing. Rust build and other listed native executable fixtures passed. Reconstructed a single handler and added Windows PowerShell parser/control construction before expensive compilation, plus duplicate handler guard.
 - [x] Source: desktop client login and owned-client close controls, masked password cleared after use, private bounded session frame, no credential logging or preference persistence. Rust session verifies selected directory, pinned files/resources/preferences/cache and listener ownership before desktop client spawn. Legacy session behavior retained.
 - [ ] CI qualification pending; no real client or gameplay tested. Production administration/dev/bots/portrait integration, full native patch writer/content extraction, and benchmarks still open.
+
+### L7.4 desktop administration and local builds
+
+- [x] Build 67 (47516616681), a797a7c, passed including the repaired desktop smoke.
+- [x] Source: solo, production admin and separate developer world selection; native private ACL-checked control directory, owned bot start/stop and verified loopback dashboard. GUI locks mode during a session. Production worker policy preserved. Server session elapsed and working-set MiB sampled every five seconds only while active. No new dependency.
+- [x] Source: Build-From-Source.cmd and PowerShell entrypoint for pinned MSVC, audited registry staging/reuse, low job count, targeted/preview/qualification modes and optional receipt-gated ZIP. Build-time Python remains necessary for existing qualification and packaging. Desktop runtime actions above do not use Python.
+- [ ] CI and live operator tests pending. Portrait runtime, native patcher mutation/receipts/cache and semantic content extraction remain outstanding; full Python-free setup not yet achieved.

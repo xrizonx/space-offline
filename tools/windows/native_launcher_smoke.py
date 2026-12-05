@@ -743,6 +743,10 @@ def main():
                                     input=b"", capture_output=True, timeout=10)
             if result.returncode == 0 or list(Path(tmp).iterdir()):
                 raise ValueError("Invalid desktop session wrote runtime files")
+            result = subprocess.run([str(binary), "desktop-session", tmp, tmp, "1", "0"*32, "invalid"],
+                                    input=b"", capture_output=True, timeout=10)
+            if result.returncode == 0 or list(Path(tmp).iterdir()):
+                raise ValueError("Invalid desktop mode wrote runtime files")
         desktop = (launcher.ROOT / "tools/windows/native_desktop.ps1").read_text(encoding="utf-8")
         if desktop.count("$timer.Add_Tick(") != 1 or desktop.count("$form.Add_FormClosing(") != 1:
             raise ValueError("Duplicate desktop event handlers")

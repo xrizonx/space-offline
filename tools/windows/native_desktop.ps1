@@ -58,6 +58,11 @@ $script:session = $null
 $script:serverPid = 0
 $script:clientPid = 0
 $script:clientPending = $false
+$script:botPid = 0
+$script:botPending = $false
+$script:mode = 'solo'
+$script:nextStats = [DateTime]::MinValue
+$script:uptime = $null
 $script:ready = $false
 $script:stopping = $false
 $script:recovery = $false
@@ -135,6 +140,11 @@ function Set-Busy([bool]$busy) {
     $logPath.ReadOnly = -not $idle
     $portraitEnabled.Enabled = $idle
     $signup.Enabled = $idle
+    $modeBox.Enabled = $idle
+    $adminReady = $null -ne $script:session -and $script:mode -ne 'solo' -and $script:ready -and -not $script:stopping -and -not $busy
+    $botStart.Enabled = $adminReady -and $script:botPid -eq 0 -and -not $script:botPending
+    $botStop.Enabled = $adminReady -and $script:botPid -ne 0 -and -not $script:botPending
+    $dashboard.Enabled = $adminReady
     $startServer.Enabled = $idle
     $stopServer.Enabled = $null -ne $script:session -and -not $script:stopping
     $canPlay = $null -ne $script:session -and $script:ready -and -not $script:stopping -and -not $script:clientPending -and $script:clientPid -eq 0 -and -not $busy
@@ -211,6 +221,17 @@ $signup.Text = 'Allow new local accounts'
 $signup.Checked = $true
 $signup.AutoSize = $true
 $play.Controls.Add($signup)
+New-Label $play 'Session mode (developer world has separate saves)'
+$modeBox = New-Object Windows.Forms.ComboBox
+$modeBox.DropDownStyle = 'DropDownList'
+$modeBox.Width = 420
+[void]$modeBox.Items.AddRange([object[]]@('Solo production','Production administration','Developer world'))
+$modeBox.SelectedIndex = 0
+$play.Controls.Add($modeBox)
+$runtimeStats = New-Object Windows.Forms.Label
+$runtimeStats.AutoSize = $true
+$runtimeStats.Text = 'Server stopped | Bots stopped'
+$play.Controls.Add($runtimeStats)
 New-Button $play 'startServer' 'Start local server (Rust owner)' { Try-UI { Start-Session } }
 $startServer = $script:buttons[$script:buttons.Count-1]
 New-Button $play 'stopServer' 'Save and stop server' { Try-UI { Stop-Session } }
@@ -230,14 +251,24 @@ $loginButton.Enabled = $false
 $closeClient.Enabled = $false
 $accountBox.Enabled = $false
 $passwordBox.Enabled = $false
-New-Label $play 'Solo production world only. Developer world and bot controls remain in Launch.cmd.'
+New-Label $play 'Production and developer modes are isolated. Open Bots & admin for controls.'
 $setup = New-Page 'Client setup'
 New-Label $setup 'Read-only Plan and Verify use the existing pinned Rust gates.'
 New-Button $setup 'planClient' 'Plan client preparation' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Inspect pinned file states' @('client-maintenance-plan',$root,$c)),(Job 'Inspect client settings' @('client-settings-plan',$root,$c))) } }
 New-Button $setup 'verifyClient' 'Verify prepared client' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Verify client and settings' @('client-launch-verify',$root,$c)),(Job 'Verify content provenance' @('bundle-verify-client',$root,$c))) } }
 New-Label $setup 'Prepare / repair, Restore and semantic extraction recovery still use the established setup tools.'
 $bots = New-Page 'Bots & admin'
-New-Label $bots 'Bot control and dashboard require an owned verified server session. Use Launch.cmd until integration.'
+New-Label $bots 'Select Production administration or Developer world before starting. Production workers use closed, bounded mode.'
+New-Button $bots 'startBots' 'Start owned bot worker' { Try-UI { Start-Bots } }
+$botStart = $script:buttons[$script:buttons.Count-1]
+New-Button $bots 'stopBots' 'Save and stop bot worker' { Try-UI { Stop-Bots } }
+$botStop = $script:buttons[$script:buttons.Count-1]
+New-Button $bots 'dashboard' 'Open verified local dashboard' { Try-UI { Open-Dashboard } }
+$dashboard = $script:buttons[$script:buttons.Count-1]
+$botStart.Enabled = $false
+$botStop.Enabled = $false
+$dashboard.Enabled = $false
+New-Label $bots 'Bot roles, counts and other available actions are managed by the server dashboard. Developer actions remain unavailable in production.'
 $portraits = New-Page 'Portraits'
 New-Label $portraits 'Remember an existing local portrait library (no images are copied).'
 $portraitPath = New-PathBox $portraits 'portraitPath'
@@ -277,7 +308,8 @@ function Start-Session {
     $info.RedirectStandardError = $true
     $info.StandardOutputEncoding = New-Object Text.UTF8Encoding($false)
     $info.StandardErrorEncoding = New-Object Text.UTF8Encoding($false)
-    $argv = @('desktop-session',$root,$client,([int]$signup.Checked).ToString(),$id)
+    $mode = @('solo','admin','dev')[$modeBox.SelectedIndex]
+    $argv = @('desktop-session',$root,$client,([int]$signup.Checked).ToString(),$id,$mode)
     $info.Arguments = (($argv | ForEach-Object { Quote-Arg ([string]$_) }) -join ' ')
     $proc = New-Object Diagnostics.Process
     $proc.StartInfo = $info
@@ -290,6 +322,12 @@ function Start-Session {
     $script:nextProbe = [DateTime]::MinValue
     $script:clientPid = 0
     $script:clientPending = $false
+    $script:botPid = 0
+    $script:botPending = $false
+    $script:mode = $mode
+    $script:nextStats = [DateTime]::MinValue
+    $script:uptime = [Diagnostics.Stopwatch]::StartNew()
+    $runtimeStats.Text = 'Checking startup prerequisites...'
     $status.Text = 'Checking pinned client provenance and content before startup...'
     Set-Busy $true
     $timer.Start()
@@ -335,6 +373,32 @@ function Close-Client {
         Set-Busy $false
     } catch { Stop-Session }
 }
+function Start-Bots {
+    if (-not $botStart.Enabled) { return }
+    $id = [Guid]::NewGuid().ToString('N')
+    $worldDir = if ($script:mode -eq 'dev') { 'var/windows/dev' } else { 'var/windows' }
+    $marker = Join-Path $root "$worldDir/bots-$id.stop"
+    $botLog = Join-Path $root "logs/windows/bots-$id.log"
+    try {
+        Send-SessionFrame @('start-bot',$marker,$botLog)
+        $script:botPending = $true
+        $status.Text = 'Starting owned bot worker...'
+        Set-Busy $false
+    } catch { Stop-Session }
+}
+function Stop-Bots {
+    if (-not $botStop.Enabled) { return }
+    try {
+        Send-SessionFrame @('stop-bot')
+        $script:botPending = $true
+        $status.Text = 'Waiting for cooperative bot shutdown...'
+        Set-Busy $false
+    } catch { Stop-Session }
+}
+function Open-Dashboard {
+    if (-not $dashboard.Enabled) { return }
+    Queue-Run @((Job 'Checking dashboard ownership' @('listeners-owned',$script:serverPid.ToString(),'1') 'dashboard'))
+}
 function Stop-Session {
     if ($null -eq $script:session -or $script:stopping) { return }
     $script:stopping = $true
@@ -374,6 +438,20 @@ function Refresh-Session {
             $script:clientPending = $false
             if (-not $script:stopping) { $status.Text = 'Client operation refused. Check pinned client, local account and listener.' }
             Set-Busy ($null -ne $script:active)
+        } elseif ($line -match '^START bot ([0-9]+)$') {
+            $script:botPid = [uint32]$Matches[1]
+            $script:botPending = $false
+            if (-not $script:stopping) { $status.Text = 'Bot worker running.' }
+            Set-Busy ($null -ne $script:active)
+        } elseif ($line -match '^EXIT bot (-?[0-9]+)$') {
+            $script:botPid = 0
+            $script:botPending = $false
+            if (-not $script:stopping) { $status.Text = "Bot worker exited ($($Matches[1]))." }
+            Set-Busy ($null -ne $script:active)
+        } elseif ($line -match '^FAIL bot ' -or $line -match '^ERROR bot ') {
+            $script:botPending = $false
+            if (-not $script:stopping) { $status.Text = 'Bot operation refused; check dashboard and worker log.' }
+            Set-Busy ($null -ne $script:active)
         } elseif ($line -match '^ERROR server ') {
             $status.Text = 'Cooperative stop error; supervisor will retry. Do not force-close.'
         } elseif ($line -match '^STOP server ') {
@@ -390,7 +468,11 @@ function Refresh-Session {
         $script:session = $null
         $script:clientPid = 0
         $script:clientPending = $false
+        $script:botPid = 0
+        $script:botPending = $false
         $script:serverPid = 0
+        $script:uptime = $null
+        $runtimeStats.Text = 'Server stopped | Bots stopped'
         $script:ready = $false
         Set-Busy ($null -ne $script:active)
         $status.Text = if ($script:recovery) { 'Recovery required - server exit was not clean. Inspect logs before using Launch.cmd.' } elseif ($code -ne 0) { 'Native startup refused. Inspect output.' } else { 'Server stopped.' }
@@ -398,7 +480,20 @@ function Refresh-Session {
     }
     if (-not $script:stopping -and -not $script:ready -and $script:serverPid -ne 0 -and $null -eq $script:active -and [DateTime]::UtcNow -ge $script:nextProbe) {
         $script:nextProbe = [DateTime]::UtcNow.AddSeconds(5)
-        Queue-Run @((Job 'Checking server readiness' @('server-ready',$root,$script:serverPid.ToString(),'0') 'ready'))
+        $adminFlag = if ($script:mode -eq 'solo') { '0' } else { '1' }
+        Queue-Run @((Job 'Checking server readiness' @('server-ready',$root,$script:serverPid.ToString(),$adminFlag) 'ready'))
+    }
+    if ([DateTime]::UtcNow -ge $script:nextStats) {
+        $script:nextStats = [DateTime]::UtcNow.AddSeconds(5)
+        $memory = 'n/a'
+        if ($script:serverPid -ne 0) {
+            try {
+                $proc = [Diagnostics.Process]::GetProcessById([int]$script:serverPid)
+                try { $memory = '{0:N0} MiB' -f ($proc.WorkingSet64 / 1MB) } finally { $proc.Dispose() }
+            } catch { }
+        }
+        $botState = if ($script:botPid -ne 0) { 'running' } else { 'stopped' }
+        $runtimeStats.Text = "Mode: $script:mode | Session elapsed: $($script:uptime.Elapsed.ToString('hh\:mm\:ss')) | Server RAM: $memory | Bots: $botState"
     }
     # Metadata-only check; do not reload an unchanged log or poll idle disk.
     if ([IO.File]::Exists($s.Log)) {
@@ -445,6 +540,11 @@ $timer.Add_Tick({
             } elseif ($null -ne $script:session -and -not $script:stopping) {
                 $status.Text = 'Waiting for local server readiness...'
             }
+        } elseif ($script:current.Kind -eq 'dashboard') {
+            if ($code -eq 0 -and $null -ne $script:session -and $script:ready -and -not $script:stopping -and $script:mode -ne 'solo' -and $script:current.Argv[1] -eq $script:serverPid.ToString()) {
+                Start-Process 'http://127.0.0.1:8090/'
+                $status.Text = 'Verified local dashboard opened.'
+            } else { $status.Text = 'Dashboard ownership not verified.' }
         } elseif ($code -eq 0 -and $script:current.Kind -eq 'client') {
             $clientPath.Text = ($out | ConvertFrom-Json).client_folder
         } elseif ($code -eq 0 -and $script:current.Kind -eq 'portrait') {
@@ -456,7 +556,7 @@ $timer.Add_Tick({
     } catch { $code = 1; Add-Log $_.Exception.Message }
     $a.Process.Dispose()
     $script:active = $null
-    if ($script:current.Kind -eq 'ready') {
+    if ($script:current.Kind -eq 'ready' -or $script:current.Kind -eq 'dashboard') {
         $script:queue.Clear()
         Set-Busy $false
     } elseif ($code -ne 0) {
@@ -481,8 +581,9 @@ $form.Add_FormClosing({
 })
 try {
     if ($smoke) {
-        if ($tabs.TabPages.Count -ne 5 -or $script:buttons.Count -ne 16) { throw 'Desktop control inventory mismatch' }
+        if ($tabs.TabPages.Count -ne 5 -or $script:buttons.Count -ne 19) { throw 'Desktop control inventory mismatch' }
         if ($loginButton.Enabled -or $closeClient.Enabled -or -not $passwordBox.UseSystemPasswordChar) { throw 'Desktop client controls unsafe at startup' }
+        if ($botStart.Enabled -or $botStop.Enabled -or $dashboard.Enabled -or $modeBox.SelectedIndex -ne 0) { throw 'Unsafe initial admin state' }
         if (-not $log.ReadOnly -or $null -ne $script:active) { throw 'Unexpected desktop startup state' }
         if ((Quote-Arg '') -ne '""' -or (Quote-Arg 'a b') -ne '"a b"' -or (Quote-Arg 'C:\a\') -ne '"C:\a\\"') { throw 'Desktop argv encoding mismatch' }
         [Console]::WriteLine('PASS: Windows desktop renderer controls and argv policy')

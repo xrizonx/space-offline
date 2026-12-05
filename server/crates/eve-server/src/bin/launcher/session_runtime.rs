@@ -239,26 +239,47 @@ fn session(config: Config, server: Owned) -> Result<(), String> {
     }
 }
 
-fn desktop_paths(root: &Path, id: &str) -> Result<(PathBuf, PathBuf), String> {
+fn desktop_paths(root: &Path, id: &str, dev: bool) -> Result<(PathBuf, PathBuf), String> {
     if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("Invalid desktop session identifier".into());
     }
-    Ok((super::under(root,"var/windows").join(format!("launcher-{id}.stop")),
+    Ok((super::under(root,if dev {"var/windows/dev"} else {"var/windows"}).join(format!("launcher-{id}.stop")),
         super::under(root,"logs/windows").join(format!("server-{id}.log"))))
 }
 
+fn desktop_mode(mode: &str) -> Result<(bool,bool), String> {
+    match mode {
+        "solo" => Ok((false,false)),
+        "admin" => Ok((false,true)),
+        "dev" => Ok((true,true)),
+        _ => Err("Unknown desktop session mode".into()),
+    }
+}
+
 #[cfg(windows)]
-fn desktop_start(root: &Path, client: &Path, signup: bool, id: &str) -> Result<(), String> {
+fn desktop_control(root: &Path, dev: bool) -> Result<PathBuf,String> {
+    let canonical = std::fs::canonicalize(root).map_err(|e|e.to_string())?;
+    let identity = super::client_verify::sha(canonical.to_string_lossy().to_lowercase().as_bytes());
+    let parent = eve_server::private_acl::control_root().map_err(|e|e.to_string())?;
+    let path = parent.join(format!("SpaceOffline-Control-desktop-{}-{}", if dev {"dev"} else {"prod"}, &identity[..16]));
+    eve_server::private_acl::prepare_dir(&path).map_err(|e|e.to_string())?;
+    Ok(path)
+}
+
+#[cfg(windows)]
+fn desktop_start(root: &Path, client: &Path, signup: bool, id: &str, mode: &str) -> Result<(), String> {
     let root = std::path::absolute(root).map_err(|e|e.to_string())?;
     unlinked(&root)?;
-    let (stop, log) = desktop_paths(&root,id)?;
+    let (dev,admin) = desktop_mode(mode)?;
+    let (stop, log) = desktop_paths(&root,id,dev)?;
     // All verification precedes directory creation and any owned child.
     super::client_runtime::check_client(&root,client)?;
     super::client_verify::verify_manifest(&root,client)?;
     super::client_maintenance::closed_ports()?;
     super::bundle_verify::verify(&root,Some(client),true)?;
     super::client_maintenance::closed_ports()?;
-    for rel in ["var","var/windows","logs","logs/windows"] {
+    for rel in ["var","var/windows","logs","logs/windows","var/windows/dev"] {
+        if rel == "var/windows/dev" && !dev { continue; }
         let path=super::under(&root,rel);
         match std::fs::create_dir(&path) {
             Ok(()) => {},
@@ -268,13 +289,15 @@ fn desktop_start(root: &Path, client: &Path, signup: bool, id: &str) -> Result<(
         unlinked(&path)?;
         if !path.is_dir() {return Err("Desktop runtime directory is not a directory".into());}
     }
-    managed_paths(&root,&stop,&log,false,false)?;
-    let args=server_plan(&root,&stop,signup,false,None,None)?;
-    let config=Config { root:root.clone(),dev:false,control:None,diagnostics:None,fixture:false,desktop_client:Some(client.to_path_buf()) };
+    managed_paths(&root,&stop,&log,dev,false)?;
+    let control = if admin { Some(desktop_control(&root,dev)?) } else { None };
+    super::client_maintenance::closed_ports()?;
+    let args=server_plan(&root,&stop,signup,dev,control.as_deref(),None)?;
+    let config=Config { root:root.clone(),dev,control,diagnostics:None,fixture:false,desktop_client:Some(client.to_path_buf()) };
     session(config,logged(&root,&args,&stop,&log)?)
 }
 #[cfg(not(windows))]
-fn desktop_start(_root: &Path,_client: &Path,_signup:bool,_id:&str)->Result<(),String>{
+fn desktop_start(_root: &Path,_client: &Path,_signup:bool,_id:&str,_mode:&str)->Result<(),String>{
     Err("Windows desktop session required".into())
 }
 
@@ -293,7 +316,10 @@ pub(super) fn run(args: &[OsString]) -> Option<Result<(), String>> {
                 session(config, logged(root, &args, stop, log)?)
             }
             [cmd,root,client,signup,id] if cmd=="desktop-session" => {
-                desktop_start(Path::new(root),Path::new(client),flag(signup)?,id.to_str().ok_or("Invalid desktop session identifier")?)
+                desktop_start(Path::new(root),Path::new(client),flag(signup)?,id.to_str().ok_or("Invalid desktop session identifier")?,"solo")
+            }
+            [cmd,root,client,signup,id,mode] if cmd=="desktop-session" => {
+                desktop_start(Path::new(root),Path::new(client),flag(signup)?,id.to_str().ok_or("Invalid desktop session identifier")?,mode.to_str().ok_or("Invalid mode")?)
             }
             [cmd, root] if cmd == "session-fixture" => {
                 let root = Path::new(root);
@@ -316,10 +342,16 @@ mod tests {
     #[test]
     fn desktop_session_paths_are_bounded_and_separate() {
         let root=Path::new("install");
-        let (stop,log)=desktop_paths(root,"0123456789abcdef0123456789abcdef").unwrap();
+        let (stop,log)=desktop_paths(root,"0123456789abcdef0123456789abcdef",false).unwrap();
         assert_eq!(stop,super::super::under(root,"var/windows/launcher-0123456789abcdef0123456789abcdef.stop"));
         assert_eq!(log,super::super::under(root,"logs/windows/server-0123456789abcdef0123456789abcdef.log"));
-        assert!(desktop_paths(root,"../escape").is_err());
+        assert!(desktop_paths(root,"../escape",false).is_err());
+        assert_eq!(desktop_mode("solo").unwrap(),(false,false));
+        assert_eq!(desktop_mode("admin").unwrap(),(false,true));
+        assert_eq!(desktop_mode("dev").unwrap(),(true,true));
+        assert!(desktop_mode("other").is_err());
+        let (dev_stop,_) = desktop_paths(root,"0123456789abcdef0123456789abcdef",true).unwrap();
+        assert_ne!(stop.parent(),dev_stop.parent());
     }
     #[test]
     fn bounded_commands_and_truncation() {

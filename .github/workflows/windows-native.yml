@@ -73,6 +73,12 @@ jobs:
             $env:SPACE_OFFLINE_DESKTOP_BINARY = (Join-Path $PSHOME 'powershell.exe')
             $env:SPACE_OFFLINE_DESKTOP_SMOKE = '1'
             & $script
+            $buildTokens = $null
+            $buildErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'tools/windows/Build-From-Source.ps1'),[ref]$buildTokens,[ref]$buildErrors)
+            if (Test-Path -LiteralPath 'tools/windows/Build-From-Source.ps1') {
+              if ($buildErrors.Count) { $buildErrors | ForEach-Object { Write-Host $_.Message }; throw 'Source build parser validation failed' }
+            }
           }
       - name: Verify native private ACL support before compiling
         shell: pwsh
