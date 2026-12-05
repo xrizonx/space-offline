@@ -834,16 +834,79 @@ def diagnostics(selected):
     return "\n".join(checks)
 
 
-def main():
+# Shared dark palette for the transitional GUI. The runtime remains independent
+# of widget rendering, so the eventual native view can use the same palette.
+DARK = {
+    "window": "#10151D", "surface": "#19222E", "input": "#111923",
+    "line": "#344457", "text": "#E7EEF7", "muted": "#AAB9CC",
+    "accent": "#69C8EC", "accent_text": "#0D202D", "hover": "#293B4E",
+    "disabled": "#8290A3", "danger": "#F1A7A2",
+}
+
+
+def apply_dark_theme(window, ttk):
+    c = DARK
+    style = ttk.Style(window)
+    style.theme_use("clam")
+    window.configure(background=c["window"])
+    window.option_add("*Font", ("Segoe UI", 10))
+    style.configure(".", background=c["window"], foreground=c["text"],
+                    fieldbackground=c["input"], bordercolor=c["line"],
+                    lightcolor=c["line"], darkcolor=c["line"],
+                    troughcolor=c["input"], selectbackground=c["hover"],
+                    selectforeground=c["text"], font=("Segoe UI", 10))
+    style.configure("TFrame", background=c["window"])
+    style.configure("Panel.TFrame", background=c["surface"])
+    style.configure("TLabel", background=c["window"], foreground=c["text"])
+    style.configure("Muted.TLabel", foreground=c["muted"])
+    style.configure("Hero.TLabel", font=("Segoe UI", 23, "bold"))
+    style.configure("Section.TLabel", font=("Segoe UI", 13, "bold"))
+    style.configure("Status.TLabel", background=c["surface"], padding=(12, 7),
+                    font=("Segoe UI", 10, "bold"))
+    style.configure("TButton", padding=(12, 7), background=c["surface"],
+                    foreground=c["text"], relief="flat", borderwidth=1)
+    style.map("TButton", background=[("disabled", c["window"]), ("pressed", c["hover"]), ("active", c["hover"])],
+              foreground=[("disabled", c["disabled"])])
+    style.configure("Primary.TButton", background=c["accent"], foreground=c["accent_text"],
+                    font=("Segoe UI", 10, "bold"))
+    style.map("Primary.TButton", background=[("disabled", c["surface"]), ("active", "#A2E0F5")],
+              foreground=[("disabled", c["disabled"])])
+    style.configure("Stop.TButton", foreground=c["danger"])
+    style.configure("TCheckbutton", background=c["window"], foreground=c["text"],
+                    padding=(1, 4), indicatorcolor=c["input"])
+    style.map("TCheckbutton", background=[("active", c["window"])],
+              foreground=[("disabled", c["disabled"])],
+              indicatorcolor=[("selected", c["accent"]), ("disabled", c["surface"])])
+    style.configure("TEntry", padding=7, fieldbackground=c["input"], foreground=c["text"],
+                    insertcolor=c["text"])
+    style.map("TEntry", fieldbackground=[("disabled", c["surface"])],
+              foreground=[("disabled", c["disabled"])])
+    style.configure("TNotebook", background=c["window"], borderwidth=0, tabmargins=(0, 0, 0, 0))
+    style.configure("TNotebook.Tab", padding=(16, 9), background=c["surface"], foreground=c["muted"])
+    style.map("TNotebook.Tab", background=[("selected", c["hover"]), ("active", c["hover"])],
+              foreground=[("selected", c["text"])])
+    style.configure("TLabelframe", background=c["window"], bordercolor=c["line"])
+    style.configure("TLabelframe.Label", background=c["window"], foreground=c["accent"])
+    style.configure("Horizontal.TProgressbar", background=c["accent"], troughcolor=c["input"],
+                    bordercolor=c["input"], lightcolor=c["accent"], darkcolor=c["accent"])
+    style.configure("Vertical.TScrollbar", background=c["surface"], troughcolor=c["input"],
+                    arrowcolor=c["muted"])
+    return style
+
+
+def main(*, ui_smoke=False):
     if os.name != "nt":
         sys.exit("This launcher is for Windows 11.")
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
 
     window = tk.Tk()
-    window.title("Space Offline | xrizonx Windows preview (2026-12-04)")
-    window.geometry("1000x900")
-    window.minsize(900, 780)
+    window.title("Space Offline | Windows 11 Launcher")
+    if ui_smoke:
+        window.withdraw()
+    apply_dark_theme(window, ttk)
+    window.geometry("1120x850")
+    window.minsize(960, 720)
     frame = ttk.Frame(window, padding=18)
     frame.pack(fill="both", expand=True)
     frame.columnconfigure(0, weight=1)
@@ -851,7 +914,7 @@ def main():
     # Keep the new trust-control path opt-in until Windows CI and gameplay acceptance.
     native_controls_enabled = tk.BooleanVar(value=False)
     active_native_controls = False
-    path = tk.StringVar(value=selected_preference("client", native_available))
+    path = tk.StringVar(value="" if ui_smoke else selected_preference("client", native_available))
     user = tk.StringVar()
     password = tk.StringVar()
     # Local-only listener: first-time players can create accounts without a restart.
@@ -866,7 +929,7 @@ def main():
     native_portraits_enabled = tk.BooleanVar(value=False)
     native_client_enabled = tk.BooleanVar(value=False)
     active_native_supervisor = False
-    saved_portrait_folder, saved_portrait_enabled = selected_preference("portrait", native_available)
+    saved_portrait_folder, saved_portrait_enabled = ("", False) if ui_smoke else selected_preference("portrait", native_available)
     portrait_path = tk.StringVar(value=saved_portrait_folder)
     portrait_enabled = tk.BooleanVar(value=saved_portrait_enabled)
     portrait_status = tk.StringVar(value="Portraits: not checked; native client image binding is experimental.")
@@ -897,10 +960,25 @@ def main():
     listener_fault = False
     results = queue.Queue()
 
-    ttk.Label(frame, text="Space Offline", font=("Segoe UI", 20, "bold")).grid(sticky="w")
-    ttk.Label(frame, text="Native Windows preview • local play only • 127.0.0.1:26000").grid(sticky="w")
-    ttk.Label(frame, text="Separate offline client directory").grid(sticky="w", pady=(12, 0))
-    paths = ttk.Frame(frame)
+    header = ttk.Frame(frame)
+    header.grid(sticky="ew", pady=(0, 12))
+    header.columnconfigure(0, weight=1)
+    ttk.Label(header, text="SPACE OFFLINE", style="Hero.TLabel").grid(row=0, column=0, sticky="w")
+    ttk.Label(header, text="WINDOWS 11  /  RUST RUNTIME PREVIEW", style="Muted.TLabel").grid(row=1, column=0, sticky="w")
+    ttk.Label(header, text="LOCAL PLAY  •  127.0.0.1:26000", style="Status.TLabel").grid(row=0, column=1, sticky="e")
+    ttk.Label(frame, textvariable=state_text, style="Status.TLabel").grid(sticky="ew", pady=(0, 6))
+    notebook = ttk.Notebook(frame)
+    notebook.grid(sticky="ew", pady=(0, 10))
+    pages = {}
+    for title in ("Play & server", "Client setup", "Bots & admin", "Portraits", "Runtime & diagnostics"):
+        page = ttk.Frame(notebook, padding=(14, 12))
+        page.columnconfigure(0, weight=1)
+        notebook.add(page, text=title)
+        pages[title] = page
+    play_page, setup_page, bots_page, portrait_page, runtime_page = pages.values()
+    ttk.Label(play_page, text="Local session", style="Section.TLabel").grid(sticky="w")
+    ttk.Label(play_page, text="Separate offline client directory").grid(sticky="w", pady=(8, 0))
+    paths = ttk.Frame(play_page)
     paths.grid(sticky="ew")
     paths.columnconfigure(0, weight=1)
     path_entry = ttk.Entry(paths, textvariable=path)
@@ -919,34 +997,38 @@ def main():
             messagebox.showerror("Settings", "Could not save folder preference.")
     remember_button = ttk.Button(paths, text="Remember folder", command=remember)
     remember_button.grid(row=0, column=2, padx=(6, 0))
-    fields = ttk.Frame(frame)
+    fields = ttk.Frame(play_page)
     fields.grid(sticky="ew", pady=8)
     fields.columnconfigure((0, 1), weight=1)
     ttk.Label(fields, text="Local account").grid(row=0, column=0, sticky="w")
     ttk.Label(fields, text="Password (not saved)").grid(row=0, column=1, sticky="w")
     ttk.Entry(fields, textvariable=user).grid(row=1, column=0, sticky="ew", padx=(0, 5))
     ttk.Entry(fields, textvariable=password, show="*").grid(row=1, column=1, sticky="ew")
-    signup_check = ttk.Checkbutton(frame, text="Allow new local accounts (required for first login; local only)", variable=signup)
+    signup_check = ttk.Checkbutton(play_page, text="Allow new local accounts (required for first login; local only)", variable=signup)
     signup_check.grid(sticky="w")
-    admin_check = ttk.Checkbutton(frame, text="Production administration (normal world, no dev cheats)", variable=production_admin)
+    admin_check = ttk.Checkbutton(play_page, text="Production administration (normal world, no dev cheats)", variable=production_admin)
     admin_check.grid(sticky="w")
-    dev_check = ttk.Checkbutton(frame, text="Experimental dev world and dev bot controls (separate save)", variable=dev)
+    dev_check = ttk.Checkbutton(play_page, text="Experimental dev world and dev bot controls (separate save)", variable=dev)
     dev_check.grid(sticky="w")
-    agency_check = ttk.Checkbutton(frame, text="Agency diagnostics (private client logs and protocol captures; may contain sensitive data)", variable=agency_diagnostics)
+    ttk.Label(runtime_page, text="Runtime features", style="Section.TLabel").grid(sticky="w")
+    ttk.Label(runtime_page, text="Experimental Rust options remain opt-in. Legacy fallbacks are retained.", style="Muted.TLabel").grid(sticky="w", pady=(0, 8))
+    agency_check = ttk.Checkbutton(runtime_page, text="Agency diagnostics (private client logs and protocol captures; may contain sensitive data)", variable=agency_diagnostics)
     agency_check.grid(sticky="w")
-    native_check = ttk.Checkbutton(frame, text="Use native Rust launch core (preview; Python GUI retained)", variable=native_core_enabled)
+    native_check = ttk.Checkbutton(runtime_page, text="Use native Rust launch core (preview; Python GUI retained)", variable=native_core_enabled)
     native_check.grid(sticky="w")
-    native_supervisor_check = ttk.Checkbutton(frame, text="Experimental Rust process supervisor (server and bots)", variable=native_supervisor_enabled)
+    native_supervisor_check = ttk.Checkbutton(runtime_page, text="Experimental Rust process supervisor (server and bots)", variable=native_supervisor_enabled)
     native_supervisor_check.grid(sticky="w")
-    native_portraits_check = ttk.Checkbutton(frame, text="Experimental Rust portrait index (read-only, legacy HTTP listener)", variable=native_portraits_enabled)
+    native_portraits_check = ttk.Checkbutton(runtime_page, text="Experimental Rust portrait index (read-only, legacy HTTP listener)", variable=native_portraits_enabled)
     native_portraits_check.grid(sticky="w")
-    native_controls_check = ttk.Checkbutton(frame, text="Experimental Rust settings and Windows verification", variable=native_controls_enabled)
+    native_controls_check = ttk.Checkbutton(runtime_page, text="Experimental Rust settings and Windows verification", variable=native_controls_enabled)
     native_controls_check.grid(sticky="w")
-    native_client_check = ttk.Checkbutton(frame, text="Experimental Rust client supervisor (pinned offline client)", variable=native_client_enabled)
+    native_client_check = ttk.Checkbutton(runtime_page, text="Experimental Rust client supervisor (pinned offline client)", variable=native_client_enabled)
     native_client_check.grid(sticky="w")
     # CarbonIO is the network layer; do not disable it or invent a cosmetic flag.
-    ttk.Checkbutton(frame, text="Hide Carbon.io overlay (awaiting verified client setting)", state="disabled").grid(sticky="w")
-    portrait_panel = ttk.LabelFrame(frame, text="Agent and player portraits (local library)", padding=8)
+    carbon_check = ttk.Checkbutton(runtime_page, text="Hide Carbon.io overlay (awaiting verified client setting)", state="disabled")
+    carbon_check.grid(sticky="w")
+    ttk.Label(portrait_page, text="Local image library", style="Section.TLabel").grid(sticky="w")
+    portrait_panel = ttk.LabelFrame(portrait_page, text="Agent and player portraits", padding=12)
     portrait_panel.grid(sticky="ew", pady=(6, 0))
     portrait_panel.columnconfigure(0, weight=1)
     portrait_check = ttk.Checkbutton(portrait_panel, text="Start portrait service with game server (127.0.0.1:8091)", variable=portrait_enabled)
@@ -969,10 +1051,10 @@ def main():
     portrait_remember = ttk.Button(portrait_panel, text="Remember", command=remember_portraits)
     portrait_remember.grid(row=1, column=2, padx=(6, 0))
     ttk.Label(portrait_panel, textvariable=portrait_status, wraplength=850).grid(row=2, column=0, columnspan=4, sticky="w", pady=(4, 0))
-    ttk.Label(frame, text="LAN/WAN adapters may remain connected. Only the local game listener is checked. "
-                         "This is not a network jail; use separate client files and local-only credentials.",
-              wraplength=650).grid(sticky="w", pady=(6, 0))
-    buttons = ttk.Frame(frame)
+    ttk.Label(play_page, text="Use separate client files and local-only credentials. Network adapters may remain connected; "
+                         "the local listener check is not a network jail.",
+              wraplength=850, style="Muted.TLabel").grid(sticky="w", pady=(6, 0))
+    buttons = ttk.Frame(play_page)
     buttons.grid(sticky="ew", pady=12)
 
     def work(fn, done):
@@ -1292,29 +1374,39 @@ def main():
         work(lambda: diagnostics(selected), done)
 
     wizard_button = ttk.Button(buttons, text="Setup & start server", command=lambda: guided_setup("prepare", True))
-    prepare_button = ttk.Button(buttons, text="Prepare / repair client", command=guided_setup)
     start_button = ttk.Button(buttons, text="Start server", command=start)
-    stop_button = ttk.Button(buttons, text="Stop server", command=stop)
-    play_button = ttk.Button(buttons, text="Play client", command=play)
-    for widget in (wizard_button, prepare_button, start_button, stop_button, play_button):
+    stop_button = ttk.Button(buttons, text="Stop server", command=stop, style="Stop.TButton")
+    play_button = ttk.Button(buttons, text="Play client", command=play, style="Primary.TButton")
+    for widget in (play_button, start_button, wizard_button, stop_button):
         widget.pack(side="left", padx=(0, 8))
-    extras = ttk.Frame(frame)
+    ttk.Label(bots_page, text="Bot workers & local administration", style="Section.TLabel").grid(sticky="w")
+    ttk.Label(bots_page, text="Start a world with production administration or developer mode enabled to unlock these controls.",
+              style="Muted.TLabel", wraplength=850).grid(sticky="w", pady=(4, 12))
+    extras = ttk.Frame(bots_page)
     extras.grid(sticky="ew", pady=(0, 10))
     bots_start_button = ttk.Button(extras, text="Start bots", command=start_bots)
     bots_stop_button = ttk.Button(extras, text="Stop bots", command=stop_bots)
     admin_button = ttk.Button(extras, text="Dashboard", command=open_dashboard)
     control_button = ttk.Button(extras, text="Control folder", command=open_control)
-    diag_button = ttk.Button(extras, text="Diagnostics", command=run_diagnostics)
-    for widget in (bots_start_button, bots_stop_button, admin_button, control_button, diag_button):
+    for widget in (bots_start_button, bots_stop_button, admin_button, control_button):
         widget.pack(side="left", padx=(0, 6))
-    maintenance = ttk.Frame(frame)
+    ttk.Label(setup_page, text="Client preparation & local content", style="Section.TLabel").grid(sticky="w")
+    ttk.Label(setup_page, textvariable=path, style="Muted.TLabel", wraplength=850).grid(sticky="w", pady=(4, 8))
+    ttk.Label(setup_page, text="Select or change the offline client folder on Play & server. All existing setup and backup confirmations still apply.",
+              wraplength=850, style="Muted.TLabel").grid(sticky="w", pady=(0, 12))
+    maintenance = ttk.Frame(setup_page)
     maintenance.grid(sticky="ew", pady=(0, 8))
+    prepare_button = ttk.Button(maintenance, text="Prepare / repair client", command=guided_setup, style="Primary.TButton")
     plan_button = ttk.Button(maintenance, text="Plan client", command=lambda: guided_setup("plan"))
     verify_button = ttk.Button(maintenance, text="Verify client", command=lambda: guided_setup("verify"))
     restore_button = ttk.Button(maintenance, text="Restore client", command=lambda: guided_setup("restore"))
     content_button = ttk.Button(maintenance, text="Rebuild content only", command=prepare_content)
-    for widget in (plan_button, verify_button, restore_button, content_button):
+    for widget in (prepare_button, plan_button, verify_button, restore_button, content_button):
         widget.pack(side="left", padx=(0, 6))
+    diagnostics_bar = ttk.Frame(runtime_page)
+    diagnostics_bar.grid(sticky="ew", pady=(8, 0))
+    diag_button = ttk.Button(diagnostics_bar, text="Diagnostics", command=run_diagnostics)
+    diag_button.pack(side="left", padx=(0, 6))
     def open_logs():
         try:
             directory = ROOT / "logs/windows"
@@ -1322,7 +1414,8 @@ def main():
             os.startfile(str(directory))
         except OSError as exc:
             messagebox.showerror("Logs", str(exc))
-    ttk.Button(maintenance, text="Open logs", command=open_logs).pack(side="left")
+    open_logs_button = ttk.Button(diagnostics_bar, text="Open logs", command=open_logs)
+    open_logs_button.pack(side="left")
     def open_diagnostic_folder():
         if diagnostic_dir is None:
             return
@@ -1331,7 +1424,7 @@ def main():
             os.startfile(str(diagnostic_dir))
         except (OSError, ValueError):
             messagebox.showerror("Agency diagnostics", "Private diagnostics folder unavailable.")
-    agency_folder_button = ttk.Button(maintenance, text="Agency logs", command=open_diagnostic_folder)
+    agency_folder_button = ttk.Button(diagnostics_bar, text="Agency logs", command=open_diagnostic_folder)
     agency_folder_button.pack(side="left", padx=(6, 0))
     log_switch = ttk.Frame(frame)
     log_switch.grid(sticky="w")
@@ -1340,17 +1433,23 @@ def main():
         target = server_log if which == "server" else bot_log
         if target is not None:
             live_log = target
-    ttk.Button(log_switch, text="Server log", command=lambda: show_log("server")).pack(side="left", padx=(0, 6))
-    ttk.Button(log_switch, text="Bot worker log", command=lambda: show_log("bots")).pack(side="left")
-    ttk.Label(frame, textvariable=state_text, font=("Segoe UI", 10, "bold")).grid(sticky="ew")
-    ttk.Label(frame, textvariable=status, wraplength=820).grid(sticky="ew")
+    ttk.Label(log_switch, text="SESSION LOG", style="Section.TLabel").pack(side="left", padx=(0, 12))
+    server_log_button = ttk.Button(log_switch, text="Server log", command=lambda: show_log("server"))
+    server_log_button.pack(side="left", padx=(0, 6))
+    bot_log_button = ttk.Button(log_switch, text="Bot worker log", command=lambda: show_log("bots"))
+    bot_log_button.pack(side="left")
+    ttk.Label(frame, textvariable=status, wraplength=850, style="Muted.TLabel").grid(sticky="ew", pady=(4, 0))
     log_frame = ttk.Frame(frame)
     log_frame.grid(sticky="nsew", pady=(8, 0))
     frame.rowconfigure(log_frame.grid_info()["row"], weight=1)
     log_frame.columnconfigure(0, weight=1)
     log_frame.rowconfigure(0, weight=1)
-    log_view = tk.Text(log_frame, height=10, wrap="word", state="disabled",
-                       font=("Consolas", 9))
+    log_view = tk.Text(log_frame, height=8, wrap="word", state="disabled",
+                       font=("Consolas", 10), background=DARK["input"],
+                       foreground=DARK["text"], insertbackground=DARK["text"],
+                       selectbackground=DARK["hover"], selectforeground=DARK["text"],
+                       relief="flat", padx=10, pady=8, highlightthickness=1,
+                       highlightbackground=DARK["line"], highlightcolor=DARK["accent"])
     log_view.grid(row=0, column=0, sticky="nsew")
     scrollbar = ttk.Scrollbar(log_frame, command=log_view.yview)
     scrollbar.grid(row=0, column=1, sticky="ns")
@@ -1534,8 +1633,43 @@ def main():
             window.destroy()
     window.protocol("WM_DELETE_WINDOW", close)
     refresh()
+    if ui_smoke:
+        # Build the real GUI, never invoke a command or open a game listener.
+        # Select every page and check all pre-existing action controls and the
+        # initial disabled state of operations that require an owned process.
+        required = {
+            "Play & server": (path_entry, browse_button, remember_button, signup_check, admin_check, dev_check,
+                              wizard_button, start_button, stop_button, play_button),
+            "Client setup": (prepare_button, plan_button, verify_button, restore_button, content_button),
+            "Bots & admin": (bots_start_button, bots_stop_button, admin_button, control_button),
+            "Portraits": (portrait_check, portrait_entry, portrait_browse, portrait_remember,
+                          portrait_scan, portrait_preview, contract_button),
+            "Runtime & diagnostics": (agency_check, native_check, native_supervisor_check, native_portraits_check,
+                                      native_controls_check, native_client_check, carbon_check, diag_button,
+                                      open_logs_button, agency_folder_button),
+        }
+        try:
+            for title, widgets in required.items():
+                page = pages[title]
+                notebook.select(page)
+                window.update_idletasks()
+                for widget in widgets:
+                    if not widget.winfo_exists() or not str(widget).startswith(str(page) + "."):
+                        raise ValueError("Launcher feature missing from page: " + title)
+            for widget in (play_button, stop_button, bots_start_button, bots_stop_button, admin_button,
+                           control_button, portrait_preview, agency_folder_button, carbon_check):
+                if not widget.instate(("disabled",)):
+                    raise ValueError("Unsafe initial GUI action state")
+            if not all(widget.winfo_exists() for widget in (log_view, server_log_button, bot_log_button, progress)):
+                raise ValueError("Persistent log controls missing")
+            print("PASS: dark launcher GUI, five pages, 36 existing controls and safe initial states")
+        finally:
+            window.destroy()
+        return
     window.mainloop()
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] not in ([], ["--ui-smoke"]):
+        raise SystemExit("Usage: launcher.py [--ui-smoke]")
+    main(ui_smoke=sys.argv[1:] == ["--ui-smoke"])

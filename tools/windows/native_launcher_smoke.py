@@ -251,6 +251,9 @@ def main():
     client_runtime_fixture(binary)
     native_http_fixture(binary)
     shutdown_fixture(binary)
+    if sys.platform == "win32":
+        subprocess.run([sys.executable, "-I", str(launcher.ROOT / "tools/windows/launcher.py"), "--ui-smoke"],
+                       cwd=launcher.ROOT, check=True, timeout=30)
     return 0
 
 if __name__ == "__main__":

@@ -122,3 +122,7 @@ The experimental Rust branch now includes an optional **Experimental Rust portra
 Experimental Rust settings and Windows verification now preserves the existing launcher JSON files and reuses the server's private ACL implementation. It checks local listener ownership before readiness and client launch. Native settings/verification are opt-in, and the original GUI remains available. No live acceptance has been performed.
 
 The Rust branch offers an optional **Experimental Rust client supervisor** for the verified pinned offline client. Client preparation remains in the existing tools. It does not change the server/bot cooperative shutdown policy. The native credential frame is not saved. Live parity testing is deferred until the full feature migration.
+
+### Dark launcher interface (Rust development branch)
+
+Launch.cmd now opens a dark tabbed interface: Play & server, Client setup, Bots & admin, Portraits and Runtime & diagnostics. Session status and logs stay visible across all tabs. All existing controls and confirmations are retained. The GUI still uses Tkinter while the Rust runtime migration continues; native GUI toolkit selection and live acceptance remain open.
