@@ -256,7 +256,14 @@ $setup = New-Page 'Client setup'
 New-Label $setup 'Read-only Plan and Verify use the existing pinned Rust gates.'
 New-Button $setup 'planClient' 'Plan client preparation' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Inspect pinned file states' @('client-maintenance-plan',$root,$c)),(Job 'Inspect client settings' @('client-settings-plan',$root,$c))) } }
 New-Button $setup 'verifyClient' 'Verify prepared client' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Verify client and settings' @('client-launch-verify',$root,$c)),(Job 'Verify content provenance' @('bundle-verify-client',$root,$c))) } }
-New-Label $setup 'Prepare / repair, Restore and semantic extraction recovery still use the established setup tools.'
+New-Button $setup 'restoreOriginals' 'Restore original client files (native)' { Try-UI {
+    $c = Selected-Client
+    $message = "Restore verified original files in this separate offline copy? Close ALL game clients and servers first. Original backups are retained. Preferences and registry are NOT restored by this action."
+    if ([Windows.Forms.MessageBox]::Show($message,'Confirm offline copy restore','YesNo','Warning') -eq [Windows.Forms.DialogResult]::Yes) {
+        Queue-Run @((Job 'Inspect original backups' @('client-maintenance-plan',$root,$c)),(Job 'Restore pinned original files' @('client-restore-files',$root,$c,'confirm-closed-and-copy-write') 'restore'))
+    }
+} }
+New-Label $setup 'Native original-file restore is separate from preference and registry restoration. Full Prepare / repair and complete Restore still use Prepare-Client.cmd.'
 $bots = New-Page 'Bots & admin'
 New-Label $bots 'Select Production administration or Developer world before starting. Production workers use closed, bounded mode.'
 New-Button $bots 'startBots' 'Start owned bot worker' { Try-UI { Start-Bots } }
@@ -523,7 +530,7 @@ $timer.Add_Tick({
     if ($null -eq $script:active) { return }
     $a = $script:active
     if (-not $a.Process.HasExited) {
-        if ($a.Clock.Elapsed.TotalSeconds -gt 320) {
+        if ($script:current.Kind -ne 'restore' -and $a.Clock.Elapsed.TotalSeconds -gt 320) {
             try { $a.Process.Kill() } catch {}
         }
         return
@@ -581,7 +588,7 @@ $form.Add_FormClosing({
 })
 try {
     if ($smoke) {
-        if ($tabs.TabPages.Count -ne 5 -or $script:buttons.Count -ne 19) { throw 'Desktop control inventory mismatch' }
+        if ($tabs.TabPages.Count -ne 5 -or $script:buttons.Count -ne 20) { throw 'Desktop control inventory mismatch' }
         if ($loginButton.Enabled -or $closeClient.Enabled -or -not $passwordBox.UseSystemPasswordChar) { throw 'Desktop client controls unsafe at startup' }
         if ($botStart.Enabled -or $botStop.Enabled -or $dashboard.Enabled -or $modeBox.SelectedIndex -ne 0) { throw 'Unsafe initial admin state' }
         if (-not $log.ReadOnly -or $null -ne $script:active) { throw 'Unexpected desktop startup state' }

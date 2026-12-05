@@ -5,12 +5,20 @@ param(
     [ValidateRange(1,16)][int]$Jobs = 2,
     [string]$RegistrySource,
     [switch]$Package,
-    [switch]$CheckOnly
+    [switch]$CheckOnly,
+    [switch]$Setup
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 Push-Location -LiteralPath $root
 try {
+    if ($Setup) {
+        if ($CheckOnly) { throw 'Use Setup-Build.cmd -CheckOnly for read-only checks.' }
+        $setupArgs = @{Install=$true;DownloadContentDependencies=$true}
+        if ($RegistrySource) { $setupArgs.RegistrySource = $RegistrySource }
+        & (Join-Path $PSScriptRoot 'Setup-Build.ps1') @setupArgs
+        $RegistrySource = $null
+    }
     foreach ($tool in @('git','py','rustup','cargo','rustc')) {
         if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "Missing $tool. See docs/guides/windows11.md." }
     }
@@ -33,7 +41,8 @@ try {
     $tokens = $null; $errors = $null
     [void][System.Management.Automation.Language.Parser]::ParseFile($desktop,[ref]$tokens,[ref]$errors)
     if ($errors.Count) { $errors | ForEach-Object { Write-Host $_.Message }; throw 'Desktop syntax check failed.' }
-    if ($CheckOnly) { Write-Host 'PASS: toolchain, registry and desktop parser preflight'; return }
+    & (Join-Path $PSScriptRoot 'Setup-Build.ps1') -CheckOnly
+    if ($CheckOnly) { Write-Host 'PASS: toolchain, registry, dependency and desktop parser preflight'; return }
     if ($Package) {
         $dirty = & git status --porcelain --untracked-files=normal
         if ($LASTEXITCODE -ne 0 -or $dirty) { throw 'Packaging requires a clean Git checkout of the matching revision.' }

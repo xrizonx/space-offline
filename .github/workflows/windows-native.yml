@@ -79,6 +79,10 @@ jobs:
             if (Test-Path -LiteralPath 'tools/windows/Build-From-Source.ps1') {
               if ($buildErrors.Count) { $buildErrors | ForEach-Object { Write-Host $_.Message }; throw 'Source build parser validation failed' }
             }
+            $setupTokens = $null
+            $setupErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'tools/windows/Setup-Build.ps1'),[ref]$setupTokens,[ref]$setupErrors)
+            if ($setupErrors.Count) { $setupErrors | ForEach-Object { Write-Host $_.Message }; throw 'Build setup parser validation failed' }
           }
       - name: Verify native private ACL support before compiling
         shell: pwsh
