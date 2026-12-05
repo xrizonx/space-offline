@@ -257,3 +257,15 @@ preparation still require operator verification. Targeted CI only.
 - [x] Real data: complete setup 0 failures, 10,972 agent rows (10,970 located), 2,892 missions, bound agent dialogue and objective requests served; first local GM login and closed miner login/acquisition/undock confirmed; clean save. No evidence yet of Agency UI's exact exception. `alert.SendClientStackTraceAlert` did arrive at login; raw captures disabled. Add bounded, deduplicated source-frame/class-only client-error summaries (no locals/raw messages) to diagnose next Agency run. Correct missing NPC corp/faction owner and corp ticker lookups from the existing verified NPC catalogue; do not invent agent names.
 - [x] Build #37 failed sanctioned clock test from newly added logging timers; use project's wall clock, preserve test gate. Avoid AwaitVersion state lines for routine local resets; authenticated session summaries and protocol errors retained.
 - [ ] Real Agency retest with [client-error] frames; no claim spinner fixed until verified. Bot shutdown interruption occurred after stop request, not proof of mining failure or crash; test mining/ore sale and restart separately. Population/wormhole unmatched mappings and offline gateway 404s remain content/protocol investigation; no guessed dungeons or blanket HTTP success.
+
+## Offline client gameplay compatibility (Agency R1)
+
+- [x] R1.0 source: opt-in native Windows client `/fileLogDirectory` and server `--capture` in a fresh ACL-verified diagnostic directory, separate from control tokens; disabled by default. No automatic upload, client modification or changes to launch isolation. Synthetic regression cases added; CI and real client evidence pending.
+- [ ] R1.0 verify actual client log creation, capture decoding and Agency traceback on build 3720952; distinguish repository failures from the spinner's causal failure.
+- [ ] R1.1 identify exact pinned client content contracts and implement verified local repository responses; never return arbitrary empty success to content checkpoint requests.
+- [ ] R1.2 restore native Security, Distribution, Mining and Career agent cards and filters; preserve agent mission engine and standing rules. Verify actual rendered results with the pinned client.
+- [ ] R1.3 restore Agency encounters, exploration, resource harvesting and epic arc discovery from local supported content.
+- [ ] R1.4 recover safely from failed asynchronous loading, add focused tests for unsupported features, and preserve data/eligibility semantics.
+- [ ] R1.5 integrate optional build-specific compatibility recipes with verification, rollback, isolated client copy and native CI; no extracted client code or data in Git.
+
+Operator test: tick Agency diagnostics before starting the server, launch the separate pinned client, reproduce the spinner, close client and stop server normally. Open Agency logs. Inspect/redact both client logs and captures before sharing; they can contain sensitive information. Do not upload the directory to a repository. No native Agency fix is claimed by the diagnostic feature alone.

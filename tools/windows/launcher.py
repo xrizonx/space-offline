@@ -138,11 +138,13 @@ def control_directory(root=ROOT, parent=None, dev=True):
     return local / ("SpaceOffline-Control-" + ("dev-" if dev else "prod-") + identity)
 
 
-def prepare_control_directory(root=ROOT, dev=True):
+def prepare_control_directory(root=ROOT, dev=True, *, diagnostic_id=None):
     """Choose only a profile directory accepted by the same server ACL helper.
     No permissions on the profile or existing directories are changed.
     """
     import base64
+    if diagnostic_id is not None and not re.fullmatch(r"[0-9a-f]{32}", diagnostic_id):
+        raise ValueError("Invalid diagnostic session identifier.")
     override = os.environ.get("SPACE_OFFLINE_CONTROL_ROOT")
     roots = [override] if override else [os.environ.get("LOCALAPPDATA"), os.environ.get("USERPROFILE")]
     system = Path(os.environ.get("SystemRoot", ""))
@@ -165,6 +167,13 @@ def prepare_control_directory(root=ROOT, dev=True):
             continue
         seen.add(parent.casefold())
         candidate = control_directory(root, parent, dev)
+        if diagnostic_id is not None:
+            candidate = candidate.with_name("SpaceOffline-Control-diag-" + diagnostic_id)
+            if candidate.exists() or candidate.is_symlink():
+                raise ValueError("Diagnostic session directory already exists.")
+            # The client parses /fileLogDirectory using split('=') in upstream.
+            if "=" in str(candidate):
+                raise ValueError("Diagnostic path contains an unsupported equals sign.")
         env = os.environ.copy()
         env.update(EVE_PRIVATE_ACL_OPERATION="prepare", EVE_PRIVATE_ACL_PATH=str(candidate))
         try:
@@ -183,7 +192,16 @@ def prepare_control_directory(root=ROOT, dev=True):
                      + ". Normal world remains available. Do not change profile ACLs or delete saves.")
 
 
-def server_args(stopfile, signup, dev=False, control=None):
+def prepare_diagnostic_directory():
+    """Opt-in private, fresh directory; never store captures with control tokens."""
+    directory = prepare_control_directory(diagnostic_id=uuid.uuid4().hex)
+    refuse_linked_path(directory)
+    (directory / "capture").mkdir(exist_ok=False)
+    (directory / "client").mkdir(exist_ok=False)
+    return directory
+
+
+def server_args(stopfile, signup, dev=False, control=None, diagnostics=None):
     if dev and control is None:
         raise ValueError("Experimental controls require a private directory and separate dev world.")
     world = DEV_WORLD if dev else WORLD
@@ -199,6 +217,8 @@ def server_args(stopfile, signup, dev=False, control=None):
         args.append("--first-local-admin")
     if control is not None:
         args += ["--bot-control", str(control), "--admin", f"{HOST}:{ADMIN_PORT}"]
+    if diagnostics is not None:
+        args += ["--capture", str(diagnostics / "capture")]
     return args
 
 
@@ -402,10 +422,16 @@ def monitor_local_listener(server_pid):
         return False
 
 
-def client_args(client, block, token):
+def client_args(client, block, token, diagnostics=None):
     # Only fixed manifest flags and the documented local server/login options.
-    return [str(client / "bin64/exefile.exe"), "/server:" + HOST,
+    args = [str(client / "bin64/exefile.exe"), "/server:" + HOST,
             "/ssoToken=" + token, *block["args"]]
+    if diagnostics is not None:
+        logdir = diagnostics / "client"
+        if "=" in str(logdir):
+            raise ValueError("Diagnostic path contains an unsupported equals sign.")
+        args.append("/fileLogDirectory=" + str(logdir))
+    return args
 
 
 def reachable(port=PORT):
@@ -475,7 +501,6 @@ def main():
     frame = ttk.Frame(window, padding=18)
     frame.pack(fill="both", expand=True)
     frame.columnconfigure(0, weight=1)
-    frame.rowconfigure(10, weight=1)
     path = tk.StringVar(value=load_settings())
     user = tk.StringVar()
     password = tk.StringVar()
@@ -484,6 +509,8 @@ def main():
     signup = tk.BooleanVar(value=True)
     dev = tk.BooleanVar(value=False)
     production_admin = tk.BooleanVar(value=False)
+    agency_diagnostics = tk.BooleanVar(value=False)
+    diagnostic_dir = None
     status = tk.StringVar(value="First run: select your offline client, then choose Setup & start server.")
     state_text = tk.StringVar(value="Server: stopped | Client: closed")
     live_log = None
@@ -543,6 +570,8 @@ def main():
     admin_check.grid(sticky="w")
     dev_check = ttk.Checkbutton(frame, text="Experimental dev world and dev bot controls (separate save)", variable=dev)
     dev_check.grid(sticky="w")
+    agency_check = ttk.Checkbutton(frame, text="Agency diagnostics (private client logs and protocol captures; may contain sensitive data)", variable=agency_diagnostics)
+    agency_check.grid(sticky="w")
     ttk.Label(frame, text="LAN/WAN adapters may remain connected. Only the local game listener is checked. "
                          "This is not a network jail; use separate client files and local-only credentials.",
               wraplength=650).grid(sticky="w", pady=(6, 0))
@@ -561,7 +590,8 @@ def main():
 
     def start_done(options):
         nonlocal server, stopfile, ready, started, stopping, next_probe, active_dev, active_signup, control, live_log, server_log, listener_fault
-        requested_dev, requested_signup, selected_control = options
+        nonlocal diagnostic_dir
+        requested_dev, requested_signup, selected_control, selected_diagnostics = options
         ports = (PORT, 5222, 8443, ADMIN_PORT) if selected_control is not None else (PORT, 5222, 8443)
         if any(reachable(port) for port in ports):
             raise ValueError("A required local game, chat, gateway or dashboard port is occupied.")
@@ -572,8 +602,9 @@ def main():
         runid = uuid.uuid4().hex
         stopfile = world.parent / ("launcher-" + runid + ".stop")
         live_log = server_log = logdir / ("server-" + runid + ".log")
+        diagnostic_dir = selected_diagnostics
         with live_log.open("xb") as log:
-            server = subprocess.Popen(server_args(stopfile, requested_signup, requested_dev, selected_control),
+            server = subprocess.Popen(server_args(stopfile, requested_signup, requested_dev, selected_control, diagnostic_dir),
                                       cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
                                       creationflags=subprocess.CREATE_NO_WINDOW)
         active_dev, active_signup, control = requested_dev, requested_signup, selected_control
@@ -613,6 +644,7 @@ def main():
                 "The previous value is backed up. No network settings change.")
         options = (dev.get(), signup.get())
         use_admin = options[0] or production_admin.get()
+        capture_requested = agency_diagnostics.get() and start_after
         live_log = ROOT / "logs/windows" / ("setup-" + uuid.uuid4().hex + ".log")
         selected_log = live_log
         status.set(f"{action.capitalize()} running; progress is shown below.")
@@ -623,16 +655,17 @@ def main():
                 server_preflight(selected, use_admin)
                 if use_admin:
                     control_path = prepare_control_directory(dev=options[0])
-            return result, control_path
+            diag_path = prepare_diagnostic_directory() if capture_requested else None
+            return result, control_path, diag_path
         def finished(result):
-            logpath, control_path = result
+            logpath, control_path, diag_path = result
             if action in ("prepare", "verify"):
                 try:
                     save_settings(selected)
                 except (OSError, ValueError):
                     messagebox.showwarning("Settings", "Setup passed, but the folder preference could not be saved.")
             if start_after:
-                start_done((*options, control_path))
+                start_done((*options, control_path, diag_path))
             else:
                 status.set(f"{action.capitalize()} completed. Log: {logpath.name}")
                 messagebox.showinfo("Client setup", f"{action.capitalize()} completed.\nLog: {logpath}")
@@ -670,9 +703,12 @@ def main():
         options = (dev.get(), signup.get())
         use_admin = options[0] or production_admin.get()
         selected = path.get()
+        capture_requested = agency_diagnostics.get()
         def prepare_server():
             server_preflight(selected, use_admin)
-            return (*options, prepare_control_directory(dev=options[0]) if use_admin else None)
+            control_path = prepare_control_directory(dev=options[0]) if use_admin else None
+            diag_path = prepare_diagnostic_directory() if capture_requested else None
+            return (*options, control_path, diag_path)
         status.set("Verifying content bundle and private server controls if selected...")
         work(prepare_server, start_done)
 
@@ -707,14 +743,14 @@ def main():
             env = os.environ.copy()
             env.update(block["env"])
             try:
-                client = subprocess.Popen(client_args(clientdir, block, token),
+                client = subprocess.Popen(client_args(clientdir, block, token, diagnostic_dir),
                                           cwd=clientdir, env=env)
             except OSError:
                 # Never display a command line containing credentials.
                 raise ValueError("Client could not start.") from None
             password.set("")
             next_listener_check = time.monotonic() + LISTENER_CHECK_INTERVAL
-            status.set("Client started against the local server.")
+            status.set("Client started against the local server." + (" Diagnostics: " + str(diagnostic_dir) if diagnostic_dir is not None else ""))
         server_pid = server.pid
         status.set("Verifying offline client, resources and local server ownership...")
         work(lambda: verified_launch(selected, server_pid), launch_done)
@@ -814,6 +850,16 @@ def main():
         except OSError as exc:
             messagebox.showerror("Logs", str(exc))
     ttk.Button(maintenance, text="Open logs", command=open_logs).pack(side="left")
+    def open_diagnostic_folder():
+        if diagnostic_dir is None:
+            return
+        try:
+            refuse_linked_path(diagnostic_dir)
+            os.startfile(str(diagnostic_dir))
+        except (OSError, ValueError):
+            messagebox.showerror("Agency diagnostics", "Private diagnostics folder unavailable.")
+    agency_folder_button = ttk.Button(maintenance, text="Agency logs", command=open_diagnostic_folder)
+    agency_folder_button.pack(side="left", padx=(6, 0))
     log_switch = ttk.Frame(frame)
     log_switch.grid(sticky="w")
     def show_log(which):
@@ -943,6 +989,8 @@ def main():
         start_button.configure(state="normal" if idle else "disabled")
         diag_button.configure(state="normal" if idle else "disabled")
         signup_check.configure(state="normal" if idle else "disabled")
+        agency_check.configure(state="normal" if idle else "disabled")
+        agency_folder_button.configure(state="normal" if diagnostic_dir is not None else "disabled")
         dev_check.configure(state="normal" if idle else "disabled")
         admin_check.configure(state="normal" if idle and not dev.get() else "disabled")
         controls_ready = control is not None and ready and server is not None and not stopping

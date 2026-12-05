@@ -195,6 +195,31 @@ class LauncherTests(unittest.TestCase):
                          ["/server:127.0.0.1", "/ssoToken=Test Pilot:example123",
                           "/noCrashReportUpload"])
 
+    def test_agency_diagnostics_are_opt_in(self):
+        diag = Path("private diagnostic folder")
+        block = {"args": ["/noCrashReportUpload"]}
+        default = launcher.client_args(Path("client"), block, "Test Pilot:example123")
+        enabled = launcher.client_args(Path("client"), block, "Test Pilot:example123", diag)
+        self.assertEqual(enabled, default + ["/fileLogDirectory=" + str(diag / "client")])
+        self.assertEqual(block, {"args": ["/noCrashReportUpload"]})
+        normal = launcher.server_args(Path("stop"), False)
+        captured = launcher.server_args(Path("stop"), False, diagnostics=diag)
+        self.assertNotIn("--capture", normal)
+        self.assertEqual(captured, normal + ["--capture", str(diag / "capture")])
+        with self.assertRaises(ValueError):
+            launcher.client_args(Path("client"), block, "Test Pilot:example123", Path("bad=path"))
+
+    def test_agency_diagnostics_use_separate_fresh_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            private = Path(tmp)
+            with mock.patch.object(launcher, "prepare_control_directory", return_value=private) as prepare:
+                self.assertEqual(launcher.prepare_diagnostic_directory(), private)
+                self.assertRegex(prepare.call_args.kwargs["diagnostic_id"], r"^[0-9a-f]{32}$")
+                self.assertTrue((private / "capture").is_dir())
+                self.assertTrue((private / "client").is_dir())
+                with self.assertRaises(FileExistsError):
+                    launcher.prepare_diagnostic_directory()
+
     def test_integrated_setup_commands_require_explicit_consent(self):
         with mock.patch.object(launcher, "client_copy", return_value=Path("fixture/tq-offline")):
             for action in ("prepare", "restore"):
