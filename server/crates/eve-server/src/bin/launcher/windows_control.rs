@@ -60,6 +60,59 @@ fn owned_required(pid: u32, admin: bool) -> Result<(), String> {
     owned_set(ports, pid, &|| false)
 }
 
+// Maintenance checks the OS listener table, not a 400ms TCP connect.
+// A delayed loopback refusal is not evidence of a listening server.
+#[cfg(windows)]
+pub(super) fn maintenance_ports()->Result<(),String>{
+    use std::{process::{Command,Stdio},time::Duration};
+    use std::os::windows::process::CommandExt;
+    use eve_server::game_clock::clock::{wall,wall_sleep};
+    let system=std::env::var_os("SystemRoot").map(std::path::PathBuf::from).filter(|p|p.is_absolute()).ok_or("Windows SystemRoot unavailable")?;
+    let shell=system.join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    super::unlinked(&shell)?;
+    const SCRIPT:&str=r#"$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; try {
+      $ports=@(26000,5222,8443,8090)
+      $listeners=@([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | Where-Object {$ports -contains $_.Port})
+      if ($listeners.Count -eq 0) { [Console]::WriteLine('FREE'); exit 0 }
+      foreach ($p in @($listeners | Select-Object -ExpandProperty Port -Unique | Sort-Object)) { [Console]::WriteLine("OCCUPIED $p") }
+      exit 3
+    } catch { exit 4 }"#;
+    let mut child=Command::new(shell).args(["-NoLogo","-NoProfile","-NonInteractive","-Command",SCRIPT])
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(0x0800_0000).spawn().map_err(|_|"Cannot query Windows maintenance ports")?;
+    let deadline=wall()+Duration::from_secs(10);
+    loop {
+        match child.try_wait(){
+            Ok(Some(_))=>break,
+            Ok(None) if wall()<deadline=>wall_sleep(Duration::from_millis(50)),
+            _=>{let _=child.kill();let _=child.wait();return Err("Cannot confirm local maintenance ports are closed: Windows listener query timed out".into());}
+        }
+    }
+    let out=child.wait_with_output().map_err(|_|"Cannot collect Windows maintenance port status")?;
+    let text=std::str::from_utf8(&out.stdout).map_err(|_|"Invalid Windows listener result")?;
+    maintenance_result(out.status.code(),text)
+}
+fn maintenance_result(code:Option<i32>,text:&str)->Result<(),String>{
+    if code==Some(0)&&text.trim()=="FREE"{return Ok(());}
+    if code==Some(3){
+        let ports=text.lines().map(|s|s.strip_prefix("OCCUPIED ").and_then(|s|s.parse::<u16>().ok()).filter(|p|[26000,5222,8443,8090].contains(p))).collect::<Option<Vec<_>>>();
+        if let Some(ports)=ports.filter(|p|!p.is_empty()&&p.len()<=4){
+            return Err(format!("Local server port {} occupied (active Windows listener); save and stop owning server before maintenance. Inspect Get-NetTCPConnection -State Listen for OwningProcess.",ports.iter().map(u16::to_string).collect::<Vec<_>>().join(", ")));
+        }
+    }
+    Err("Cannot confirm local maintenance ports are closed: Windows listener table query failed; inspect Get-NetTCPConnection -State Listen".into())
+}
+#[cfg(not(windows))]
+pub(super) fn maintenance_ports()->Result<(),String>{Err("Windows maintenance port inspection unavailable".into())}
+#[cfg(test)]
+#[test]
+fn maintenance_result_never_accepts_ambiguous_status(){
+    assert!(maintenance_result(Some(0),"FREE\r\n").is_ok());
+    assert!(maintenance_result(Some(3),"OCCUPIED 26000\r\n").unwrap_err().contains("26000 occupied"));
+    assert!(maintenance_result(Some(0),"").is_err());
+    assert!(maintenance_result(Some(4),"FREE").is_err());
+    assert!(maintenance_result(Some(3),"OCCUPIED 1234").is_err());
+}
+
 #[cfg(windows)]
 fn acl(path: &Path) -> Result<(), String> {
     eve_server::private_acl::prepare_dir(path).map_err(|e| e.to_string())
@@ -104,6 +157,7 @@ fn ready(root: &Path, pid: u32, admin: bool) -> Result<(), String> {
 pub(super) fn run(args: &[std::ffi::OsString]) -> Option<Result<(), String>> {
     let result = || -> Result<(), String> {
         match args {
+            [cmd] if cmd == "maintenance-ports" => { maintenance_ports()?; println!("Required maintenance ports have no active listeners"); Ok(()) },
             [cmd, path] if cmd == "prepare-private" => acl(Path::new(path)),
             [cmd, root, pid, admin] if cmd == "server-ready" => {
                 let pid = pid.to_str().and_then(|x| x.parse().ok()).ok_or("Invalid PID")?;
@@ -122,7 +176,7 @@ pub(super) fn run(args: &[std::ffi::OsString]) -> Option<Result<(), String>> {
         }
     };
     match args.first().and_then(|v| v.to_str()) {
-        Some("prepare-private" | "listener-owned" | "listeners-owned" | "server-ready") => Some(result()),
+        Some("prepare-private" | "listener-owned" | "listeners-owned" | "server-ready" | "maintenance-ports") => Some(result()),
         _ => None,
     }
 }

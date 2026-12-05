@@ -529,3 +529,7 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 - [x] Source: first native semantic taxonomy reader for the pinned cFSD groups/categories layouts, streaming resource-index lookup, size/MD5 check, checked offsets/row counts/key modulo/repeated IDs, cross-reference validation and local TSV staging only. Synthetic corruption/bounds tests; live parity pending. Localization, dogma, classic FSD, other readers and complete bundle publication remain open.
 - [x] Source: read-only Windows CPU/working-set/process transfer benchmark with explicit PID and identity checks, optional logical-drive throughput sampling, packaged tool and synthetic CI process-counter smoke. No real gameplay or physical SSD measurement claimed.
 - [ ] Clean Windows 11 installation and live acceptance require operator's actual machine and owned client. See acceptance checklist in guide. Preview CI is not full release qualification.
+
+### L7.14 — maintenance diagnostics and industrial desktop
+
+- [x] Source: Windows maintenance checks use the OS TCP listener table rather than 400ms loopback connection attempts. Check all bound addresses for the four fixed ports, fail closed on uncertain results, report occupied ports. No firewall changes or process killing. Synthetic status classification test added; Windows qualification pending.
