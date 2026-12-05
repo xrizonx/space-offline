@@ -905,20 +905,34 @@ def verify_bundle(*, allow_preparing=False):
         raise ValueError("Content manifest verification failed; re-extract and run --check.")
 
 
+def native_launch_block(data):
+    if len(data) > 16384:
+        raise ValueError("Oversized native launch contract.")
+    block = json.loads(data.decode("utf-8"))
+    if (not isinstance(block, dict) or set(block) != {"build", "server", "env", "args", "forbid_args"}
+            or str(block["build"]) != pinned_build() or block["server"] != HOST
+            or block["args"] != NATIVE_CLIENT_FLAGS or block["env"] != NATIVE_CLIENT_ENV
+            or block["forbid_args"] != ["/refreshToken", "/enableTelemetry", "/py", "/tools", "/thinclient"]):
+        raise ValueError("Unexpected native launch contract.")
+    return block
+
+
 def prepare_launch(path, *, native=False):
     client = client_copy(path)
-    patcher = [sys.executable, "-I", str(ROOT / "tools/eve_patch.py")]
-    flags = ["--client", str(client), "--server", HOST]
-    # Read-only. Applying or reverting the patch is always the operator's job.
+    # Native normal play no longer invokes the Python patcher for launch
+    # verification or launch-env. Preparation and restoration are unchanged.
     if native:
         try:
-            native_command("client-verify", ROOT, client, timeout=300)
+            result = native_command("client-launch-verify", ROOT, client, timeout=320)
         except subprocess.CalledProcessError as exc:
             reason = (exc.stderr or b"").decode("utf-8", errors="replace").strip()
-            raise ValueError("Native client file/cache verification refused: " + (reason[-400:] or "check client preparation")) from None
+            raise ValueError("Native client verification refused: " + (reason[-400:] or "check client preparation")) from None
         except (OSError, subprocess.SubprocessError):
             raise ValueError("Native client verification unavailable or timed out.") from None
-    verify = subprocess.run(patcher + ["verify-launch-settings" if native else "verify"] + flags, cwd=ROOT,
+        return client, native_launch_block(result.stdout)
+    patcher = [sys.executable, "-I", str(ROOT / "tools/eve_patch.py")]
+    flags = ["--client", str(client), "--server", HOST]
+    verify = subprocess.run(patcher + ["verify"] + flags, cwd=ROOT,
                             capture_output=True, text=True, encoding="utf-8",
                             errors="replace", creationflags=subprocess.CREATE_NO_WINDOW)
     if verify.returncode:

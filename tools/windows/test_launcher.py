@@ -12,6 +12,22 @@ SPEC.loader.exec_module(launcher)
 
 
 class LauncherTests(unittest.TestCase):
+    def test_native_launch_block_requires_exact_policy(self):
+        block = {"build": 3720952, "server": launcher.HOST, "env": launcher.NATIVE_CLIENT_ENV,
+                 "args": launcher.NATIVE_CLIENT_FLAGS,
+                 "forbid_args": ["/refreshToken", "/enableTelemetry", "/py", "/tools", "/thinclient"]}
+        import json
+        with mock.patch.object(launcher, "client_copy", return_value=Path("fixture")), \
+                mock.patch.object(launcher, "pinned_build", return_value="3720952"), \
+                mock.patch.object(launcher, "native_command", return_value=mock.Mock(stdout=json.dumps(block).encode())) as run, \
+                mock.patch.object(launcher.subprocess, "run") as legacy:
+            self.assertEqual(launcher.prepare_launch("fixture", native=True), (Path("fixture"), block))
+            run.assert_called_once_with("client-launch-verify", launcher.ROOT, Path("fixture"), timeout=320)
+            legacy.assert_not_called()
+            for changes in ({"server": "example.invalid"}, {"forbid_args": []}, {"args": []}, {"env": {}}):
+                with self.assertRaisesRegex(ValueError, "Unexpected native launch contract"):
+                    launcher.native_launch_block(json.dumps(dict(block, **changes)).encode())
+
     def test_native_client_verify_refuses_before_settings(self):
         with mock.patch.object(launcher, "client_copy", return_value=Path("fixture")), \
                 mock.patch.object(launcher, "native_command", side_effect=OSError("missing verifier")), \

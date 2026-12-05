@@ -30,6 +30,8 @@ mod md5;
 mod bundle_verify;
 #[path = "launcher/client_verify.rs"]
 mod client_verify;
+#[path = "launcher/client_settings.rs"]
+mod client_settings;
 
 const HOST: &str = "127.0.0.1";
 const GAME: &str = "127.0.0.1:26000";
@@ -337,6 +339,7 @@ fn run() -> Result<(), String> {
     }
     if let [cmd, root, client] = args.as_slice() {
         if cmd == "client-verify" { return client_verify::run(Path::new(root),Path::new(client)); }
+        if cmd == "client-launch-verify" { return client_settings::launch(Path::new(root),Path::new(client)); }
     }
     if let [cmd, path, name, slot, raw, expected] = args.as_slice() {
         if cmd == "archive-fixture" {
@@ -345,6 +348,7 @@ fn run() -> Result<(), String> {
                 raw.to_str().ok_or("Invalid raw hash")?,expected.to_str().ok_or("Invalid canonical hash")?);
         }
     }
+    if let Some(result) = client_settings::fixture(&args) { return result; }
     if let Some(result) = session_runtime::run(&args) { return result; }
     if let Some(result) = preferences::run(&args) { return result; }
     if let Some(result) = windows_control::run(&args) { return result; }
@@ -366,6 +370,7 @@ fn run() -> Result<(), String> {
         println!("server-ready ROOT PID ADMIN");
         println!("bundle-verify ROOT (read-only pinned bundle integrity)");
         println!("client-verify ROOT OFFLINE_CLIENT (read-only files, backups and resources)");
+        println!("client-launch-verify ROOT OFFLINE_CLIENT (complete read-only verification and launch JSON)");
         println!("bundle-verify-client ROOT OFFLINE_CLIENT (full bundle and client source verification)");
         println!("bundle-verify-sources ROOT OFFLINE_CLIENT (source provenance only)");
         println!("supervise-client ROOT OFFLINE_CLIENT DIAGNOSTICS_OR_EMPTY (credential via stdin)");

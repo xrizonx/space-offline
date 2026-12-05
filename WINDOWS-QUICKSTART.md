@@ -140,3 +140,5 @@ Native verification now includes read-only Rust content bundle integrity checks 
 Native verification also validates selected-client source provenance before starting the server and before play, including archive fingerprint, unpacked bytecode and resource index. The exact client patch verification and maintenance tools remain unchanged.
 
 Native verification now checks prepared client files, original backups, canonical archive contents and resource file sizes. Existing client preference and CACHEFOLDER checks remain mandatory; preparation/repair/restore tools are unchanged.
+
+Native play verification now includes client preferences and read-only CACHEFOLDER verification, then returns the compiled launch configuration. It no longer invokes the Python patcher for normal play verification. The GUI and explicit client maintenance remain transitional.

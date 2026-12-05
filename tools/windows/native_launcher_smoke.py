@@ -516,6 +516,47 @@ def canonical_archive_fixture(binary):
     print("PASS: canonical archive compression parity, CRC/padding/header/hash refusal and pinned-client gate")
 
 
+def client_settings_fixture(binary):
+    import json
+    with tempfile.TemporaryDirectory(prefix="native client settings ") as tmp:
+        root=Path(tmp)
+        profile=root / "profile"
+        settings=profile / "settings"
+        settings.mkdir(parents=True)
+        prefs=settings / "prefs.ini"
+        good=b"# synthetic\r\nbreakpadUpload=0\r\nsentry_io_dsn=http://0@127.0.0.1:9/0\r\nchatserver_disable_tls=1"
+        prefs.write_bytes(good)
+        stamp=prefs.stat().st_mtime_ns
+        launcher.native_command("prefs-profile-verify-fixture", profile, binary=binary)
+        if prefs.read_bytes()!=good or prefs.stat().st_mtime_ns!=stamp:
+            raise ValueError("Native preference verification wrote data")
+        def refused(command, *args):
+            result=subprocess.run([str(binary),command,*map(str,args)],capture_output=True,timeout=10)
+            if result.returncode==0:
+                raise ValueError("Native settings fixture accepted invalid input")
+        for bad in (good+b"\r\nbreakpadUpload=0", good+b"\r\nGOPYCHARM=x", good.replace(b"chatserver_disable_tls=1",b"chatserver_disable_tls=0"), b""):
+            prefs.write_bytes(bad)
+            refused("prefs-profile-verify-fixture",profile)
+        prefs.write_bytes(good)
+        second=profile/"settings_2"
+        second.mkdir()
+        (second/"prefs.ini").write_bytes(b"breakpadUpload=1")
+        refused("prefs-profile-verify-fixture",profile)
+        (second/"prefs.ini").write_bytes(good)
+        launcher.native_command("prefs-profile-verify-fixture",profile,binary=binary)
+        launcher.native_command("cache-path-verify-fixture",root,root,binary=binary)
+        refused("cache-path-verify-fixture",root,profile)
+        refused("cache-path-verify-fixture",root,"relative")
+        if sys.platform=="win32":
+            client=root/"tq-offline"
+            expected=client.drive[0].lower()+"_"+"_".join(client.parts[1:]).lower().replace(" ","_").replace(":","")+"_127.0.0.1"
+            actual=launcher.native_command("prefs-profile-name-fixture",client,binary=binary).stdout.decode().strip()
+            if actual!=expected:
+                raise ValueError("Native Windows settings profile naming differs from legacy convention")
+        refused("client-launch-verify",launcher.ROOT,root)
+    print("PASS: native preferences, read-only check, cache path match, profile name and launch refusal")
+
+
 def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
     stop = launcher.ROOT / "var/windows/marker with spaces.stop"
@@ -555,6 +596,7 @@ def main():
     bundle_integrity_fixture(binary)
     client_provenance_fixture(binary)
     canonical_archive_fixture(binary)
+    client_settings_fixture(binary)
     if sys.platform == "win32":
         subprocess.run([sys.executable, "-I", str(launcher.ROOT / "tools/windows/launcher.py"), "--ui-smoke"],
                        cwd=launcher.ROOT, check=True, timeout=30)

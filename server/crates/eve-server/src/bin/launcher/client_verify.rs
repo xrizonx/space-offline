@@ -163,7 +163,7 @@ fn verify_resources(client: &Path)->Result<u64,String> {
     Ok(count)
 }
 
-pub(super) fn run(root: &Path, client: &Path)->Result<(),String> {
+pub(super) fn verify(root: &Path, client: &Path)->Result<u64,String> {
     super::client_runtime::check_client(root,client)?;
     let local=rel_path(root,"tools/patches/3720952.json")?;
     let mut bytes=Vec::new();
@@ -176,7 +176,10 @@ pub(super) fn run(root: &Path, client: &Path)->Result<(),String> {
         let actual=if archive {canonical(&read_archive(&current,ARCHIVE_SIZE)?,MEMBERS)?} else {digest(client,rel)?};
         if actual!=patched {return Err(format!("Prepared client hash mismatch: {rel}"));}
     }
-    let count=verify_resources(client)?;
+    verify_resources(client)
+}
+pub(super) fn run(root: &Path, client: &Path)->Result<(),String> {
+    let count=verify(root,client)?;
     println!("Verified pinned client files, original backups and {count} local resource records");
     Ok(())
 }
