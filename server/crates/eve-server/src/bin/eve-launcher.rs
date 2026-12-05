@@ -14,6 +14,8 @@ mod portrait_index;
 mod preferences;
 #[path = "launcher/windows_control.rs"]
 mod windows_control;
+#[path = "launcher/client_runtime.rs"]
+mod client_runtime;
 
 const HOST: &str = "127.0.0.1";
 const GAME: &str = "127.0.0.1:26000";
@@ -306,6 +308,7 @@ fn run() -> Result<(), String> {
     }
     if let Some(result) = preferences::run(&args) { return result; }
     if let Some(result) = windows_control::run(&args) { return result; }
+    if let Some(result) = client_runtime::run(&args) { std::process::exit(result?); }
     if let Some(result) = supervision(&args) {
         std::process::exit(result?);
     }
@@ -320,6 +323,8 @@ fn run() -> Result<(), String> {
         println!("prefs-write ROOT client|portrait FOLDER ENABLED");
         println!("prepare-private DIRECTORY");
         println!("listener-owned PORT PID");
+        println!("supervise-client ROOT OFFLINE_CLIENT DIAGNOSTICS_OR_EMPTY (credential via stdin)");
+        println!("log-tail PATH LIMIT");
         return Ok(());
     }
     let output = encode(&plan(&args)?)?;

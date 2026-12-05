@@ -137,6 +137,41 @@ def listener_fixture(binary):
     print("PASS: native Windows listener ownership fixture")
 
 
+def client_runtime_fixture(binary):
+    import json
+    # Cross-check the fixed Rust/Python launch contract against the pinned
+    # manifest, rather than launching any proprietary client in CI.
+    manifest = json.loads((launcher.ROOT / "tools/patches/3720952.json").read_text(encoding="utf-8"))
+    launch = manifest["launch"]
+    expected_env = {k: v.replace("{server}", "127.0.0.1") for k, v in launch["env"].items()}
+    if launcher.NATIVE_CLIENT_FLAGS != launch["args"] or launcher.NATIVE_CLIENT_ENV != expected_env:
+        raise ValueError("Native client launch contract diverges from manifest")
+    for mode in ("normal", "wait"):
+        child = launcher.NativeChild(("client-supervisor-fixture", mode), binary=binary)
+        try:
+            deadline = time.monotonic() + 5
+            while child.pid is None and child.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if child.pid is None or child.pid == child.process.pid:
+                raise ValueError("Native client supervisor did not report actual child PID")
+            if mode == "wait":
+                child.terminate()
+                if child.process.wait(timeout=5) == 9:
+                    raise ValueError("Client supervisor failed to stop the owned fixture")
+            elif child.process.wait(timeout=5) != 9:
+                raise ValueError("Native client normal exit code not preserved")
+        finally:
+            child.request_stop()
+            child.process.wait(timeout=12)
+    with tempfile.TemporaryDirectory(prefix="native log ") as tmp:
+        file = Path(tmp) / "fixture 雪.log"
+        file.write_bytes(b"x" * 100000 + b"end")
+        tail = launcher.native_command("log-tail", file, 3, binary=binary).stdout
+        if tail != b"end":
+            raise ValueError("Native bounded log tail mismatch")
+    print("PASS: native client owned-child lifecycle and bounded log reader")
+
+
 def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
     stop = launcher.ROOT / "var/windows/marker with spaces.stop"
@@ -168,6 +203,7 @@ def main():
     portrait_fixture(binary)
     settings_fixture(binary)
     listener_fixture(binary)
+    client_runtime_fixture(binary)
     return 0
 
 if __name__ == "__main__":

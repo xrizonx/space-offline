@@ -440,7 +440,7 @@ class NativeChild:
     arrives, the listener probe is gated. The control pipe remains open for
     the whole session; closing it requests the child's normal stop marker.
     """
-    def __init__(self, command, *, binary=None):
+    def __init__(self, command, *, binary=None, initial_frame=None):
         binary = BIN / "eve-launcher.exe" if binary is None else Path(binary)
         refuse_linked_path(binary)
         self.process = subprocess.Popen([str(binary), *map(str, command)], cwd=ROOT,
@@ -455,6 +455,13 @@ class NativeChild:
         self.handshake_error = False
         self.reader = threading.Thread(target=self._read_pid, name="native-child-pid", daemon=True)
         self.reader.start()
+        if initial_frame is not None:
+            try:
+                self.process.stdin.write(initial_frame)
+                self.process.stdin.flush()
+            except (OSError, ValueError):
+                self.handshake_error = True
+                self.request_stop()
 
     def _read_errors(self):
         try:
@@ -487,6 +494,11 @@ class NativeChild:
         except (OSError, ValueError):
             pass
 
+    def terminate(self):
+        # For the native client only, pipe close invokes its owned-child safety stop.
+        # Server and bot supervisors still implement cooperative stop-file behavior.
+        self.request_stop()
+
     def poll(self):
         result = self.process.poll()
         if result is None and self.pid is None and time.monotonic() - self.started_at > 15:
@@ -499,6 +511,30 @@ class NativeChild:
     @property
     def returncode(self):
         return self.process.returncode
+
+
+NATIVE_CLIENT_FLAGS = ["/noCrashReportUpload", "/resfileserver=http://127.0.0.1:9/"]
+NATIVE_CLIENT_ENV = {
+    "HTTP_PROXY": "http://127.0.0.1:9",
+    "HTTPS_PROXY": "http://127.0.0.1:9",
+    "NO_PROXY": "127.0.0.1,localhost,127.0.0.1",
+    "EVE_PUBLIC_GATEWAY_ADDRESS": "127.0.0.1:8443",
+    "EVE_CLIENT_SENTRY_DSN": "http://0@127.0.0.1:9/0",
+}
+
+
+def start_native_client(client, block, credential, diagnostics=None):
+    # Fail closed on any manifest change: the native compiled policy must
+    # exactly match the independently verified pinned-client launch block.
+    if (str(block["build"]) != "3720952" or block["server"] != HOST
+            or block["args"] != NATIVE_CLIENT_FLAGS or block["env"] != NATIVE_CLIENT_ENV):
+        raise ValueError("Native client policy differs from verified manifest; use legacy client launch.")
+    data = credential.encode("utf-8")
+    if not 1 <= len(data) <= 2048:
+        raise ValueError("Client credential exceeds native pipe limit.")
+    frame = len(data).to_bytes(4, "little") + data
+    return NativeChild(("supervise-client", ROOT, client, diagnostics if diagnostics is not None else ""),
+                       initial_frame=frame)
 
 
 def start_owned_process(args, log, *, native_command=None):
@@ -828,6 +864,7 @@ def main():
     active_native_core = False
     native_supervisor_enabled = tk.BooleanVar(value=False)
     native_portraits_enabled = tk.BooleanVar(value=False)
+    native_client_enabled = tk.BooleanVar(value=False)
     active_native_supervisor = False
     saved_portrait_folder, saved_portrait_enabled = selected_preference("portrait", native_available)
     portrait_path = tk.StringVar(value=saved_portrait_folder)
@@ -905,6 +942,8 @@ def main():
     native_portraits_check.grid(sticky="w")
     native_controls_check = ttk.Checkbutton(frame, text="Experimental Rust settings and Windows verification", variable=native_controls_enabled)
     native_controls_check.grid(sticky="w")
+    native_client_check = ttk.Checkbutton(frame, text="Experimental Rust client supervisor (pinned offline client)", variable=native_client_enabled)
+    native_client_check.grid(sticky="w")
     # CarbonIO is the network layer; do not disable it or invent a cosmetic flag.
     ttk.Checkbutton(frame, text="Hide Carbon.io overlay (awaiting verified client setting)", state="disabled").grid(sticky="w")
     portrait_panel = ttk.LabelFrame(frame, text="Agent and player portraits (local library)", padding=8)
@@ -1163,6 +1202,7 @@ def main():
             messagebox.showerror("Account", str(exc))
             return
         selected = path.get()
+        use_native_client = native_client_enabled.get()
         def launch_done(result):
             nonlocal client, next_listener_check
             if (not ready or server is None or server.poll() is not None
@@ -1174,8 +1214,11 @@ def main():
             env = os.environ.copy()
             env.update(block["env"])
             try:
-                client = subprocess.Popen(client_args(clientdir, block, token, diagnostic_dir),
-                                          cwd=clientdir, env=env)
+                if use_native_client:
+                    client = start_native_client(clientdir, block, token, diagnostic_dir)
+                else:
+                    client = subprocess.Popen(client_args(clientdir, block, token, diagnostic_dir),
+                                              cwd=clientdir, env=env)
             except OSError:
                 # Never display a command line containing credentials.
                 raise ValueError("Client could not start.") from None
@@ -1366,11 +1409,12 @@ def main():
             status.set(f"Bot worker exited ({code}). Logs: logs/windows" + (" | " + bot_detail[-300:] if bot_detail else ""))
         if client is not None and client.poll() is not None:
             code = client.returncode
+            native_detail = client.error_tail.decode("utf-8", errors="replace").strip() if isinstance(client, NativeChild) else ""
             client = None
             if not listener_fault:
                 hint = (" For a new account, stop and restart with local account creation enabled."
                         if not active_signup else " Use the server log below to diagnose login failures.")
-                status.set(f"Client exited ({code}). Close any remaining client helpers." + hint)
+                status.set(f"Client exited ({code}). Close any remaining client helpers." + hint + (" | " + native_detail[-300:] if native_detail else ""))
         if client is not None and not listener_fault:
             if server is None or server.poll() is not None:
                 local_listener_fault()
@@ -1440,6 +1484,7 @@ def main():
         native_supervisor_check.configure(state="normal" if idle and native_available else "disabled")
         native_portraits_check.configure(state="normal" if idle and native_available else "disabled")
         native_controls_check.configure(state="normal" if idle and native_available else "disabled")
+        native_client_check.configure(state="normal" if native_available and not busy and client is None and not stopping else "disabled")
         agency_folder_button.configure(state="normal" if diagnostic_dir is not None else "disabled")
         dev_check.configure(state="normal" if idle else "disabled")
         admin_check.configure(state="normal" if idle and not dev.get() else "disabled")
