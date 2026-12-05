@@ -33,3 +33,18 @@ $capture = 'C:\path\to\private\capture\session.evecap'
 ```
 
 Only decode trusted local captures. The output can include client locals or other sensitive data. Review/redact before sharing. The decoder is read-only; these commands do not contact a server, patch the client or modify the world.
+
+## Confirmed Agency card failure (3720952)
+
+Operator's client log at 07:03:11 UTC on 2026-12-05 reports `AttributeError: isLocatorAgent` from `agencyNew/contentPieces/agentContentPiece.py` line 110 while constructing an agent card. The server previously exposed only `isLocator`. The new response appends the exact `isLocatorAgent` alias with the same boolean value on every row. No existing field is removed. Restart the server and client with the new build (a new client session reloads the agent rowset), then retest the same Security Agents view, all other agent categories and station conversation. No content extraction, client patch, or world reset is required for this server-side field change. Separate Flatbuffer 404s remain open.
+
+## Reuse an existing portrait library (experimental)
+
+Copy or select a local folder containing images you are entitled to reuse. Do not upload them to GitHub. The read-only library indexes files with names such as `3020089.jpg`, `3020089_128.jpg`, `3020089_256.png`, or numeric ID folders containing a size filename, e.g. `3020089/128.jpg`. Numeric IDs must appear in the installed `agents/agents.tsv`; duplicate keys are excluded, linked paths are refused/skipped, and files larger than 8 MiB or with incorrect signatures are not served. No file is copied or renamed. Run from the preview root:
+
+```powershell
+py -3 -I tools/windows/portrait_library.py --root 'F:\Portraits' --check
+py -3 -I tools/windows/portrait_library.py --root 'F:\Portraits' --serve
+```
+
+The optional loopback-only service uses port 8091 by default; stop it with Ctrl+C. Check a known agent and available size at `http://127.0.0.1:8091/Character/3020089_128.jpg` or `http://127.0.0.1:8091/characters/3020089/portrait?size=128`. The legacy URL requires a matching image format; missing IDs return 404. No external network fetch or cache mutation. These routes are compatibility candidates, not evidence of the native client's exact request. The current client has no supplied image-server URL (see phone-home reference); its native endpoint/cache contract must be verified before wiring this service into launch or changing any client bytecode. The library itself is useful for inspecting coverage and future dashboard integration. If your previous project uses a different naming scheme, provide a small listing (filenames only) and we can add an explicit adapter.

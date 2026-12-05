@@ -100,3 +100,7 @@ For a stuck Agency view, the next server build reports `[client-error]` with exc
 For stuck Agency pages, select **Agency diagnostics** before starting the server, reproduce the issue, close the client and stop the server. Open **Agency logs** for the private client logs and captures. The native preview includes `evecap.exe`; see [Agency compatibility](docs/guides/windows-agency-compatibility.md) for offline decoding instructions. Diagnostics are opt-in; the native Agency repair is not yet proven.
 
 On GitHub Actions, ordinary pushes run targeted checks only; they intentionally do not produce a ZIP. Manually run Windows 11 native preview with preview enabled (the default), or use a `windows-preview:` commit subject to request packaging on push. The summary reports the selected mode and links the uploaded artifact when available. Extract the inner ZIP and retain its SHA-256 sidecar. Full qualification is separate.
+
+### Agency locator field and local portraits
+
+The 3720952 native agent card error `AttributeError: isLocatorAgent` has a server-side alias fix. Retest in a fresh client session; no re-extraction or save reset for the field change. For an existing local portrait collection, see the [Agency guide](docs/guides/windows-agency-compatibility.md) for the read-only local library check and optional HTTP service. The native client portrait binding is not yet verified.

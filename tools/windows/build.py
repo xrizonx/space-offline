@@ -44,7 +44,7 @@ def python_tests():
         compile(path.read_bytes(), str(path), "exec")
     print("PASS: Windows Python source syntax checks", flush=True)
     for test in ("test_launcher.py", "test_smoke.py", "test_isolation.py",
-                 "test_registry.py", "test_build_receipt.py", "test_package.py", "test_bundle_validation.py", "test_listener.py", "test_client_setup.py", "test_content_dependencies.py"):
+                 "test_registry.py", "test_build_receipt.py", "test_package.py", "test_bundle_validation.py", "test_listener.py", "test_client_setup.py", "test_content_dependencies.py", "test_portrait_library.py"):
         run([sys.executable, "-I", str(ROOT / "tools/windows" / test)])
     for test in ("test_content.py", "test_check_deps.py"):
         run([sys.executable, "-I", str(ROOT / "tools" / test)])
@@ -157,6 +157,8 @@ def native_build(args, out):
                     "account_book::tests::reuse_production_bot_preserves_character_and_rotates_secret",
                     "server::routine_local_disconnect_filter_keeps_real_errors",
                     "service::base::tests::agency_client_trace_keeps_frames_but_not_locals_or_exception_message",
+                    "service::agents::tests::agency_locator_attribute_matches_legacy_alias_for_every_row",
+                    "service::agents::tests::every_rowset_row_has_eleven_elements",
                     "clock_probe::tests::a_cancel_scan_is_counted_and_the_sweep_reads_its_delta",
                     "content::tests::the_flat_root_is_the_fallback_and_a_note_names_the_expected_file",
                     "game_clock::clock::tests::every_time_source_is_sanctioned",

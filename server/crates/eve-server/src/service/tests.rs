@@ -2975,7 +2975,7 @@ fn every_epic_arc_agent_has_a_row_of_the_right_width() {
     let PyValue::List(agent) = station_lines.last().expect("the real agent") else {
         panic!("a row is a list")
     };
-    assert_eq!(agent.len(), header.len(), "ten cells, in header order");
+    assert_eq!(agent.len(), header.len(), "cells in header order");
     assert_eq!(agent[0], PyValue::Int(STATION_AGENT_ID));
     // `level` 1 and `agentTypeID` 2 together are what make the agent
     // usable with no standings at all: `eveCfg.CanUseAgent` returns 1
@@ -4244,6 +4244,8 @@ fn the_agent_rowset_is_a_rowset_instance_not_a_crowset() {
         "corporationID",
         "factionID",
         "agentTypeID",
+        "isLocator",
+        "isLocatorAgent",
     ] {
         assert!(
             names.iter().any(|n| n == column.as_bytes()),

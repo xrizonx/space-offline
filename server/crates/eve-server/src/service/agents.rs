@@ -197,10 +197,9 @@ fn dispatch_agent(reg: &mut Registry, req: &Request<'_>) -> Result<PyValue, Serv
             //
             // It is then `Index`ed on `agentID` and `Filter`ed on five
             // more columns, all of which must exist even with no rows.
-            // `solarsystemID` is all lowercase here. **[I]** on
-            // `quality`/`isLocator`: they are TQ's historical columns and
-            // the Agent Finder reads `isLocator`, so they are carried,
-            // but no agent row has crossed the wire to confirm them.
+            // `solarsystemID` is all lowercase here. The 3720952 client
+            // trace of Agency card construction proves [V] that the client
+            // reads isLocatorAgent. Keep the legacy isLocator alias too.
             "GetAgents" => {
                 let c = req.actor.and_then(|id| reg.character(id));
                 let pool = reg.content().try_get::<crate::mission_pool::Table>();
@@ -482,7 +481,7 @@ fn agent_location(reg: &Registry, req: &Request<'_>) -> PyValue {
 }
 
 /// The `GetAgents` columns, in row order.
-pub const AGENT_COLUMNS: [&str; 10] = [
+pub const AGENT_COLUMNS: [&str; 11] = [
     "agentID",
     "agentTypeID",
     "divisionID",
@@ -494,6 +493,7 @@ pub const AGENT_COLUMNS: [&str; 10] = [
     "solarsystemID",
     "quality",
     "isLocator",
+    "isLocatorAgent",
 ];
 
 /// One pool agent as a `GetAgents` row, in [`AGENT_COLUMNS`] order.
@@ -511,6 +511,7 @@ fn pool_row(a: &crate::mission_pool::Agent) -> PyValue {
         opt(a.station),
         opt(a.system),
         PyValue::Int(0),
+        PyValue::Bool(a.is_locator),
         PyValue::Bool(a.is_locator),
     ])
 }
@@ -611,6 +612,7 @@ pub fn agent_rowset(
                                         PyValue::None,        // solarsystemID
                                         PyValue::Int(0),      // quality
                                         PyValue::Bool(false), // isLocator
+                                        PyValue::Bool(false), // isLocatorAgent
                                     ])
                                 }),
                         )
@@ -642,6 +644,7 @@ pub fn agent_rowset(
                                         PyValue::Int(station),
                                         PyValue::Int(system),
                                         PyValue::Int(0),
+                                        PyValue::Bool(false),
                                         PyValue::Bool(false),
                                     ])
                                 }),
@@ -1080,17 +1083,37 @@ mod pool_tests {
     }
 
     /// **[V]** `Row.__init__` raises `ValueError` unless `len(line) ==
-    /// len(header)`, and the header is the ten columns `Index` and `Filter`
-    /// name.
+    /// len(header)`, and the header must include the named Agency columns.
     #[test]
-    fn every_rowset_row_has_ten_elements() {
+    fn every_rowset_row_has_eleven_elements() {
         let mut reg = world();
         let (header, lines) = rows(&call(&mut reg, "GetAgents", None, &[]));
-        assert_eq!(header.len(), 10);
+        assert_eq!(header.len(), 11);
         assert_eq!(header.len(), AGENT_COLUMNS.len());
         assert!(!lines.is_empty());
         for l in &lines {
             assert_eq!(l.len(), header.len(), "{l:?}");
+        }
+    }
+
+    /// Reproduce the native 3720952 Agency card attribute access for all row sources.
+    #[test]
+    fn agency_locator_attribute_matches_legacy_alias_for_every_row() {
+        let mut locator = agent(RUNNER, 24, Some(69_000_001), Some(39_000_001));
+        locator.is_locator = true;
+        let regular = agent(FAR, 24, Some(69_000_002), Some(39_000_002));
+        let pool = pool::Table::new(vec![locator, regular], vec![], pool::Policy::TRANQUILITY);
+        let (header, lines) = rows(&agent_rowset(Some(&pool), Some(69_000_003), Some(39_000_003)));
+        let legacy = header.iter().position(|v| *v == bstr("isLocator")).unwrap();
+        let agency = header.iter().position(|v| *v == bstr("isLocatorAgent")).unwrap();
+        assert_ne!(legacy, agency);
+        assert!(lines.iter().any(|row| row[0] == PyValue::Int(STATION_AGENT_ID)));
+        assert!(lines.iter().any(|row| row[0] == PyValue::Int(EPIC_ARC_STARTER_AGENTS[0])));
+        for row in lines {
+            assert_eq!(row.len(), header.len());
+            let expected = PyValue::Bool(row[0] == PyValue::Int(RUNNER));
+            assert_eq!(row[legacy], expected);
+            assert_eq!(row[agency], expected);
         }
     }
 
@@ -1131,6 +1154,7 @@ mod pool_tests {
                 PyValue::Int(station),
                 PyValue::Int(system),
                 PyValue::Int(0),
+                PyValue::Bool(false),
                 PyValue::Bool(false),
             ]
         );

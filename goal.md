@@ -273,3 +273,9 @@ Operator test: tick Agency diagnostics before starting the server, launch the se
 ### Agency R1.0 packaging follow-up
 
 Run 47484680119 succeeded in targeted mode; development release build, package, extraction check and preview upload were skipped by the existing commit-subject mode selector. Preserve the 5+25 minute routine and 5+40 minute preview budgets. Explicit preview request for this follow-up; manual dispatch defaults to preview with an opt-out, and the run summary explains the mode and outcome. Validate the ZIP sidecar before extraction. Include `evecap.exe` in native release receipts, package verification and Setup command-help smoke so captures can be decoded without Rust. Synthetic missing/changed decoder regression added. Native preview CI and Agency gameplay verification pending.
+
+### Agency R1.2 evidence-driven locator field repair
+
+- [x] Source: operator client log on pinned 3720952 at 2026-12-05 07:03:11 UTC identifies AttributeError isLocatorAgent in Agency agentContentPiece.IsLocatorAgent while constructing the native card. Add the exact field as a boolean alias of isLocator to every pool, epic-arc placeholder and station fallback row. Preserve all existing fields, types, order and mission logic. Pin both field names and locator true/false in focused Rust tests. Native rendering retest pending.
+- [x] Source: optional local read-only portrait library, validates numeric NPC character IDs against the installed agent bundle, supports ID and ID_size JPEG/PNG files and local legacy/modern URL routes, bound only to 127.0.0.1; no client data committed and no remote fetch. Tests and operator documentation added. Native image-server/cache binding remains unverified; do not mark portraits fixed until the pinned client actually renders the reused image.
+- [ ] R1.1 remaining independent Flatbuffer content checkpoint failures; no speculative empty success.
