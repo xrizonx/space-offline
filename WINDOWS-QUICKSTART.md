@@ -126,3 +126,5 @@ The Rust branch offers an optional **Experimental Rust client supervisor** for t
 ### Dark launcher interface (Rust development branch)
 
 Launch.cmd now opens a dark tabbed interface: Play & server, Client setup, Bots & admin, Portraits and Runtime & diagnostics. Session status and logs stay visible across all tabs. All existing controls and confirmations are retained. The GUI still uses Tkinter while the Rust runtime migration continues; native GUI toolkit selection and live acceptance remain open.
+
+Use **End session** on Play & server to request ordered shutdown. Close your client normally when prompted; the launcher then stops bots, saves/stops the server, and releases the portrait service. Cancel stops future steps only, and never undoes a stop already requested. Existing manual controls remain.

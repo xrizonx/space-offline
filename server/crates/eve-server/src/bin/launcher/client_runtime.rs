@@ -117,7 +117,7 @@ fn supervise(mut command: Command) -> Result<i32, String> {
                 _ => {}
             }
         }
-        std::thread::sleep(Duration::from_millis(250));
+        eve_server::game_clock::clock::wall_sleep(Duration::from_millis(250));
     }
 }
 
@@ -158,10 +158,10 @@ pub(super) fn run(args: &[OsString]) -> Option<Result<i32, String>> {
                 supervise(command)
             }
             [cmd, mode] if cmd == "client-fixture-child" && mode == "normal" => {
-                std::thread::sleep(Duration::from_millis(500)); Ok(9)
+                eve_server::game_clock::clock::wall_sleep(Duration::from_millis(500)); Ok(9)
             }
             [cmd, mode] if cmd == "client-fixture-child" && mode == "wait" => {
-                std::thread::sleep(Duration::from_secs(8)); Ok(9)
+                eve_server::game_clock::clock::wall_sleep(Duration::from_secs(8)); Ok(9)
             }
             [cmd, path, limit] if cmd == "log-tail" => {
                 tail(Path::new(path), limit.to_str().and_then(|s| s.parse().ok()).ok_or("Invalid log tail limit")?)?;

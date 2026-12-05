@@ -561,6 +561,29 @@ def planned_server_args(stopfile, signup, dev=False, control=None, diagnostics=N
                                            diagnostics if diagnostics is not None else ""), reference)
 
 
+def shutdown_reference(state):
+    """The ordered shutdown contract, retained as a safe legacy fallback."""
+    client, bots, bots_stopping, server, server_stopping, portraits = state
+    if client:
+        return "close-client"
+    if bots:
+        return "wait-bots" if bots_stopping else "stop-bots"
+    if server:
+        return "wait-server" if server_stopping else "stop-server"
+    return "stop-portraits" if portraits else "done"
+
+
+def shutdown_plan(state, *, native=False, binary=None):
+    if len(state) != 6 or any(type(value) is not bool for value in state):
+        raise ValueError("Invalid session state")
+    expected = shutdown_reference(state)
+    if native:
+        result = native_command("shutdown-next", *(int(value) for value in state), binary=binary, timeout=3)
+        if result.stdout.decode("ascii", errors="strict").strip() != expected:
+            raise ValueError("Native session policy disagrees with legacy stop order")
+    return expected
+
+
 def can_stop_server(server, stopfile, stopping, busy, client, bot):
     # A failed or slow readiness probe must not trap a running server.
     # The stop marker is honored once initialization reaches its stop loop.
@@ -958,6 +981,8 @@ def main(*, ui_smoke=False):
     next_probe = 0.0
     next_listener_check = 0.0
     listener_fault = False
+    shutdown_requested = False
+    last_shutdown_state = None
     results = queue.Queue()
 
     header = ttk.Frame(frame)
@@ -1163,7 +1188,7 @@ def main(*, ui_smoke=False):
 
     def guided_setup(action="prepare", start_after=False):
         nonlocal live_log
-        if busy or server is not None or client is not None or bot is not None:
+        if shutdown_requested or busy or server is not None or client is not None or bot is not None or portrait_service is not None:
             return
         selected = path.get()
         try:
@@ -1238,7 +1263,7 @@ def main(*, ui_smoke=False):
         work(lambda: prepare_local_content(selected, True), prepared)
 
     def start():
-        if busy or server is not None or bot is not None:
+        if shutdown_requested or busy or server is not None or bot is not None or client is not None or portrait_service is not None:
             return
         if not (BIN / "eve-offline-server.exe").is_file():
             messagebox.showerror("Build required", "Run tools/windows/build.py first.")
@@ -1276,7 +1301,7 @@ def main(*, ui_smoke=False):
             messagebox.showerror("Stop failed", "Could not write the stop file. Server left running.")
 
     def play():
-        if busy or not ready or server is None or client is not None or stopping or listener_fault:
+        if shutdown_requested or busy or not ready or server is None or client is not None or stopping or listener_fault:
             return
         try:
             token = login_token(user.get(), password.get())
@@ -1313,7 +1338,7 @@ def main(*, ui_smoke=False):
 
     def start_bots():
         nonlocal bot, bot_stopfile, bot_stopping, bot_log, live_log
-        if busy or not ready or stopping or control is None or bot is not None:
+        if shutdown_requested or busy or not ready or stopping or control is None or bot is not None:
             return
         if not (BIN / "eve-bots.exe").is_file():
             messagebox.showerror("Bot worker", "Build the native bot executable first.")
@@ -1373,11 +1398,85 @@ def main(*, ui_smoke=False):
             messagebox.showinfo("Local readiness (not gameplay proof)", report)
         work(lambda: diagnostics(selected), done)
 
+    def session_state():
+        return (client is not None, bot is not None, bool(bot_stopping),
+                server is not None, bool(stopping), portrait_service is not None)
+
+    def request_session_stop():
+        nonlocal shutdown_requested, last_shutdown_state
+        if shutdown_requested:
+            shutdown_requested = False
+            last_shutdown_state = None
+            status.set("Session stop sequence cancelled. Any already requested stop continues normally.")
+            return
+        if busy or not any(session_state()[i] for i in (0, 1, 3, 5)):
+            return
+        if not messagebox.askyesno("End local session",
+                "Close the game client normally when prompted. The launcher will then stop bots, "
+                "save and stop the server, and release portraits. No forced server or client exit. Continue?"):
+            return
+        shutdown_requested = True
+        last_shutdown_state = None
+        status.set("Ordered session stop requested.")
+
+    def advance_session_stop():
+        nonlocal shutdown_requested, last_shutdown_state
+        if not shutdown_requested or busy:
+            return
+        snapshot = session_state()
+        if snapshot == last_shutdown_state:
+            return
+        last_shutdown_state = snapshot
+        def check():
+            try:
+                return shutdown_plan(snapshot, native=active_native_core and native_available), None
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                return None, str(exc)
+        def apply_step(result):
+            nonlocal shutdown_requested, last_shutdown_state
+            action, error = result
+            if not shutdown_requested:
+                return
+            if session_state() != snapshot:
+                last_shutdown_state = None
+                return
+            if error:
+                shutdown_requested = False
+                last_shutdown_state = None
+                status.set("Session stop paused: native policy unavailable. Use manual stop controls.")
+                messagebox.showerror("Session stop", error)
+                return
+            if action == "close-client":
+                status.set("Close the game client normally; session stop continues automatically.")
+            elif action == "stop-bots":
+                stop_bots()
+                if bot is not None and not bot_stopping:
+                    shutdown_requested = False
+                    last_shutdown_state = None
+            elif action == "wait-bots":
+                status.set("Waiting for cooperative bot shutdown...")
+            elif action == "stop-server":
+                stop()
+                if server is not None and not stopping:
+                    shutdown_requested = False
+                    last_shutdown_state = None
+            elif action == "wait-server":
+                status.set("Waiting for final world save and server shutdown...")
+            elif action == "stop-portraits":
+                portrait_service.stop()
+                status.set("Waiting for portrait listener to release...")
+            elif action == "done":
+                shutdown_requested = False
+                last_shutdown_state = None
+                status.set("Session ended. All launcher-owned components have stopped.")
+        work(check, apply_step)
+
     wizard_button = ttk.Button(buttons, text="Setup & start server", command=lambda: guided_setup("prepare", True))
     start_button = ttk.Button(buttons, text="Start server", command=start)
     stop_button = ttk.Button(buttons, text="Stop server", command=stop, style="Stop.TButton")
     play_button = ttk.Button(buttons, text="Play client", command=play, style="Primary.TButton")
-    for widget in (play_button, start_button, wizard_button, stop_button):
+    session_stop_button = ttk.Button(buttons, text="End session", command=request_session_stop, style="Stop.TButton")
+    for widget in (play_button, start_button, wizard_button, stop_button, session_stop_button):
         widget.pack(side="left", padx=(0, 8))
     ttk.Label(bots_page, text="Bot workers & local administration", style="Section.TLabel").grid(sticky="w")
     ttk.Label(bots_page, text="Start a world with production administration or developer mode enabled to unlock these controls.",
@@ -1547,7 +1646,7 @@ def main(*, ui_smoke=False):
                 status.set("Native supervisor PID handshake failed; cooperative stop requested. Inspect server log before retrying.")
             elif stopping and time.monotonic() - stopping > 30:
                 status.set("Server still saving/stopping. No forced termination performed.")
-            elif not stopping and not ready:
+            elif not shutdown_requested and not stopping and not ready:
                 if time.monotonic() - started > 120:
                     status.set("Server greeting not received. Check logs/windows; no force-stop performed.")
                 if not busy and server.pid is not None and time.monotonic() >= next_probe:
@@ -1567,7 +1666,10 @@ def main(*, ui_smoke=False):
             except (OSError, ValueError, RuntimeError) as exc:
                 status.set("Operation failed.")
                 messagebox.showerror("Space Offline", str(exc))
-        idle = server is None and not busy and client is None and bot is None and portrait_service is None
+        advance_session_stop()
+        idle = not shutdown_requested and server is None and not busy and client is None and bot is None and portrait_service is None
+        session_stop_button.configure(text="Cancel end session" if shutdown_requested else "End session",
+                                      state="normal" if shutdown_requested or (not busy and any(session_state()[i] for i in (0, 1, 3, 5))) else "disabled")
         for widget in (portrait_check, portrait_entry, portrait_browse, portrait_remember, portrait_scan, contract_button):
             widget.configure(state="normal" if idle else "disabled")
         portrait_preview.configure(state="normal" if portrait_service is not None and portrait_service.alive()
@@ -1588,12 +1690,12 @@ def main(*, ui_smoke=False):
         dev_check.configure(state="normal" if idle else "disabled")
         admin_check.configure(state="normal" if idle and not dev.get() else "disabled")
         controls_ready = control is not None and ready and server is not None and not stopping
-        bots_start_button.configure(state="normal" if controls_ready and not busy and bot is None else "disabled")
+        bots_start_button.configure(state="normal" if not shutdown_requested and controls_ready and not busy and bot is None else "disabled")
         bots_stop_button.configure(state="normal" if bot is not None and not bot_stopping else "disabled")
         admin_button.configure(state="normal" if controls_ready else "disabled")
         control_button.configure(state="normal" if controls_ready else "disabled")
         stop_button.configure(state="normal" if can_stop_server(server, stopfile, stopping, busy, client, bot) else "disabled")
-        play_button.configure(state="normal" if ready and not listener_fault and not stopping and not busy and client is None else "disabled")
+        play_button.configure(state="normal" if not shutdown_requested and ready and not listener_fault and not stopping and not busy and client is None else "disabled")
         state_text.set("Server: " + ("stopped" if server is None else "saving" if stopping else "ready" if ready else "starting")
                        + " | Client: " + ("running" if client is not None else "closed")
                        + " | Bots: " + ("running" if bot is not None else "stopped")
@@ -1639,7 +1741,7 @@ def main(*, ui_smoke=False):
         # initial disabled state of operations that require an owned process.
         required = {
             "Play & server": (path_entry, browse_button, remember_button, signup_check, admin_check, dev_check,
-                              wizard_button, start_button, stop_button, play_button),
+                              wizard_button, start_button, stop_button, play_button, session_stop_button),
             "Client setup": (prepare_button, plan_button, verify_button, restore_button, content_button),
             "Bots & admin": (bots_start_button, bots_stop_button, admin_button, control_button),
             "Portraits": (portrait_check, portrait_entry, portrait_browse, portrait_remember,
@@ -1656,13 +1758,13 @@ def main(*, ui_smoke=False):
                 for widget in widgets:
                     if not widget.winfo_exists() or not str(widget).startswith(str(page) + "."):
                         raise ValueError("Launcher feature missing from page: " + title)
-            for widget in (play_button, stop_button, bots_start_button, bots_stop_button, admin_button,
+            for widget in (play_button, stop_button, session_stop_button, bots_start_button, bots_stop_button, admin_button,
                            control_button, portrait_preview, agency_folder_button, carbon_check):
                 if not widget.instate(("disabled",)):
                     raise ValueError("Unsafe initial GUI action state")
             if not all(widget.winfo_exists() for widget in (log_view, server_log_button, bot_log_button, progress)):
                 raise ValueError("Persistent log controls missing")
-            print("PASS: dark launcher GUI, five pages, 36 existing controls and safe initial states")
+            print("PASS: dark launcher GUI, five pages, 36 existing controls plus End session and safe initial states")
         finally:
             window.destroy()
         return

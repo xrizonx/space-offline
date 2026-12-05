@@ -12,6 +12,26 @@ SPEC.loader.exec_module(launcher)
 
 
 class LauncherTests(unittest.TestCase):
+    def test_session_shutdown_order_and_native_mismatch(self):
+        import itertools
+        for state in itertools.product((False, True), repeat=6):
+            client, bots, bots_stopping, server, server_stopping, portrait = state
+            expected = ("close-client" if client else
+                        ("wait-bots" if bots_stopping else "stop-bots") if bots else
+                        ("wait-server" if server_stopping else "stop-server") if server else
+                        "stop-portraits" if portrait else "done")
+            self.assertEqual(launcher.shutdown_plan(state), expected)
+            with mock.patch.object(launcher, "native_command", return_value=mock.Mock(stdout=(expected + "\n").encode())):
+                self.assertEqual(launcher.shutdown_plan(state, native=True), expected)
+        state = (True, True, False, True, False, True)
+        with mock.patch.object(launcher, "native_command", return_value=mock.Mock(stdout=b"stop-server\n")):
+            with self.assertRaisesRegex(ValueError, "disagrees"):
+                launcher.shutdown_plan(state, native=True)
+        with self.assertRaises(ValueError):
+            launcher.shutdown_plan((False,) * 5)
+        with self.assertRaises(ValueError):
+            launcher.shutdown_plan((0,) * 6)
+
     def test_interrupted_preparation_blocks_startup(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

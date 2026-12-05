@@ -253,7 +253,7 @@ fn supervise(root: &Path, args: &[OsString], stop: &Path, log: &Path) -> Result<
                 }
             }
         }
-        std::thread::sleep(Duration::from_millis(250));
+        eve_server::game_clock::clock::wall_sleep(Duration::from_millis(250));
     }
 }
 
@@ -290,7 +290,7 @@ fn supervision(args: &[OsString]) -> Option<Result<i32, String>> {
                         eprintln!("fixture-stop");
                         return Ok(7);
                     }
-                    std::thread::sleep(Duration::from_millis(100));
+                    eve_server::game_clock::clock::wall_sleep(Duration::from_millis(100));
                 }
                 Err("Fixture timed out waiting for cooperative stop".into())
             }

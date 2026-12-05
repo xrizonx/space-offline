@@ -211,7 +211,7 @@ def shutdown_fixture(binary):
         ((0, 0, 0, 0, 0, 1), "stop-portraits"),
         ((0, 0, 0, 0, 0, 0), "done"),
     ]:
-        actual = launcher.native_command("shutdown-next", *state, binary=binary).stdout.decode().strip()
+        actual = launcher.shutdown_plan(tuple(map(bool, state)), native=True, binary=binary)
         if actual != expected:
             raise ValueError("Native session shutdown order mismatch")
     print("PASS: ordered native session shutdown policy")

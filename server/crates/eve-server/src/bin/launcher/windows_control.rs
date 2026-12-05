@@ -7,7 +7,8 @@ use std::path::Path;
 fn owned(port: u16, pid: u32) -> Result<(), String> {
     use std::process::{Command, Stdio};
     use std::os::windows::process::CommandExt;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+    use eve_server::game_clock::clock;
     if ![26000, 8090].contains(&port) || pid == 0 { return Err("Invalid local listener request".into()); }
     let root = std::env::var_os("SystemRoot").map(std::path::PathBuf::from)
         .filter(|p| p.is_absolute()).ok_or("Windows SystemRoot unavailable")?;
@@ -18,11 +19,11 @@ fn owned(port: u16, pid: u32) -> Result<(), String> {
         .env("SPACE_OFFLINE_LISTENER_PID", pid.to_string())
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
         .creation_flags(0x0800_0000).spawn().map_err(|e| e.to_string())?;
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = clock::wall() + Duration::from_secs(10);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return if status.success() { Ok(()) } else { Err("Local listener ownership not verified".into()) },
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) if clock::wall() < deadline => eve_server::game_clock::clock::wall_sleep(Duration::from_millis(50)),
             _ => {
                 // Only the bounded read-only OS query can be terminated.
                 let _ = child.kill(); let _ = child.wait();
