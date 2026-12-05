@@ -98,3 +98,7 @@ When native verification is enabled, Prepare/repair and Rebuild content use a Ru
 ## L5.7 qualification repair
 
 Build 60 failed the clock policy lint on the native restore port check. The maintenance socket connect now uses the sanctioned real-time clock boundary; game simulation timing and existing clock test stay unchanged. CI runs the clock test and native launcher units before the longer targeted suite, records separate native unit and executable smoke results, and requires both receipts for preview/full packaging. The integrated command reader no longer blocks on a full queue: a protocol fault triggers orderly drain. In-flight readiness/play callbacks respect recovery and shutdown state; content maintenance is blocked while portraits remain active. Full Verify runs its existing pending-marker recovery before the native integrity check. CI is still required before a cumulative test release.
+
+## L5.8 readiness and cancellation efficiency
+
+Native preview Build 61 (47509146819) succeeded. The next source revision batches the required game and optional dashboard listener ownership checks, including after the greeting. Both required ports must have exactly one IPv4 loopback listener owned by the expected PID. A disconnected integrated session cancels only its read-only OS query, not a server or bot. This retains the existing PowerShell OS adapter and adds no crates. Synthetic unit and executable smoke checks are included; qualification of this new revision remains pending.

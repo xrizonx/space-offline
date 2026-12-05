@@ -178,7 +178,7 @@ fn session(config: Config, server: Owned) -> Result<(), String> {
                         ["start-bot", stop, log] if children[1].is_none() && children[2].as_ref().is_some_and(|c| !c.stopping) => {
                             let result = if config.fixture { fixture_child(&config.root, 1) } else {
                                 let pid = children[2].as_ref().unwrap().child.id();
-                                super::windows_control::owned(26000, pid).and_then(|_| {
+                                super::windows_control::owned_cancellable(26000, pid, || disconnected.load(Ordering::Acquire)).and_then(|_| {
                                     if disconnected.load(Ordering::Acquire) { return Err("Session closing".into()); }
                                     config.bot(Path::new(stop), Path::new(log))
                                 })
@@ -195,7 +195,7 @@ fn session(config: Config, server: Owned) -> Result<(), String> {
                         ["start-client", directory, credential] if children[0].is_none() && children[2].as_ref().is_some_and(|c| !c.stopping) => {
                             let result = if config.fixture { fixture_child(&config.root, 0) } else {
                                 let pid = children[2].as_ref().unwrap().child.id();
-                                super::windows_control::owned(26000, pid).and_then(|_| {
+                                super::windows_control::owned_cancellable(26000, pid, || disconnected.load(Ordering::Acquire)).and_then(|_| {
                                     if disconnected.load(Ordering::Acquire) { return Err("Session closing".into()); }
                                     config.client(Path::new(directory), credential)
                                 })

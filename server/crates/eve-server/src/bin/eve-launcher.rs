@@ -383,6 +383,7 @@ fn run() -> Result<(), String> {
         println!("prefs-write ROOT client|portrait FOLDER ENABLED");
         println!("prepare-private DIRECTORY");
         println!("listener-owned PORT PID");
+        println!("listeners-owned PID ADMIN (verify required local listeners)");
         println!("server-ready ROOT PID ADMIN");
         println!("bundle-verify ROOT (read-only pinned bundle integrity)");
         println!("client-verify ROOT OFFLINE_CLIENT (read-only files, backups and resources)");

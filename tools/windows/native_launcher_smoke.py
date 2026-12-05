@@ -131,6 +131,20 @@ def listener_fixture(binary):
         sock.bind(("127.0.0.1", 26000))
         sock.listen()
         launcher.native_command("listener-owned", 26000, os.getpid(), binary=binary, timeout=12)
+        launcher.native_command("listeners-owned", os.getpid(), 0, binary=binary, timeout=12)
+        with socket.socket() as dashboard:
+            dashboard.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            dashboard.bind(("127.0.0.1", 8090))
+            dashboard.listen()
+            launcher.native_command("listeners-owned", os.getpid(), 1, binary=binary, timeout=12)
+            wrong_owner = subprocess.run([str(binary), "listeners-owned", "1", "1"],
+                                         capture_output=True, timeout=12)
+            if wrong_owner.returncode == 0:
+                raise ValueError("Wrong listener owner accepted")
+        missing = subprocess.run([str(binary), "listeners-owned", str(os.getpid()), "1"],
+                                 capture_output=True, timeout=12)
+        if missing.returncode == 0:
+            raise ValueError("Missing dashboard listener accepted")
         wrong = subprocess.run([str(binary), "listener-owned", "26000", "0"], capture_output=True, timeout=12)
         if wrong.returncode == 0:
             raise ValueError("Invalid PID accepted")
