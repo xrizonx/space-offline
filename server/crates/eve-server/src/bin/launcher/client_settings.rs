@@ -51,6 +51,56 @@ fn inspect_prefs(data: &[u8], strict: bool) -> Result<(), String> {
     Ok(())
 }
 
+// Pure bounded byte transformation. Preserve unrelated lines and their
+// original line endings; append missing required keys in manifest order.
+// The caller owns the receipt and atomic publication, not this function.
+fn rewrite_prefs(data: &[u8]) -> Result<Vec<u8>, String> {
+    if data.len() as u64 > MAX_PREFS { return Err("Client preferences exceed limit".into()); }
+    inspect_prefs(data, false)?;
+    let mut out = Vec::with_capacity(data.len().saturating_add(256));
+    let mut seen = [false; REQUIRED.len()];
+    for raw in data.split_inclusive(|&b| b == b'\n') {
+        let (line, eol): (&[u8], &[u8]) = if let Some(line) = raw.strip_suffix(b"\r\n") {
+            (line, b"\r\n")
+        } else if let Some(line) = raw.strip_suffix(b"\n") {
+            (line, b"\n")
+        } else { (raw, b"") };
+        if let Some(eq) = line.iter().position(|&b| b == b'=') {
+            if let Some(i) = REQUIRED.iter().position(|&(name, _)| name == trim_ascii(&line[..eq])) {
+                seen[i] = true;
+                let (name, value) = REQUIRED[i];
+                if &line[eq+1..] != value {
+                    out.extend_from_slice(name);
+                    out.push(b'=');
+                    out.extend_from_slice(value);
+                    out.extend_from_slice(eol);
+                    continue;
+                }
+            }
+        }
+        out.extend_from_slice(raw);
+    }
+    for (i, &(name, value)) in REQUIRED.iter().enumerate() {
+        if seen[i] { continue; }
+        if !out.is_empty() && !out.ends_with(b"\n") { out.extend_from_slice(b"\r\n"); }
+        out.extend_from_slice(name);
+        out.push(b'=');
+        out.extend_from_slice(value);
+        out.extend_from_slice(b"\r\n");
+    }
+    if out.len() as u64 > MAX_PREFS { return Err("Prepared preferences exceed limit".into()); }
+    validate_prefs(&out)?;
+    Ok(out)
+}
+
+pub(super) fn transform_pipe() -> Result<(), String> {
+    use std::io::{self, Write};
+    let mut data = Vec::new();
+    io::stdin().lock().take(MAX_PREFS+1).read_to_end(&mut data).map_err(|_|"Cannot read preference input")?;
+    let out = rewrite_prefs(&data)?;
+    io::stdout().lock().write_all(&out).map_err(|_|"Cannot return prepared preferences".into())
+}
+
 fn validate_prefs(data: &[u8]) -> Result<(), String> {
     inspect_prefs(data, true)
 }
@@ -294,6 +344,17 @@ mod tests{
         for data in [&b"breakpadUpload=0\nbreakpadUpload=0"[..], &b"http=x"[..], &b"networkLogging=0"[..]] {
             assert!(inspect_prefs(data,false).is_err());
         }
+    }
+    #[test]
+    fn rewrite_preserves_unrelated_bytes_and_is_idempotent() {
+        let data = b"# fixture\r\nother=\xff\nbreakpadUpload=7\r\nlast=yes";
+        let expected = b"# fixture\r\nother=\xff\nbreakpadUpload=0\r\nlast=yes\r\nsentry_io_dsn=http://0@127.0.0.1:9/0\r\nchatserver_disable_tls=1\r\n";
+        let out = rewrite_prefs(data).unwrap();
+        assert_eq!(out, expected);
+        assert_eq!(rewrite_prefs(&out).unwrap(), out);
+        assert!(rewrite_prefs(b"breakpadUpload=0\nbreakpadUpload=0").is_err());
+        assert!(rewrite_prefs(b"http=forbidden").is_err());
+        assert!(rewrite_prefs(&vec![0; MAX_PREFS as usize+1]).is_err());
     }
     #[test]
     fn fresh_profile_plan_is_read_only() {

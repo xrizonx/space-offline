@@ -366,6 +366,7 @@ fn run() -> Result<(), String> {
                 raw.to_str().ok_or("Invalid raw hash")?,expected.to_str().ok_or("Invalid canonical hash")?);
         }
     }
+    if args.len() == 1 && args[0] == "client-prefs-transform" { return client_settings::transform_pipe(); }
     if let Some(result) = client_settings::fixture(&args) { return result; }
     if let Some(result) = session_runtime::run(&args) { return result; }
     if let Some(result) = preferences::run(&args) { return result; }
@@ -392,6 +393,7 @@ fn run() -> Result<(), String> {
         println!("client-launch-verify ROOT OFFLINE_CLIENT (complete read-only verification and launch JSON)");
         println!("client-settings-plan ROOT OFFLINE_CLIENT (read-only preference preflight)");
         println!("client-settings-verify ROOT OFFLINE_CLIENT (read-only preference and cache gate)");
+        println!("client-prefs-transform (bounded preference bytes on stdin/stdout; no file writes)");
         println!("client-maintenance-plan ROOT OFFLINE_CLIENT (read-only file and backup states)");
         println!("bytecode-unpack ROOT OFFLINE_CLIENT FRESH_STAGE (inert pinned local data)");
         println!("client-restore-files ROOT OFFLINE_CLIENT confirm-closed-and-copy-write (original files only)");

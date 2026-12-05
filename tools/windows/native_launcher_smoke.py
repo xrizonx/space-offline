@@ -665,6 +665,34 @@ def bytecode_extraction_fixture(binary):
     print("PASS: native inert bytecode extraction, duplicate winner, path and link refusal, bounded invalid stream")
 
 
+def native_prefs_transform_fixture(binary):
+    import json
+    spec = importlib.util.spec_from_file_location("patcher_fixture", launcher.ROOT / "tools/eve_patch.py")
+    patcher = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(patcher)
+    required = json.loads((launcher.ROOT / "tools/patches/3720952.json").read_text(encoding="utf-8"))["prefs"]["set"]
+    for data in (b"", b"# fixture\r\nother=\xff\nbreakpadUpload=7\r\nlast=yes",
+                 b"breakpadUpload=0\nsentry_io_dsn=wrong\nchatserver_disable_tls=0"):
+        expected = data
+        for key, value in required.items():
+            if patcher.prefs_get(expected, key) != value:
+                expected = patcher.prefs_set(expected, key, value)
+        result = subprocess.run([str(binary), "client-prefs-transform"], input=data,
+                                capture_output=True, timeout=15, check=True)
+        if result.stdout != expected:
+            raise ValueError("Native preference transform parity failed")
+        again = subprocess.run([str(binary), "client-prefs-transform"], input=result.stdout,
+                               capture_output=True, timeout=15, check=True)
+        if again.stdout != result.stdout:
+            raise ValueError("Native preference transform was not idempotent")
+    for bad in (b"breakpadUpload=0\nbreakpadUpload=0", b"http=forbidden", b"x" * (4*1024*1024+1)):
+        result = subprocess.run([str(binary), "client-prefs-transform"], input=bad,
+                                capture_output=True, timeout=15)
+        if result.returncode == 0 or result.stdout:
+            raise ValueError("Native preference transform accepted invalid input")
+    print("PASS: native preference byte parity, idempotence and refusal")
+
+
 def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
     stop = launcher.ROOT / "var/windows/marker with spaces.stop"
@@ -706,6 +734,7 @@ def main():
     client_provenance_fixture(binary)
     canonical_archive_fixture(binary)
     client_settings_fixture(binary)
+    native_prefs_transform_fixture(binary)
     maintenance_refusal_fixture(binary)
     bytecode_extraction_fixture(binary)
     if sys.platform == "win32":

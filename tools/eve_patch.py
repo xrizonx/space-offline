@@ -60,6 +60,7 @@ import json
 import os
 import re
 import struct
+import subprocess
 import sys
 import zlib
 from pathlib import Path
@@ -1228,8 +1229,53 @@ def cmd_plan(c):
     return 0
 
 
+def native_prefs_transform(data, changes):
+    """Optional Windows preview: compare the pure Rust transform to the legacy bytes.
+    The existing Python writer retains the exclusive prior-value receipt and publication.
+    """
+    if len(data) > 4 * 1024 * 1024:
+        raise Refuse("native preferences exceed input limit")
+    binary = REPO / "out/windows-build/x86_64-pc-windows-msvc/release/eve-launcher.exe"
+    expected = data
+    for k, v in changes.items():
+        expected = prefs_set(expected, k, v)
+    try:
+        result = subprocess.run([str(binary), "client-prefs-transform"], input=data,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                cwd=REPO, timeout=15, check=True,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        raise Refuse("native preference transformation refused; no fallback write") from None
+    if result.stdout != expected:
+        raise Refuse("native preference transformation differs from legacy policy")
+    return result.stdout
+
+
+def native_prefs_path(path, *, allow_missing=False):
+    """Refuse linked preference destinations, prior receipts and staging paths."""
+    for part in (path, *path.parents):
+        try:
+            st = part.lstat()
+        except FileNotFoundError:
+            if allow_missing:
+                continue
+            raise Refuse("native preference input disappeared") from None
+        if part.is_symlink() or getattr(st, "st_file_attributes", 0) & 0x400:
+            raise Refuse("linked native preference path refused")
+        if part == path:
+            if not part.is_file() or st.st_nlink != 1:
+                raise Refuse("native preference file must be regular and independent")
+        elif not part.is_dir():
+            raise Refuse("native preference parent is not a directory")
+
+
 def cmd_apply(c):
     write_guards(c)
+    native_prefs = getattr(c.args, "native_prefs", False)
+    if native_prefs and (os.name != "nt" or c.build != "3720952" or
+                         c.server != "127.0.0.1" or c.client.name.lower() != "tq-offline" or
+                         c.args.prefs or c.only or c.tiers != set(TIERS)):
+        raise Refuse("native preferences require the complete pinned Windows offline profile")
     clean_tmp(c)
     st = states(c)
     actions, refusals = make_plan(c, st)
@@ -1242,8 +1288,21 @@ def cmd_apply(c):
     # made (a member that does not fit its slot on this host's zlib, a changed
     # file) refuses before the first write. Only then are files written.
     made = {}
+    planned_prefs = {}
     try:
         for a in actions:
+            if native_prefs and a[0] == "prefs":
+                _, p, ch, create = a
+                native_prefs_path(p, allow_missing=create)
+                prior = p.with_name(p.name + PRIOR)
+                native_prefs_path(prior, allow_missing=True)
+                for destination in (tmp_of(p), tmp_of(prior)):
+                    if destination.exists() or destination.is_symlink():
+                        raise Refuse("occupied preference staging path; inspect before retry")
+                if not create and p.stat().st_size > 4 * 1024 * 1024:
+                    raise Refuse("native preferences exceed input limit")
+                old = b"" if create else p.read_bytes()
+                planned_prefs[p] = (old, native_prefs_transform(old, ch))
             if a[0] != "patch":
                 continue
             e = c.m["files"][a[1]]
@@ -1279,17 +1338,31 @@ def cmd_apply(c):
                     atomic_write(p, made[a[1]], e["sha256_patched"])
             else:
                 _, p, ch, create = a
+                if native_prefs:
+                    native_prefs_path(p, allow_missing=create)
+                    if create and p.exists():
+                        raise Refuse("native preference destination appeared during preparation", 1)
                 if create:
                     p.parent.mkdir(parents=True, exist_ok=True)
                     data = b""
                 else:
                     data = p.read_bytes()
+                if native_prefs and data != planned_prefs[p][0]:
+                    raise Refuse("native preferences changed during preparation", 1)
                 prior = p.with_name(p.name + PRIOR)
+                if native_prefs:
+                    native_prefs_path(prior, allow_missing=True)
+                    for destination in (tmp_of(p), tmp_of(prior)):
+                        if destination.exists() or destination.is_symlink():
+                            raise Refuse("occupied preference staging path; inspect before retry", 1)
                 if not prior.exists():
                     rec = {k: prefs_get(data, k) for k in c.m["prefs"]["set"]}
                     atomic_write(prior, json.dumps({"schema": 1, "created": create, "prior": rec}, indent=1).encode())
-                for k, v in ch.items():
-                    data = prefs_set(data, k, v)
+                if native_prefs:
+                    data = planned_prefs[p][1]
+                else:
+                    for k, v in ch.items():
+                        data = prefs_set(data, k, v)
                 atomic_write(p, data)
     except OSError as err:
         # A locked file (Windows) or a full disk: each file is whole, but the
@@ -1440,6 +1513,7 @@ def parser():
     ap.add_argument("--prefs", action="append", help="a prefs.ini path (repeatable); default: found from --client")
     ap.add_argument("--resfiles", help="the ResFiles directory (default: ../ResFiles beside the install)")
     ap.add_argument("--no-resfiles", action="store_true", help="skip the ResFiles completeness check")
+    ap.add_argument("--native-prefs", action="store_true", help="experimental Windows pinned native preference transform on apply")
     ap.add_argument("--allow-real", action="store_true", help="allow writing an install named tq")
     ap.add_argument("--server", help="our server address (revert ignores it and reverts every prefs.ini it finds): launch-env (default from the manifest); apply/verify/plan/status pick that server's settings folder (default tranquility)")
     ap.add_argument("--json", action="store_true", help="launch-env: JSON instead of lines")

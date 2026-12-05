@@ -131,7 +131,10 @@ def run_action(selected, action, confirmed, write_confirmed=False, cache_confirm
         cachefolder.configure(client, cache_confirmed)
         # apply already runs full do_verify, even when no writes are required.
         # Avoid scanning the entire resource cache a second time.
-        run(patch_command(client, "apply"))
+        apply = patch_command(client, "apply")
+        if native:
+            apply.append("--native-prefs")
+        run(apply)
         inspect_start_ini(client, prepared=True)
         if native:
             native_maintenance(client, "client-settings-verify")

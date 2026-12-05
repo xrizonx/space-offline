@@ -66,8 +66,10 @@ class ClientSetupTests(unittest.TestCase):
                 mock.patch.object(setup.cachefolder, "configure", side_effect=lambda *a: calls.append("cache")), \
                 mock.patch.object(setup.launcher, "content_prepare_command", return_value=["content"]), \
                 mock.patch.object(setup.launcher, "verify_native_bundle", side_effect=lambda **kw: calls.append("bundle")), \
-                mock.patch.object(setup.subprocess, "run", side_effect=lambda cmd, **kw: calls.append(cmd[3] if len(cmd)>3 else cmd[0])):
+                mock.patch.object(setup.subprocess, "run", side_effect=lambda cmd, **kw: calls.append(cmd[3] if len(cmd)>3 else cmd[0])) as run:
             setup.run_action(str(client), "prepare", True, True, True, native=True)
+            apply = next(c.args[0] for c in run.call_args_list if len(c.args[0]) > 3 and c.args[0][3] == "apply")
+            self.assertIn("--native-prefs", apply)
             self.assertEqual(calls, ["client-maintenance-plan", "client-settings-plan", "--probe",
                                      "plan", "cache", "apply", "client-settings-verify", "content", "bundle"])
             calls.clear()

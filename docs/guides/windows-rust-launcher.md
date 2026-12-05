@@ -106,3 +106,7 @@ Native preview Build 61 (47509146819) succeeded. The next source revision batche
 ## L5.9 preparation qualification
 
 Experimental native Plan/Prepare now checks the selected offline profile before the legacy writer or cache registry changes. Missing or incorrect required values are repairable, while duplicate required or forbidden keys refuse. After apply, native settings and cache checks run before extraction; native bundle and source verification must pass after publication before success is reported. The receipt-aware patch writer, cache mutation and domain extraction remain Python. No proprietary client has been used in these synthetic tests; cumulative CI and operator acceptance remain necessary.
+
+## L6.1 native preference transformation
+
+The optional native Prepare path now invokes a bounded Rust preference byte transform before the legacy patcher's write loop. Its exact output must agree with the existing Python policy; disagreement is a refusal, not a fallback. The writer keeps existing prior receipts and restoration behavior. This migrates the transformation, not the complete write transaction or registry mutation. Synthetic parity and idempotence fixtures are included; Windows CI and operator testing remain pending.
