@@ -477,6 +477,12 @@ New-Button $setup 'semanticDogma' 'Extract native dogma / skills preview' { Try-
         Queue-Run @((Job 'Native dogma and skills extraction' @('semantic-dogma',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
     }
 } }
+New-Button $setup 'semanticLocalization' 'Extract native English localization' { Try-UI {
+    $c=Selected-Client
+    if ([Windows.Forms.MessageBox]::Show('Decode pinned English message IDs and raw text into a separate local out directory? This is data-only; localization tokens are not evaluated and runtime content is not replaced. Close game processes first.','Native localization preview','YesNo','Information') -eq 'Yes') {
+        Queue-Run @((Job 'Native English localization extraction' @('semantic-localization',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
+    }
+} }
 New-Button $setup 'patchPlan' 'Generate and verify pinned files (dry run)' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Native binary generation check' @('client-patch-plan',$root,$c))) } }
 New-Button $setup 'planClient' 'Plan client preparation' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Inspect pinned file states' @('client-maintenance-plan',$root,$c)),(Job 'Inspect client settings' @('client-settings-plan',$root,$c))) } }
 New-Button $setup 'verifyClient' 'Verify prepared client' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Verify client and settings' @('client-launch-verify',$root,$c)),(Job 'Verify content provenance' @('bundle-verify-client',$root,$c))) } }
@@ -1082,7 +1088,7 @@ $form.PerformLayout()
 foreach ($page in $tabs.TabPages) { Reflow-Page $page.Controls[0] }
 try {
     if ($smoke) {
-        if ($tabs.TabPages.Count -ne 6 -or $script:buttons.Count -ne 52) { throw 'Desktop control inventory mismatch' }
+        if ($tabs.TabPages.Count -ne 6 -or $script:buttons.Count -ne 53) { throw 'Desktop control inventory mismatch' }
         if ($loginButton.Enabled -or $closeClient.Enabled -or -not $passwordBox.UseSystemPasswordChar) { throw 'Desktop client controls unsafe at startup' }
         if ($botStart.Enabled -or $botStop.Enabled -or $dashboard.Enabled -or $modeBox.SelectedIndex -ne 0) { throw 'Unsafe initial admin state' }
         if (@($adminButtons + $botActionButtons + @($restartGroup) | Where-Object Enabled).Count -ne 0) { throw 'Admin actions enabled before ownership' }

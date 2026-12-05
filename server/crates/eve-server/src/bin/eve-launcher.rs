@@ -40,6 +40,8 @@ mod bytecode_extract;
 mod semantic_taxonomy;
 #[path = "launcher/semantic_dogma.rs"]
 mod semantic_dogma;
+#[path = "launcher/semantic_localization.rs"]
+mod semantic_localization;
 #[path = "launcher/desktop.rs"]
 mod desktop;
 #[path = "launcher/client_patch.rs"]
@@ -391,6 +393,9 @@ fn run() -> Result<(), String> {
         if cmd == "bytecode-unpack" { return bytecode_extract::run(Path::new(root),Path::new(client),Path::new(stage)); }
     }
     if let [cmd, root, client, confirm] = args.as_slice() {
+        if cmd == "semantic-localization" {
+            return semantic_localization::run(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
+        }
         if cmd == "semantic-dogma" {
             return semantic_dogma::run(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
         }
