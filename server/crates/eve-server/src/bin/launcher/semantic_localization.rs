@@ -61,6 +61,7 @@ pub(super) struct Graph{
     pub(super) nodes:Vec<Node>,stack:Vec<usize>,memo:BTreeMap<u32,usize>,text:usize,edges:usize
 }
 impl Graph{
+    pub(super) fn from_schema_nodes(nodes:Vec<Node>)->Self{Self{nodes,stack:Vec::new(),memo:BTreeMap::new(),text:0,edges:0}}
     fn new()->Self{Self{nodes:Vec::new(),stack:Vec::new(),memo:BTreeMap::new(),text:0,edges:0}}
     fn push(&mut self,id:usize)->Result<(),String>{
         if self.stack.len()>=MAX_STACK{return Err("Localization stack limit".into());}

@@ -160,7 +160,7 @@ def main():
                 id=uuid.uuid4().hex
                 native(binary,"semantic-classic",client,id)
                 stage=ROOT/"out"/f"semantic-classic-{id}"
-                for stem in ("asteroidcountbytypeidbeltid","solarsystemcontent"):
+                for stem in ("asteroidcountbytypeidbeltid","solarsystemcontent","regions","constellations","systems"):
                     compare(classic_actual(stage/(stem+".jsonl")),classic_rows(local,"res:/staticdata/"+stem+".static"),stem,same_json)
         except Exception as exc:
             failed+=1

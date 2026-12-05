@@ -9,6 +9,7 @@ const ITEMS:usize=1_000_000;
 const DEPTH:usize=48;
 const MAX_VALUE:usize=16*1024*1024;
 const RESOURCES:[&str;2]=["res:/staticdata/asteroidcountbytypeidbeltid.static","res:/staticdata/solarsystemcontent.static"];
+const SIDECARS:[&str;3]=["regions","constellations","systems"];
 type R<T>=Result<T,String>;
 fn bad()->String{"Unsupported or malformed classic FSD schema/data".into()}
 fn span(d:&[u8],at:usize,n:usize)->R<&[u8]>{d.get(at..at.checked_add(n).ok_or_else(bad)?).ok_or_else(bad)}
@@ -257,6 +258,9 @@ fn embedded(raw:&[u8])->R<(Schema,&[u8])>{
 }
 fn extract(raw:&[u8],out:&mut impl Write)->R<usize>{
     let (schema,data)=embedded(raw)?;
+    extract_rows(&schema,data,out)
+}
+fn extract_rows(schema:&Schema,data:&[u8],out:&mut impl Write)->R<usize>{
     let Shape::Dict{value,sized}=&schema.shape else{return Err("Classic table root is not an integer dictionary".into());};
     let rows=dict_rows(data,*sized)?;
     let mut bytes=0u64;
@@ -308,6 +312,18 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->R<()>{
         receipt.push_str(&format!("file\t{filename}\t{rows}\t{}\t{md5}\n",digest(&stage,&filename)?));
         println!("Classic preview: {filename}, {rows} primary rows");
     }
+    for stem in SIDECARS{
+        let (raw,md5)=load(client,&format!("res:/staticdata/{stem}.static"))?;
+        let (schema_bytes,schema_md5)=load(client,&format!("res:/staticdata/{stem}.schema"))?;
+        let (graph,root)=super::semantic_yaml::parse(&schema_bytes)?;
+        let schema=compile(&graph,root,0,&mut 100000)?;
+        let filename=format!("{stem}.jsonl");
+        let mut w=BufWriter::new(OpenOptions::new().write(true).create_new(true).open(stage.join(&filename)).map_err(|e|e.to_string())?);
+        let rows=extract_rows(&schema,&raw,&mut w).map_err(|e|format!("{stem}: {e}"))?;
+        w.flush().and_then(|_|w.get_ref().sync_all()).map_err(|e|e.to_string())?;drop(w);
+        receipt.push_str(&format!("file\t{filename}\t{rows}\t{}\t{md5}\nschema\t{stem}\t{schema_md5}\n",digest(&stage,&filename)?));
+        println!("Classic sidecar preview: {filename}, {rows} primary rows");
+    }
     let mut w=OpenOptions::new().write(true).create_new(true).open(stage.join("COMPLETE")).map_err(|e|e.to_string())?;
     w.write_all(receipt.as_bytes()).and_then(|_|w.sync_all()).map_err(|e|e.to_string())?;drop(w);
     fresh(&final_dir)?;fs::rename(&stage,&final_dir).map_err(|e|e.to_string())?;
@@ -322,6 +338,13 @@ mod tests{
         let (s,d)=embedded(&raw).unwrap();
         let mut out=String::new();decode(&s,d,&mut out,0,&mut 10).unwrap();assert_eq!(out,"123");
         assert!(parse_schema(b"cos\nsystem\n(tR.").is_err());
+    }
+    #[test]fn yaml_schema_compiles_and_decodes(){
+        let (g,id)=super::super::semantic_yaml::parse(b"type: object\nattributes: {a: &s {type: int, size: 4}, b: *s}\nconstantAttributeOffsets: {a: 0, b: 4}\nsize: 8\n").unwrap();
+        let s=compile(&g,id,0,&mut 100).unwrap();
+        let mut out=String::new();
+        decode(&s,&[1,0,0,0,2,0,0,0],&mut out,0,&mut 100).unwrap();
+        assert_eq!(out,r#"{"a":1,"b":2}"#);
     }
     #[test]fn checked_integer_footer(){
         // one invented key and four-byte scalar, footer at 8, end at 20

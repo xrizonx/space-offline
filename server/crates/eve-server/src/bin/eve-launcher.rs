@@ -44,6 +44,8 @@ mod semantic_dogma;
 mod semantic_localization;
 #[path = "launcher/semantic_classic.rs"]
 mod semantic_classic;
+#[path = "launcher/semantic_yaml.rs"]
+mod semantic_yaml;
 #[path = "launcher/desktop.rs"]
 mod desktop;
 #[path = "launcher/client_patch.rs"]
