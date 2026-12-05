@@ -8,6 +8,9 @@ use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use std::time::Duration;
 use std::path::{Path, PathBuf};
 
+#[path = "launcher/portraits.rs"]
+mod portrait_index;
+
 const HOST: &str = "127.0.0.1";
 const GAME: &str = "127.0.0.1:26000";
 const ADMIN: &str = "127.0.0.1:8090";
@@ -218,16 +221,17 @@ fn supervise(root: &Path, args: &[OsString], stop: &Path, log: &Path) -> Result<
         }
     }
     let mut marked = false;
-    let mut warned = false;
+    let mut status_warned = false;
+    let mut stop_warned = false;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return Ok(status.code().unwrap_or(1)),
             Ok(None) => {}
             Err(_) => {
                 requested.store(true, Ordering::Release);
-                if !warned {
+                if !status_warned {
                     eprintln!("Child status unavailable; requesting cooperative stop");
-                    warned = true;
+                    status_warned = true;
                 }
             }
         }
@@ -235,7 +239,7 @@ fn supervise(root: &Path, args: &[OsString], stop: &Path, log: &Path) -> Result<
             match request_stop(stop) {
                 Ok(()) => marked = true,
                 Err(e) => {
-                    if !warned { eprintln!("Cooperative stop marker failed; retrying: {e}"); warned = true; }
+                    if !stop_warned { eprintln!("Cooperative stop marker failed; retrying: {e}"); stop_warned = true; }
                 }
             }
         }
@@ -291,6 +295,11 @@ fn supervision(args: &[OsString]) -> Option<Result<i32, String>> {
 
 fn run() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let [cmd, root, bundle, world] = args.as_slice() {
+        if cmd == "portrait-index" {
+            return portrait_index::run(Path::new(root), Path::new(bundle), Path::new(world));
+        }
+    }
     if let Some(result) = supervision(&args) {
         std::process::exit(result?);
     }
@@ -300,6 +309,7 @@ fn run() -> Result<(), String> {
         println!("bot-plan ROOT CONTROL STOP DEV");
         println!("supervise-server ROOT STOP SIGNUP DEV CONTROL_OR_EMPTY DIAGNOSTICS_OR_EMPTY LOG");
         println!("supervise-bot ROOT CONTROL STOP DEV LOG");
+        println!("portrait-index ROOT BUNDLE STOPPED_WORLD");
         return Ok(());
     }
     let output = encode(&plan(&args)?)?;

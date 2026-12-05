@@ -171,15 +171,81 @@ def portrait_summary(library):
             f"{counts['invalid']:,} invalid | {counts['unknown_id']:,} unmatched files")
 
 
-def prepare_portraits(folder, enabled, bundle=BUNDLE, world=WORLD):
+def native_portrait_library(folder, bundle, world, *, binary=None):
+    """Use the native read-only index, retaining the existing validated HTTP reader."""
+    import collections
+    root = portraits.safe_root(folder)
+    binary = BIN / "eve-launcher.exe" if binary is None else Path(binary)
+    refuse_linked_path(binary)
+    # These files are read-only; the established preflight/selected-world
+    # checks still run in Python. Never use a server-supplied path.
+    result = subprocess.run([str(binary), "portrait-index", str(root), str(bundle), str(world)],
+                            cwd=ROOT, capture_output=True, check=True, timeout=180,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    data = result.stdout
+    if not data.endswith(b"\0") or len(data) > 32 * 1024 * 1024:
+        raise ValueError("Malformed native portrait index")
+    fields = iter(data[:-1].decode("utf-8", errors="strict").split("\0"))
+    if next(fields, None) != "portrait-index-1":
+        raise ValueError("Unknown portrait index protocol")
+    library = portraits.Library.__new__(portraits.Library)
+    library.root = root
+    library.index = {}
+    library.duplicates = set()
+    library.stats = collections.Counter()
+    allowed = {"images", "agents", "players", "missing_agents", "missing_players",
+               "duplicate", "invalid", "unknown_id", "unsupported_size"}
+    npc = portraits.agent_ids(bundle)
+    pilots = portraits.player_ids(world) - npc
+    for kind in fields:
+        if kind == "stat":
+            name, value = next(fields, ""), next(fields, "")
+            if name not in allowed or name in library.stats or not re.fullmatch(r"[0-9]{1,7}", value):
+                raise ValueError("Invalid portrait count")
+            library.stats[name] = int(value)
+        elif kind == "image":
+            raw_id, raw_size, fmt, rel = (next(fields, "") for _ in range(4))
+            if not re.fullmatch(r"[1-9][0-9]{0,18}", raw_id) or not re.fullmatch(r"[0-9]{1,4}", raw_size):
+                raise ValueError("Invalid native image key")
+            aid, size = int(raw_id), int(raw_size)
+            relative = Path(rel)
+            if (aid not in npc and aid not in pilots or size not in portraits.SIZES | {0}
+                    or fmt not in {"jpg", "png"} or not rel or relative.anchor
+                    or ".." in relative.parts):
+                raise ValueError("Invalid native image entry")
+            key = (aid, size or None, fmt)
+            if key in library.index:
+                raise ValueError("Duplicate native image key")
+            library.index[key] = root / relative
+        else:
+            raise ValueError("Unknown native portrait index record")
+    matched = {key[0] for key in library.index}
+    expected = {"images": len(library.index), "agents": len(matched & npc),
+                "players": len(matched & pilots), "missing_agents": len(npc - matched),
+                "missing_players": len(pilots - matched)}
+    if set(library.stats) != allowed or any(library.stats[k] != v for k, v in expected.items()):
+        raise ValueError("Native portrait coverage mismatch")
+    return library
+
+
+def prepare_portraits(folder, enabled, bundle=BUNDLE, world=WORLD, *, native=False):
     """Optional feature: failure must not prevent normal game startup."""
     if not enabled:
         return None, "Portrait service disabled."
     try:
         if not folder.strip():
             raise ValueError("Choose an existing portrait folder.")
-        library = portraits.Library(folder, portraits.agent_ids(bundle), portraits.player_ids(world))
-        report = portrait_summary(library)
+        warning = ""
+        if native:
+            try:
+                library = native_portrait_library(folder, bundle, world)
+                warning = "Native index | "
+            except (OSError, ValueError, subprocess.SubprocessError):
+                library = portraits.Library(folder, portraits.agent_ids(bundle), portraits.player_ids(world))
+                warning = "Native index unavailable; legacy fallback | "
+        else:
+            library = portraits.Library(folder, portraits.agent_ids(bundle), portraits.player_ids(world))
+        report = warning + portrait_summary(library)
         if not library.index:
             return None, "No usable matched portraits. " + report
         return library, report
@@ -313,12 +379,25 @@ class NativeChild:
         refuse_linked_path(binary)
         self.process = subprocess.Popen([str(binary), *map(str, command)], cwd=ROOT,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.DEVNULL,
+                                        stderr=subprocess.PIPE,
                                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         self.pid = None
+        self.started_at = time.monotonic()
+        self.error_tail = b""
+        self.error_reader = threading.Thread(target=self._read_errors, name="native-child-errors", daemon=True)
+        self.error_reader.start()
         self.handshake_error = False
         self.reader = threading.Thread(target=self._read_pid, name="native-child-pid", daemon=True)
         self.reader.start()
+
+    def _read_errors(self):
+        try:
+            while chunk := self.process.stderr.read1(4096):
+                self.error_tail = (self.error_tail + chunk)[-4096:]
+        except (OSError, ValueError):
+            pass
+        finally:
+            self.process.stderr.close()
 
     def _read_pid(self):
         try:
@@ -344,6 +423,9 @@ class NativeChild:
 
     def poll(self):
         result = self.process.poll()
+        if result is None and self.pid is None and time.monotonic() - self.started_at > 15:
+            self.handshake_error = True
+            self.request_stop()
         if result is not None:
             self.request_stop()
         return result
@@ -676,6 +758,7 @@ def main():
     native_core_enabled = tk.BooleanVar(value=native_available)
     active_native_core = False
     native_supervisor_enabled = tk.BooleanVar(value=False)
+    native_portraits_enabled = tk.BooleanVar(value=False)
     active_native_supervisor = False
     saved_portrait_folder, saved_portrait_enabled = load_portrait_settings()
     portrait_path = tk.StringVar(value=saved_portrait_folder)
@@ -749,6 +832,8 @@ def main():
     native_check.grid(sticky="w")
     native_supervisor_check = ttk.Checkbutton(frame, text="Experimental Rust process supervisor (server and bots)", variable=native_supervisor_enabled)
     native_supervisor_check.grid(sticky="w")
+    native_portraits_check = ttk.Checkbutton(frame, text="Experimental Rust portrait index (read-only, legacy HTTP listener)", variable=native_portraits_enabled)
+    native_portraits_check.grid(sticky="w")
     # CarbonIO is the network layer; do not disable it or invent a cosmetic flag.
     ttk.Checkbutton(frame, text="Hide Carbon.io overlay (awaiting verified client setting)", state="disabled").grid(sticky="w")
     portrait_panel = ttk.LabelFrame(frame, text="Agent and player portraits (local library)", padding=8)
@@ -799,7 +884,8 @@ def main():
             _, report = result
             portrait_status.set(report)
         selected_world = DEV_WORLD if dev.get() else WORLD
-        work(lambda: prepare_portraits(folder, True, world=selected_world), checked)
+        use_native = native_portraits_enabled.get()
+        work(lambda: prepare_portraits(folder, True, world=selected_world, native=use_native), checked)
 
     portrait_scan = ttk.Button(portrait_panel, text="Check coverage", command=check_portraits)
     portrait_scan.grid(row=1, column=3, padx=(6, 0))
@@ -913,6 +999,7 @@ def main():
         use_admin = options[0] or production_admin.get()
         capture_requested = agency_diagnostics.get() and start_after
         portrait_options = (portrait_path.get(), portrait_enabled.get() and start_after)
+        use_native_portraits = native_portraits_enabled.get()
         live_log = ROOT / "logs/windows" / ("setup-" + uuid.uuid4().hex + ".log")
         selected_log = live_log
         status.set(f"{action.capitalize()} running; progress is shown below.")
@@ -924,7 +1011,7 @@ def main():
                 if use_admin:
                     control_path = prepare_control_directory(dev=options[0])
             diag_path = prepare_diagnostic_directory() if capture_requested else None
-            return result, control_path, diag_path, prepare_portraits(*portrait_options, world=DEV_WORLD if options[0] else WORLD)
+            return result, control_path, diag_path, prepare_portraits(*portrait_options, world=DEV_WORLD if options[0] else WORLD, native=use_native_portraits)
         def finished(result):
             logpath, control_path, diag_path, portrait_result = result
             if action in ("prepare", "verify"):
@@ -973,11 +1060,12 @@ def main():
         selected = path.get()
         capture_requested = agency_diagnostics.get()
         portrait_options = (portrait_path.get(), portrait_enabled.get())
+        use_native_portraits = native_portraits_enabled.get()
         def prepare_server():
             server_preflight(selected, use_admin)
             control_path = prepare_control_directory(dev=options[0]) if use_admin else None
             diag_path = prepare_diagnostic_directory() if capture_requested else None
-            return (*options, control_path, diag_path, prepare_portraits(*portrait_options, world=DEV_WORLD if options[0] else WORLD))
+            return (*options, control_path, diag_path, prepare_portraits(*portrait_options, world=DEV_WORLD if options[0] else WORLD, native=use_native_portraits))
         status.set("Verifying content bundle, private controls and optional portrait library...")
         work(prepare_server, start_done)
 
@@ -1193,6 +1281,7 @@ def main():
             portrait_status.set("Portrait service stopped." if failure is None else "Portrait service failed: " + failure)
         if bot is not None and bot.poll() is not None:
             code = bot.returncode
+            bot_detail = bot.error_tail.decode("utf-8", errors="replace").strip() if isinstance(bot, NativeChild) else ""
             bot = None
             bot_stopping = False
             if bot_stopfile is not None and code == 0:
@@ -1200,7 +1289,7 @@ def main():
                     bot_stopfile.unlink(missing_ok=True)
                 except OSError:
                     pass
-            status.set(f"Bot worker exited ({code}). Logs: logs/windows")
+            status.set(f"Bot worker exited ({code}). Logs: logs/windows" + (" | " + bot_detail[-300:] if bot_detail else ""))
         if client is not None and client.poll() is not None:
             code = client.returncode
             client = None
@@ -1218,6 +1307,7 @@ def main():
         if server is not None:
             code = server.poll()
             if code is not None:
+                detail = server.error_tail.decode("utf-8", errors="replace").strip() if isinstance(server, NativeChild) else ""
                 server = None
                 if portrait_service is not None:
                     portrait_service.stop()
@@ -1234,7 +1324,10 @@ def main():
                 status.set(f"Server exited ({code}). Logs: logs/windows")
                 if code != 0:
                     messagebox.showerror("Server exited with an error",
-                                         "Inspect logs/windows before restarting; a final save may not be confirmed.")
+                                         "Inspect logs/windows before restarting; a final save may not be confirmed." + ("\n" + detail if detail else ""))
+            elif isinstance(server, NativeChild) and server.handshake_error:
+                ready = False
+                status.set("Native supervisor PID handshake failed; cooperative stop requested. Inspect server log before retrying.")
             elif stopping and time.monotonic() - stopping > 30:
                 status.set("Server still saving/stopping. No forced termination performed.")
             elif not stopping and not ready:
@@ -1271,6 +1364,7 @@ def main():
         agency_check.configure(state="normal" if idle else "disabled")
         native_check.configure(state="normal" if idle and native_available else "disabled")
         native_supervisor_check.configure(state="normal" if idle and native_available else "disabled")
+        native_portraits_check.configure(state="normal" if idle and native_available else "disabled")
         agency_folder_button.configure(state="normal" if diagnostic_dir is not None else "disabled")
         dev_check.configure(state="normal" if idle else "disabled")
         admin_check.configure(state="normal" if idle and not dev.get() else "disabled")

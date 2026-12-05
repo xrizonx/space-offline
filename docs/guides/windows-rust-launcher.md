@@ -32,3 +32,9 @@ Enable **Experimental Rust process supervisor (server and bots)** to use the nat
 ## Branch synchronization
 
 Treat windows11-port as the shared compatibility baseline and windows11-rust-launcher as a feature branch. Before each feature change compare heads, merge accepted shared fixes from the port into Rust, and resolve any conflicts explicitly with both test gates. Do not automatically merge incomplete Rust work back or rewrite published history. Integrate only qualified milestones into the port after review. This is not a background synchronization service.
+
+## L2.1 / L3.1
+
+Supervisor diagnostics now retain a bounded stderr tail, request a normal stop when the PID handshake exceeds 15 seconds, and show the failure instead of waiting indefinitely for readiness. A simultaneous GUI crash may close server and bot pipes concurrently; ordered crash shutdown is not guaranteed. The operator's normal stop ordering is unchanged.
+
+The optional **Experimental Rust portrait index** toggle runs a bounded native scan in the existing background worker. It reads image headers/trailers only, builds an index of paths, and returns validated coverage counts and relative paths to the legacy HTTP reader. It supports both selected-world owned pilot IDs and installed NPC IDs. The existing exclusive Windows socket listener and complete on-request image checks remain in Python; a failed native index explicitly falls back. The build/package smoke compares the native index and coverage with the legacy index and requests fixture images over HTTP. No proprietary images are included. No runtime speed/RAM result is claimed. The native HTTP listener, settings and private directory migration remain open.
