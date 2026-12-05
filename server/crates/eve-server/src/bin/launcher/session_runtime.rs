@@ -1,0 +1,251 @@
+//! One owner for the server, bot worker and client. The verified GUI preflight
+//! remains mandatory. No arbitrary executable or raw shell command is accepted.
+//! EOF closes the owned client, waits for cooperative bots, then stops the server.
+use super::{bot_plan, server_plan, managed_paths, request_stop, unlinked, optional_path, flag};
+use std::ffi::OsString;
+use std::fs::OpenOptions;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, TryRecvError};
+use std::time::Duration;
+
+const MAX_FRAME: usize = 32768;
+const NAMES: [&str; 3] = ["client", "bot", "server"];
+
+struct Owned {
+    child: Child,
+    marker: Option<PathBuf>,
+    stopping: bool,
+}
+impl Owned {
+    fn stop(&mut self) -> Result<(), String> {
+        if self.stopping { return Ok(()); }
+        if let Some(path) = &self.marker {
+            request_stop(path)?;
+        } else {
+            // Only the owned game client may be terminated. Never kill a server/bot.
+            if self.child.try_wait().map_err(|e| e.to_string())?.is_none() {
+                self.child.kill().map_err(|e| e.to_string())?;
+            }
+        }
+        self.stopping = true;
+        Ok(())
+    }
+}
+
+fn logged(root: &Path, args: &[OsString], stop: &Path, log: &Path) -> Result<Owned, String> {
+    let (exe, rest) = args.split_first().ok_or("Missing executable")?;
+    unlinked(Path::new(exe))?;
+    super::fresh(stop)?;
+    super::fresh(log)?;
+    let file = OpenOptions::new().write(true).create_new(true).open(log).map_err(|e| e.to_string())?;
+    let err = file.try_clone().map_err(|e| e.to_string())?;
+    let mut command = Command::new(exe);
+    command.args(rest).current_dir(root).stdin(Stdio::null())
+        .stdout(Stdio::from(file)).stderr(Stdio::from(err));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    Ok(Owned { child: command.spawn().map_err(|_| "Owned process could not start")?,
+               marker: Some(stop.to_path_buf()), stopping: false })
+}
+
+fn emit(output: &mut impl Write, event: &str, role: usize, value: i64) -> bool {
+    writeln!(output, "{event} {} {value}", NAMES[role]).and_then(|_| output.flush()).is_ok()
+}
+
+fn read_frame(input: &mut impl Read) -> Result<Option<Vec<String>>, ()> {
+    let mut size = [0_u8; 4];
+    if input.read(&mut size[..1]).map_err(|_| ())? == 0 { return Ok(None); }
+    input.read_exact(&mut size[1..]).map_err(|_| ())?;
+    let size = u32::from_le_bytes(size) as usize;
+    if size == 0 || size > MAX_FRAME { return Err(()); }
+    let mut bytes = vec![0; size];
+    input.read_exact(&mut bytes).map_err(|_| ())?;
+    let text = String::from_utf8(bytes).map_err(|_| ())?;
+    let fields: Vec<_> = text.split('\0').map(str::to_owned).collect();
+    if fields.len() > 5 || fields[0].is_empty() { return Err(()); }
+    Ok(Some(fields))
+}
+
+struct Config {
+    root: PathBuf,
+    dev: bool,
+    control: Option<PathBuf>,
+    diagnostics: Option<PathBuf>,
+    fixture: bool,
+}
+impl Config {
+    fn bot(&self, stop: &Path, log: &Path) -> Result<Owned, String> {
+        let control = self.control.as_deref().ok_or("No bot control directory")?;
+        managed_paths(&self.root, stop, log, self.dev, true)?;
+        unlinked(control)?;
+        if !control.join("bot-control.token").is_file() { return Err("Bot control not ready".into()); }
+        logged(&self.root, &bot_plan(&self.root, control, stop, self.dev)?, stop, log)
+    }
+    fn client(&self, dir: &Path, credential: &str) -> Result<Owned, String> {
+        if !super::client_runtime::valid_token(credential) { return Err("Invalid credential".into()); }
+        let mut command = super::client_runtime::client_command(&self.root, dir, self.diagnostics.as_deref(), credential)?;
+        Ok(Owned { child: command.spawn().map_err(|_| "Client could not start")?, marker: None, stopping: false })
+    }
+}
+
+fn fixture_child(root: &Path, role: usize) -> Result<Owned, String> {
+    let exe = std::env::current_exe().map_err(|_| "Fixture executable unavailable")?;
+    if role == 0 {
+        let mut command = Command::new(exe);
+        command.args(["client-fixture-child", "wait"]).stdin(Stdio::null())
+            .stdout(Stdio::null()).stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000);
+        }
+        return Ok(Owned { child: command.spawn().map_err(|_| "Fixture client failed")?, marker: None, stopping: false });
+    }
+    let stop = root.join(format!("{}.stop", NAMES[role]));
+    let log = root.join(format!("{}.log", NAMES[role]));
+    logged(root, &[exe.into_os_string(), "fixture-child".into(), stop.clone().into_os_string()], &stop, &log)
+}
+
+fn stop_role(children: &mut [Option<Owned>; 3], role: usize, output: &mut impl Write) -> bool {
+    if let Some(child) = &mut children[role] {
+        if !child.stopping {
+            match child.stop() {
+                Ok(()) => return emit(output, "STOP", role, 0),
+                Err(_) => return emit(output, "ERROR", role, 1),
+            }
+        }
+    }
+    true
+}
+
+fn session(config: Config, server: Owned) -> Result<(), String> {
+    let mut children = [None, None, Some(server)];
+    let (tx, rx) = mpsc::sync_channel(8);
+    let reader = std::thread::Builder::new().name("session-control".into()).spawn(move || {
+        let mut input = io::stdin().lock();
+        while let Ok(Some(fields)) = read_frame(&mut input) {
+            if tx.send(fields).is_err() { break; }
+        }
+        // Drop sender on EOF, malformed input or closed pipe.
+    });
+    let mut out = io::stdout().lock();
+    let mut draining = reader.is_err();
+    draining |= !emit(&mut out, "START", 2, i64::from(children[2].as_ref().unwrap().child.id()));
+    loop {
+        for role in 0..3 {
+            if let Some(child) = &mut children[role] {
+                match child.child.try_wait() {
+                    Ok(Some(status)) => {
+                        let code = status.code().unwrap_or(1);
+                        children[role] = None;
+                        draining |= !emit(&mut out, "EXIT", role, i64::from(code));
+                        if role == 2 { draining = true; }
+                    }
+                    Ok(None) => {}
+                    Err(_) => { draining = true; }
+                }
+            }
+        }
+        if children.iter().all(Option::is_none) { return Ok(()); }
+        // Drain on GUI loss (or failed server). One role at a time, waiting
+        // for actual child exit before proceeding; marker failures retry.
+        if draining {
+            if let Some(role) = children.iter().position(Option::is_some) {
+                let _ = stop_role(&mut children, role, &mut out);
+            }
+        } else {
+            match rx.try_recv() {
+                Ok(fields) => {
+                    let strings: Vec<_> = fields.iter().map(String::as_str).collect();
+                    match strings.as_slice() {
+                        ["start-bot", stop, log] if children[1].is_none() && children[2].as_ref().is_some_and(|c| !c.stopping) => {
+                            let result = if config.fixture { fixture_child(&config.root, 1) } else { config.bot(Path::new(stop), Path::new(log)) };
+                            match result {
+                                Ok(child) => {
+                                    let pid = child.child.id();
+                                    children[1] = Some(child);
+                                    draining |= !emit(&mut out, "START", 1, i64::from(pid));
+                                }
+                                Err(_) => draining |= !emit(&mut out, "FAIL", 1, 2),
+                            }
+                        }
+                        ["start-client", directory, credential] if children[0].is_none() && children[2].as_ref().is_some_and(|c| !c.stopping) => {
+                            let result = if config.fixture { fixture_child(&config.root, 0) } else { config.client(Path::new(directory), credential) };
+                            match result {
+                                Ok(child) => {
+                                    let pid = child.child.id();
+                                    children[0] = Some(child);
+                                    draining |= !emit(&mut out, "START", 0, i64::from(pid));
+                                }
+                                Err(_) => draining |= !emit(&mut out, "FAIL", 0, 2),
+                            }
+                        }
+                        ["stop-client"] => draining |= !stop_role(&mut children, 0, &mut out),
+                        ["stop-bot"] => draining |= !stop_role(&mut children, 1, &mut out),
+                        ["stop-server"] if children[0].is_none() && children[1].is_none() =>
+                            draining |= !stop_role(&mut children, 2, &mut out),
+                        // A command that races with state change never starts a
+                        // new process or bypasses shutdown ordering.
+                        ["start-bot", ..] => draining |= !emit(&mut out, "FAIL", 1, 2),
+                        ["start-client", ..] => draining |= !emit(&mut out, "FAIL", 0, 2),
+                        ["stop-server"] => draining |= !emit(&mut out, "ERROR", 2, 1),
+                        _ => draining = true,
+                    }
+                }
+                Err(TryRecvError::Disconnected) => draining = true,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        eve_server::game_clock::clock::wall_sleep(Duration::from_millis(200));
+    }
+}
+
+pub(super) fn run(args: &[OsString]) -> Option<Result<(), String>> {
+    let result = || -> Result<(), String> {
+        match args {
+            [cmd, root, stop, signup, dev, control, diagnostics, log] if cmd == "session-supervisor" => {
+                let (root, stop, log) = (Path::new(root), Path::new(stop), Path::new(log));
+                let dev = flag(dev)?;
+                managed_paths(root, stop, log, dev, false)?;
+                let control = optional_path(control);
+                let diagnostics = optional_path(diagnostics);
+                let args = server_plan(root, stop, flag(signup)?, dev, control, diagnostics)?;
+                let config = Config { root: root.to_path_buf(), dev, control: control.map(Path::to_path_buf),
+                    diagnostics: diagnostics.map(Path::to_path_buf), fixture: false };
+                session(config, logged(root, &args, stop, log)?)
+            }
+            [cmd, root] if cmd == "session-fixture" => {
+                let root = Path::new(root);
+                unlinked(root)?;
+                let config = Config { root: root.to_path_buf(), dev: false, control: None, diagnostics: None, fixture: true };
+                session(config, fixture_child(root, 2)?)
+            }
+            _ => Err("Invalid integrated session request".into()),
+        }
+    };
+    match args.first().and_then(|x| x.to_str()) {
+        Some("session-supervisor" | "session-fixture") => Some(result()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bounded_commands_and_truncation() {
+        let mut input = Vec::new();
+        let message = b"start-bot\0path\0log";
+        input.extend_from_slice(&(message.len() as u32).to_le_bytes());
+        input.extend_from_slice(message);
+        assert_eq!(read_frame(&mut input.as_slice()).unwrap().unwrap(), ["start-bot", "path", "log"]);
+        assert!(read_frame(&mut &b"\xff\xff\xff\xff"[..]).is_err());
+        assert!(read_frame(&mut &b"\x03\x00\x00\x00x"[..]).is_err());
+        assert!(read_frame(&mut &b""[..]).unwrap().is_none());
+    }
+}

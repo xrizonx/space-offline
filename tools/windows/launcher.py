@@ -513,6 +513,127 @@ class NativeChild:
         return self.process.returncode
 
 
+class SessionChild(NativeChild):
+    """Compatible GUI view; the integrated Rust controller owns the handle."""
+    def __init__(self, session, role):
+        self.session = session
+        self.role = role
+        self.pid = None
+        self.started_at = time.monotonic()
+        self.handshake_error = False
+        self.error_tail = b""
+        self.code = None
+        self.stop_sent = False
+
+    def request_stop(self):
+        if self.code is None and not self.stop_sent:
+            self.session.send("stop-" + self.role)
+            self.stop_sent = True
+
+    def terminate(self):
+        self.request_stop()
+
+    def poll(self):
+        if self.code is None and self.pid is None and time.monotonic() - self.started_at > 15:
+            self.handshake_error = True
+            try:
+                self.request_stop()
+            except OSError:
+                pass
+        return self.code
+
+    @property
+    def returncode(self):
+        return self.code
+
+
+class NativeSession:
+    """Single controller for actual server, bot and client child handles.
+    Event reader never touches Tk. No password in the controller argv or logs.
+    """
+    def __init__(self, command, *, binary=None):
+        binary = BIN / "eve-launcher.exe" if binary is None else Path(binary)
+        refuse_linked_path(binary)
+        self.children = {}
+        self.lock = threading.Lock()
+        self.process = subprocess.Popen([str(binary), *map(str, command)], cwd=ROOT,
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL,
+                                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        self.server = self.children["server"] = SessionChild(self, "server")
+        self.reader = threading.Thread(target=self._read_events, name="native-session-events", daemon=True)
+        self.reader.start()
+
+    def _read_events(self):
+        try:
+            while line := self.process.stdout.readline(128):
+                match = re.fullmatch(rb"(START|STOP|EXIT|FAIL|ERROR) (client|bot|server) (-?[0-9]{1,10})\r?\n", line)
+                if not match:
+                    break
+                event, role = (match.group(i).decode("ascii") for i in (1, 2))
+                value = int(match.group(3))
+                with self.lock:
+                    child = self.children.get(role)
+                    if child is None:
+                        continue
+                    if event == "START" and 0 < value <= 0xffffffff:
+                        child.pid = value
+                    elif event in ("EXIT", "FAIL"):
+                        if event == "FAIL":
+                            child.error_tail = b"Integrated session refused child start."
+                        child.code = value
+                    elif event == "ERROR":
+                        child.stop_sent = False
+                        child.error_tail = b"Integrated session stop refused; inspect process state."
+                    elif event == "STOP":
+                        child.stop_sent = True
+        except (OSError, ValueError):
+            pass
+        finally:
+            self.close_input()
+            self.process.stdout.close()
+            with self.lock:
+                for child in self.children.values():
+                    if child.code is None:
+                        child.error_tail = b"Integrated controller disconnected; child exit NOT confirmed. Check processes and logs."
+                        child.handshake_error = True
+                        child.code = 2
+
+    def close_input(self):
+        try:
+            self.process.stdin.close()
+        except (OSError, ValueError):
+            pass
+
+    def send(self, *fields):
+        if self.process.poll() is not None:
+            raise OSError("Integrated session controller exited")
+        values = tuple(map(str, fields))
+        if any("\0" in value for value in values):
+            raise ValueError("Invalid session field")
+        payload = "\0".join(values).encode("utf-8")
+        if not 1 <= len(payload) <= 32768:
+            raise ValueError("Session command exceeds limit")
+        try:
+            self.process.stdin.write(len(payload).to_bytes(4, "little") + payload)
+            self.process.stdin.flush()
+        except (OSError, ValueError):
+            raise OSError("Integrated session command pipe unavailable") from None
+
+    def start_child(self, role, *fields):
+        with self.lock:
+            previous = self.children.get(role)
+            if previous is not None and previous.code is None:
+                raise ValueError("Integrated child is already active")
+            child = self.children[role] = SessionChild(self, role)
+        try:
+            self.send("start-" + role, *fields)
+        except (OSError, ValueError):
+            child.code = 2
+            raise
+        return child
+
+
 NATIVE_CLIENT_FLAGS = ["/noCrashReportUpload", "/resfileserver=http://127.0.0.1:9/"]
 NATIVE_CLIENT_ENV = {
     "HTTP_PROXY": "http://127.0.0.1:9",
@@ -523,7 +644,7 @@ NATIVE_CLIENT_ENV = {
 }
 
 
-def start_native_client(client, block, credential, diagnostics=None):
+def start_native_client(client, block, credential, diagnostics=None, *, session=None):
     # Fail closed on any manifest change: the native compiled policy must
     # exactly match the independently verified pinned-client launch block.
     if (str(block["build"]) != "3720952" or block["server"] != HOST
@@ -532,6 +653,8 @@ def start_native_client(client, block, credential, diagnostics=None):
     data = credential.encode("utf-8")
     if not 1 <= len(data) <= 2048:
         raise ValueError("Client credential exceeds native pipe limit.")
+    if session is not None:
+        return session.start_child("client", client, credential)
     frame = len(data).to_bytes(4, "little") + data
     return NativeChild(("supervise-client", ROOT, client, diagnostics if diagnostics is not None else ""),
                        initial_frame=frame)
@@ -949,6 +1072,8 @@ def main(*, ui_smoke=False):
     native_core_enabled = tk.BooleanVar(value=native_available)
     active_native_core = False
     native_supervisor_enabled = tk.BooleanVar(value=False)
+    integrated_enabled = tk.BooleanVar(value=False)
+    native_session = None
     native_portraits_enabled = tk.BooleanVar(value=False)
     native_client_enabled = tk.BooleanVar(value=False)
     active_native_supervisor = False
@@ -1045,6 +1170,8 @@ def main(*, ui_smoke=False):
     native_check.grid(sticky="w")
     native_supervisor_check = ttk.Checkbutton(runtime_page, text="Experimental Rust process supervisor (server and bots)", variable=native_supervisor_enabled)
     native_supervisor_check.grid(sticky="w")
+    integrated_check = ttk.Checkbutton(runtime_page, text="Experimental integrated Rust session (server, bots and client)", variable=integrated_enabled)
+    integrated_check.grid(sticky="w")
     native_portraits_check = ttk.Checkbutton(runtime_page, text="Experimental Rust portrait index & HTTP engine (exclusive local socket)", variable=native_portraits_enabled)
     native_portraits_check.grid(sticky="w")
     native_controls_check = ttk.Checkbutton(runtime_page, text="Experimental Rust settings and Windows verification", variable=native_controls_enabled)
@@ -1148,7 +1275,7 @@ def main(*, ui_smoke=False):
     def start_done(options):
         nonlocal server, stopfile, ready, started, stopping, next_probe, active_dev, active_signup, control, live_log, server_log, listener_fault
         nonlocal diagnostic_dir, portrait_service, active_native_core, active_native_supervisor, active_native_controls
-        nonlocal portrait_runtime_report, shown_portrait_mode
+        nonlocal portrait_runtime_report, shown_portrait_mode, native_session
         requested_dev, requested_signup, selected_control, selected_diagnostics, portrait_result = options
         ports = (PORT, 5222, 8443, ADMIN_PORT) if selected_control is not None else (PORT, 5222, 8443)
         if any(reachable(port) for port in ports):
@@ -1161,7 +1288,8 @@ def main(*, ui_smoke=False):
         stopfile = world.parent / ("launcher-" + runid + ".stop")
         live_log = server_log = logdir / ("server-" + runid + ".log")
         diagnostic_dir = selected_diagnostics
-        selected_supervisor = native_supervisor_enabled.get()
+        selected_integrated = integrated_enabled.get()
+        selected_supervisor = native_supervisor_enabled.get() or selected_integrated
         selected_native = native_core_enabled.get() or selected_supervisor
         args = planned_server_args(stopfile, requested_signup, requested_dev, selected_control, diagnostic_dir, native=selected_native)
         command = None
@@ -1169,7 +1297,12 @@ def main(*, ui_smoke=False):
             command = ("supervise-server", ROOT, stopfile, int(requested_signup), int(requested_dev),
                        selected_control if selected_control is not None else "",
                        diagnostic_dir if diagnostic_dir is not None else "", live_log)
-        server = start_owned_process(args, live_log, native_command=command)
+        if selected_integrated:
+            native_session = NativeSession(("session-supervisor", *command[1:]))
+            server = native_session.server
+        else:
+            native_session = None
+            server = start_owned_process(args, live_log, native_command=command)
         active_dev, active_signup, control = requested_dev, requested_signup, selected_control
         active_native_core = selected_native
         active_native_supervisor = selected_supervisor
@@ -1327,8 +1460,8 @@ def main(*, ui_smoke=False):
             env = os.environ.copy()
             env.update(block["env"])
             try:
-                if use_native_client:
-                    client = start_native_client(clientdir, block, token, diagnostic_dir)
+                if use_native_client or native_session is not None:
+                    client = start_native_client(clientdir, block, token, diagnostic_dir, session=native_session)
                 else:
                     client = subprocess.Popen(client_args(clientdir, block, token, diagnostic_dir),
                                               cwd=clientdir, env=env)
@@ -1359,7 +1492,8 @@ def main(*, ui_smoke=False):
             bot_log = ROOT / "logs/windows" / ("bots-" + runid + ".log")
             args = planned_bot_args(control, bot_stopfile, active_dev, native=active_native_core)
             command = ("supervise-bot", ROOT, control, bot_stopfile, int(active_dev), bot_log) if active_native_supervisor else None
-            bot = start_owned_process(args, bot_log, native_command=command)
+            bot = (native_session.start_child("bot", bot_stopfile, bot_log) if native_session is not None
+                   else start_owned_process(args, bot_log, native_command=command))
         except (OSError, ValueError) as exc:
             messagebox.showerror("Bot worker", "Worker could not start. " + str(exc))
             return
@@ -1596,7 +1730,9 @@ def main(*, ui_smoke=False):
 
     def refresh():
         nonlocal server, client, bot, bot_stopfile, bot_stopping, ready, busy, stopping, stopfile, next_probe, next_listener_check, shown_log, shown_log_signature, portrait_service
-        nonlocal shown_portrait_mode
+        nonlocal shown_portrait_mode, native_session
+        if native_session is not None and server is None and client is None and bot is None and native_session.process.poll() is not None:
+            native_session = None
         if portrait_service is not None and not portrait_service.stopping.is_set() and portrait_service.mode != shown_portrait_mode:
             shown_portrait_mode = portrait_service.mode
             portrait_status.set("127.0.0.1:8091 | " + shown_portrait_mode + " | " + portrait_runtime_report)
@@ -1677,7 +1813,7 @@ def main(*, ui_smoke=False):
                 status.set("Operation failed.")
                 messagebox.showerror("Space Offline", str(exc))
         advance_session_stop()
-        idle = not shutdown_requested and server is None and not busy and client is None and bot is None and portrait_service is None
+        idle = not shutdown_requested and server is None and not busy and client is None and bot is None and portrait_service is None and native_session is None
         session_stop_button.configure(text="Cancel end session" if shutdown_requested else "End session",
                                       state="normal" if shutdown_requested or (not busy and any(session_state()[i] for i in (0, 1, 3, 5))) else "disabled")
         for widget in (portrait_check, portrait_entry, portrait_browse, portrait_remember, portrait_scan, contract_button):
@@ -1693,9 +1829,10 @@ def main(*, ui_smoke=False):
         agency_check.configure(state="normal" if idle else "disabled")
         native_check.configure(state="normal" if idle and native_available else "disabled")
         native_supervisor_check.configure(state="normal" if idle and native_available else "disabled")
+        integrated_check.configure(state="normal" if idle and native_available else "disabled")
         native_portraits_check.configure(state="normal" if idle and native_available else "disabled")
         native_controls_check.configure(state="normal" if idle and native_available else "disabled")
-        native_client_check.configure(state="normal" if native_available and not busy and client is None and not stopping else "disabled")
+        native_client_check.configure(state="normal" if native_available and native_session is None and not busy and client is None and not stopping else "disabled")
         agency_folder_button.configure(state="normal" if diagnostic_dir is not None else "disabled")
         dev_check.configure(state="normal" if idle else "disabled")
         admin_check.configure(state="normal" if idle and not dev.get() else "disabled")
@@ -1737,7 +1874,7 @@ def main(*, ui_smoke=False):
         window.after(500, refresh)
 
     def close():
-        if busy or client is not None or server is not None or bot is not None or portrait_service is not None:
+        if busy or client is not None or server is not None or bot is not None or portrait_service is not None or native_session is not None:
             messagebox.showinfo("Close", "Close the client, stop bots, stop the server cleanly, then close the launcher.")
         else:
             if listener_fault:
@@ -1757,7 +1894,7 @@ def main(*, ui_smoke=False):
             "Portraits": (portrait_check, portrait_entry, portrait_browse, portrait_remember,
                           portrait_scan, portrait_preview, contract_button),
             "Runtime & diagnostics": (agency_check, native_check, native_supervisor_check, native_portraits_check,
-                                      native_controls_check, native_client_check, carbon_check, diag_button,
+                                      native_controls_check, native_client_check, integrated_check, carbon_check, diag_button,
                                       open_logs_button, agency_folder_button),
         }
         try:
@@ -1774,7 +1911,7 @@ def main(*, ui_smoke=False):
                     raise ValueError("Unsafe initial GUI action state")
             if not all(widget.winfo_exists() for widget in (log_view, server_log_button, bot_log_button, progress)):
                 raise ValueError("Persistent log controls missing")
-            print("PASS: dark launcher GUI, five pages, 36 existing controls plus End session and safe initial states")
+            print("PASS: dark launcher GUI, five pages, existing controls plus End session and integrated session")
         finally:
             window.destroy()
         return

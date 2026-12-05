@@ -18,7 +18,7 @@ const ENV: [(&str, &str); 5] = [
     ("EVE_CLIENT_SENTRY_DSN", "http://0@127.0.0.1:9/0"),
 ];
 
-fn valid_token(token: &str) -> bool {
+pub(super) fn valid_token(token: &str) -> bool {
     let Some((user, password)) = token.split_once(':') else { return false };
     (3..=24).contains(&user.len()) && user.trim() == user && !user.contains("  ")
         && user.bytes().all(|b| b.is_ascii_alphanumeric() || b" _'-".contains(&b))
@@ -70,7 +70,7 @@ fn check_client(root: &Path, client: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn client_command(root: &Path, client: &Path, diag: Option<&Path>, credential: &str) -> Result<Command, String> {
+pub(super) fn client_command(root: &Path, client: &Path, diag: Option<&Path>, credential: &str) -> Result<Command, String> {
     check_client(root, client)?;
     let mut command = Command::new(under(client, "bin64/exefile.exe"));
     command.current_dir(client).arg("/server:127.0.0.1").arg(format!("/ssoToken={credential}"))

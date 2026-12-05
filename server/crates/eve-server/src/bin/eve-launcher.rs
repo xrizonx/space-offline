@@ -20,6 +20,8 @@ mod client_runtime;
 mod portrait_http;
 #[path = "launcher/session.rs"]
 mod session;
+#[path = "launcher/session_runtime.rs"]
+mod session_runtime;
 
 const HOST: &str = "127.0.0.1";
 const GAME: &str = "127.0.0.1:26000";
@@ -317,6 +319,7 @@ fn run() -> Result<(), String> {
         if cmd == "portrait-worker" { return portrait_http::serve_pipe(Path::new(root)); }
     }
     if args.first().is_some_and(|arg| arg == "shutdown-next") { return session::run(&args[1..]); }
+    if let Some(result) = session_runtime::run(&args) { return result; }
     if let Some(result) = preferences::run(&args) { return result; }
     if let Some(result) = windows_control::run(&args) { return result; }
     if let Some(result) = client_runtime::run(&args) { std::process::exit(result?); }
@@ -337,6 +340,7 @@ fn run() -> Result<(), String> {
         println!("supervise-client ROOT OFFLINE_CLIENT DIAGNOSTICS_OR_EMPTY (credential via stdin)");
         println!("log-tail PATH LIMIT");
         println!("shutdown-next CLIENT BOTS BOTS_STOPPING SERVER SERVER_STOPPING PORTRAITS");
+        println!("session-supervisor ROOT STOP SIGNUP DEV CONTROL_OR_EMPTY DIAGNOSTICS_OR_EMPTY LOG");
         println!("portrait-http-fixture ROOT BUNDLE STOPPED_WORLD (HTTP request on stdin)");
         println!("portrait-worker ROOT (private framed index and requests on stdin)");
         return Ok(());

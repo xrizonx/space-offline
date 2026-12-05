@@ -130,3 +130,5 @@ Launch.cmd now opens a dark tabbed interface: Play & server, Client setup, Bots 
 Use **End session** on Play & server to request ordered shutdown. Close your client normally when prompted; the launcher then stops bots, saves/stops the server, and releases the portrait service. Cancel stops future steps only, and never undoes a stop already requested. Existing manual controls remain.
 
 The experimental Rust portrait option now runs one native HTTP response worker per session, behind the existing exclusive loopback socket. The launcher reports the engine status and falls back on worker failure. No image or save files are modified.
+
+An optional **Experimental integrated Rust session** now owns server, bot and client processes together. It retains verified preflight, refuses out-of-order server stops, and requests ordered shutdown on GUI pipe loss. The existing separate supervisors remain available. This does not yet replace the Python GUI or exclusive portrait socket.

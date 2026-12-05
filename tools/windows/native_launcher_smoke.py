@@ -270,6 +270,49 @@ def persistent_portrait_fixture(binary):
     print("PASS: persistent Rust portrait HTTP, exclusive port, reuse, mutation, fallback and EOF shutdown")
 
 
+def integrated_session_fixture(binary):
+    with tempfile.TemporaryDirectory(prefix="integrated session ") as tmp:
+        root = Path(tmp)
+        session = launcher.NativeSession(("session-fixture", root), binary=binary)
+        def wait_started(child):
+            deadline = time.monotonic() + 5
+            while child.pid is None and child.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if child.pid is None or child.pid == session.process.pid:
+                raise ValueError("Integrated child PID missing")
+        try:
+            wait_started(session.server)
+            bot = session.start_child("bot", "", "")
+            wait_started(bot)
+            client = session.start_child("client", "", "")
+            wait_started(client)
+            if len({session.server.pid, bot.pid, client.pid}) != 3:
+                raise ValueError("Integrated child handles not distinct")
+            # Refuse server stop while the client/bot are active.
+            session.server.request_stop()
+            deadline = time.monotonic() + 2
+            while session.server.stop_sent and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if session.server.stop_sent or (root / "server.stop").exists():
+                raise ValueError("Integrated session allowed out-of-order server stop")
+            # Simulate GUI pipe loss. Native controller drains in order.
+            session.close_input()
+            if session.process.wait(timeout=15) != 0:
+                raise ValueError("Integrated session controller did not drain")
+            session.reader.join(3)
+            if bot.poll() != 7 or session.server.poll() != 7 or client.poll() is None:
+                raise ValueError("Integrated session lost child exit status")
+            if not (root / "bot.stop").is_file() or not (root / "server.stop").is_file():
+                raise ValueError("Integrated cooperative markers missing")
+            if (root / "server.stop").stat().st_mtime_ns < (root / "bot.stop").stat().st_mtime_ns:
+                raise ValueError("Integrated session stop order reversed")
+        finally:
+            session.close_input()
+            session.process.wait(timeout=15)
+            session.reader.join(3)
+    print("PASS: integrated native session actual PIDs, refusal, EOF and ordered cooperative drain")
+
+
 def shutdown_fixture(binary):
     for state, expected in [
         ((1, 1, 0, 1, 0, 1), "close-client"),
@@ -320,6 +363,7 @@ def main():
     client_runtime_fixture(binary)
     native_http_fixture(binary)
     persistent_portrait_fixture(binary)
+    integrated_session_fixture(binary)
     shutdown_fixture(binary)
     if sys.platform == "win32":
         subprocess.run([sys.executable, "-I", str(launcher.ROOT / "tools/windows/launcher.py"), "--ui-smoke"],
