@@ -14,7 +14,7 @@ const MAX_STACK:usize=65_536;
 const MAX_LINE:usize=2*1024*1024;
 const MAX_MESSAGES:usize=500_000;
 const MARK:usize=usize::MAX;
-pub(super) enum Node{None,Int(i64),Float(f64),Scalar,Text(String),Tuple(Vec<usize>),List(Vec<usize>),Dict(Vec<usize>),OrderedConstructor}
+pub(super) enum Node{None,Bool(bool),Int(i64),Float(f64),Scalar,Text(String),Tuple(Vec<usize>),List(Vec<usize>),Dict(Vec<usize>),OrderedConstructor}
 fn err()->String{"Malformed or unsupported data-only localization pickle".into()}
 fn hex(b:u8)->Option<u32>{match b{b'0'..=b'9'=>Some(u32::from(b-b'0')),b'a'..=b'f'=>Some(u32::from(b-b'a'+10)),b'A'..=b'F'=>Some(u32::from(b-b'A'+10)),_=>None}}
 fn hex_num(bytes:&[u8])->Result<u32,String>{bytes.iter().try_fold(0u32,|n,&b|n.checked_mul(16).and_then(|v|hex(b).and_then(|h|v.checked_add(h))).ok_or_else(err))}
@@ -120,6 +120,7 @@ fn parse_mode(raw:&[u8],schema:bool)->Result<(Graph,usize),String>{
             b'N'=>g.node(Node::None)?,
             b'I'|b'L'=>{
                 let s=line(raw,&mut at)?;
+                if op==b'I'&&(s==b"00"||s==b"01"){g.node(Node::Bool(s==b"01"))?;continue;}
                 let s=if op==b'L'{s.strip_suffix(b"L").ok_or_else(err)?}else{s};
                 let s=decimal(s)?;
                 // Other valid integer metadata is kept inert when it exceeds

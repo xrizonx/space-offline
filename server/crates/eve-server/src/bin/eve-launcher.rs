@@ -386,6 +386,15 @@ fn run() -> Result<(), String> {
         if cmd == "client-settings-plan" { return client_settings::preparation_plan(Path::new(root),Path::new(client)); }
         if cmd == "client-settings-verify" { return client_settings::preparation_verify(Path::new(root),Path::new(client)); }
         if cmd == "client-maintenance-plan" { return client_maintenance::plan(Path::new(root),Path::new(client)); }
+        if cmd == "client-stock-plan" { return client_patch::stock_plan(Path::new(root),Path::new(client)); }
+        if cmd == "native-conversion-check" {
+            let root=Path::new(root);let client=Path::new(client);
+            client_maintenance::closed_ports()?;
+            client_settings::verify_launch(root,client)?;
+            bundle_verify::verify(root,Some(client),true)?;
+            println!("PASS: existing prepared client, settings and complete listed runtime bundle verified. Use Launch-Native.cmd at this same root. This does not qualify stock preparation, live play or fresh native extraction.");
+            return Ok(());
+        }
         if cmd == "client-patch-plan" { return client_patch::plan(Path::new(root),Path::new(client)); }
     }
     if let [cmd, source, stage] = args.as_slice() {

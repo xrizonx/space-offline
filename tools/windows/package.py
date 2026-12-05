@@ -79,7 +79,7 @@ def check_archive(archive, prefix, source_links=False):
                                           "Launch-Native.cmd", "Build-From-Source.cmd", "Setup-Build.cmd",
                                           "tools/windows/Build-From-Source.ps1", "tools/windows/Setup-Build.ps1",
                                           "tools/windows/unpack_registry_artifact.py", "tools/windows/native_desktop.ps1", "tools/windows/space-offline.ico",
-                                          "tools/windows/native_portrait_transport.ps1", "tools/windows/native_cache_transaction.ps1", "tools/windows/Measure-Runtime.ps1",
+                                          "tools/windows/native_portrait_transport.ps1", "tools/windows/native_cache_transaction.ps1", "tools/windows/Measure-Runtime.ps1", "tools/windows/qualify_native.py",
                                           "Prepare-Client.cmd", "tools/windows/client_setup.py", "tools/windows/cachefolder.py",
                                           "tools/windows/prepare_bytecode.py", "tools/windows/content_dependencies.py",
                                           "tools/windows/content-requirements.txt",

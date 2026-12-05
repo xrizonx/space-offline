@@ -32,7 +32,7 @@ fn map(g:&Graph,id:usize)->R<BTreeMap<String,usize>>{
 fn get(m:&BTreeMap<String,usize>,k:&str)->R<usize>{m.get(k).copied().ok_or_else(bad)}
 fn optnat(g:&Graph,m:&BTreeMap<String,usize>,k:&str)->R<Option<usize>>{m.get(k).map(|id|natural(g,*id)).transpose()}
 fn flag(g:&Graph,m:&BTreeMap<String,usize>,k:&str)->R<bool>{
-    match m.get(k){None=>Ok(false),Some(id)=>match intval(g,*id)?{0=>Ok(false),1=>Ok(true),_=>Err(bad())}}
+    match m.get(k){None=>Ok(false),Some(id)=>match node(g,*id)?{Node::Bool(b)=>Ok(*b),Node::Int(0)=>Ok(false),Node::Int(1)=>Ok(true),_=>Err(bad())}}
 }
 fn quote(out:&mut String,s:&str)->R<()>{
     out.push('"');
@@ -45,6 +45,7 @@ fn literal(g:&Graph,id:usize,out:&mut String,depth:usize,budget:&mut usize)->R<(
     if depth>DEPTH||*budget==0{return Err(bad());}*budget-=1;
     match node(g,id)?{
         Node::None=>out.push_str("null"),
+        Node::Bool(b)=>out.push_str(if *b{"true"}else{"false"}),
         Node::Int(n)=>out.push_str(&n.to_string()),
         Node::Float(n) if n.is_finite()=>out.push_str(&n.to_string()),
         Node::Text(s)=>quote(out,s)?,

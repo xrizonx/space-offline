@@ -226,6 +226,27 @@ fn generate_extra(root:&Path,client:&Path,rel:&str)->Result<(Vec<u8>,bool),Strin
     }
 }
 
+// Exercise actual stock bytes even on an already prepared installation.
+// Read the verified original backups only; no temporary or live client writes.
+pub(super) fn stock_plan(root:&Path,client:&Path)->Result<(),String>{
+    verify_manifest(root,client)?;
+    for pin in PINS{
+        let mut data=read_bounded(root,client,&format!("{}.eveoffline-orig",pin.rel),pin.size)?;
+        if data.len()!=pin.size||sha(&data)!=pin.stock{return Err(format!("Original backup is not pinned stock: {}",pin.rel));}
+        if !apply(pin,&mut data)?{return Err("Stock test did not transform bytes".into());}
+        println!("{}: stock backup regenerated and exact patched hash verified",pin.rel);
+    }
+    let data=read_bounded(root,client,"start.ini.eveoffline-orig",65536)?;
+    if sha(&data)!=INI_STOCK||sha(&ini_transform(&data)?)!=INI_PATCHED{return Err("Original INI generation mismatch".into());}
+    println!("start.ini: stock backup regenerated and exact patched hash verified");
+    let mut archive=read_bounded(root,client,"code.ccp.eveoffline-orig",ARCHIVE_SIZE)?;
+    if archive.len()!=ARCHIVE_SIZE||sha(&archive)!=ARCHIVE_STOCK{return Err("Original archive is not pinned stock".into());}
+    archive_transform(&mut archive)?;
+    if super::client_verify::canonical_bytes(&archive)?!=ARCHIVE_PATCHED{return Err("Regenerated archive canonical hash mismatch".into());}
+    println!("code.ccp: stock backup regenerated; slot fit and canonical hash verified");
+    println!("PASS: six stock backups transformed in memory; no files written. Publication and interrupted-operation testing are separate.");
+    Ok(())
+}
 pub(super) fn plan(root:&Path,client:&Path)->Result<(),String>{
     // At most one pinned file buffer alive at a time.
     for pin in PINS {

@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Operator-only independent parity check. Never writes client or runtime files.
+Uses the established Python readers as the reference, not for native execution.
+Reports counts/failure categories only; no extracted text or rows in stdout.
+Run from an already prepared, locally owned pinned client. Keep data local.
+"""
+import argparse
+import csv
+import json
+import math
+import os
+from pathlib import Path
+import subprocess
+import sys
+import uuid
+from itertools import zip_longest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.append(str(ROOT / "tools"))
+LIMIT = 512 * 1024 * 1024
+SENTINEL = object()
+
+def escape(s):
+    return "".join({"\\": "\\\\", "\t": "\\t", "\n": "\\n", "\r": "\\r"}.get(c,
+        f"\\u{ord(c):04x}" if ord(c) < 32 or 127 <= ord(c) <= 159 else c) for c in s)
+
+def rows(path, header):
+    if path.stat().st_size > LIMIT:
+        raise ValueError("Preview file exceeds bound")
+    with path.open(encoding="utf-8", newline="") as stream:
+        if stream.readline().rstrip("\r\n") != header:
+            raise ValueError("Preview header mismatch")
+        for line in stream:
+            yield tuple(line.rstrip("\r\n").split("\t"))
+
+def compare(actual, expected, name, equal=lambda a,b:a == b):
+    count = 0
+    for a,b in zip_longest(actual, expected, fillvalue=SENTINEL):
+        if a is SENTINEL or b is SENTINEL or not equal(a,b):
+            raise ValueError(f"{name}: parity mismatch at row {count+1}")
+        count += 1
+    print(f"PASS: {name}, {count} rows", flush=True)
+
+def numbers(a,b):
+    return a[:2] == b[:2] and math.isfinite(float(a[2])) and float(a[2]) == float(b[2])
+
+def typedogma_rows(dogma, kind):
+    for key,row in dogma.table("typedogma").rows():
+        if kind == "attrs":
+            for e in row["dogmaAttributes"]:
+                yield str(key),str(e["attributeID"]),str(e["value"])
+        else:
+            for ordinal,e in enumerate(row["dogmaEffects"]):
+                yield str(key),str(e["effectID"]),str(int(e["isDefault"])),str(ordinal)
+
+def skill_rows(dogma):
+    for key,row in dogma.table("requiredskillsfortypes").rows():
+        for skill,level in sorted(row["skills"].items()):
+            yield str(key),str(skill),str(level)
+
+def classic_rows(client, resource):
+    table = client.load(resource)
+    for key,row in table.items():
+        value = row.unwrap(depth=48) if hasattr(row,"unwrap") else row
+        # Match JSON's string-keyed object representation.
+        yield [key,json.loads(json.dumps(value,ensure_ascii=False,allow_nan=False))]
+
+def classic_actual(path):
+    if path.stat().st_size > LIMIT:
+        raise ValueError("Classic preview exceeds bound")
+    with path.open(encoding="utf-8") as stream:
+        for line in stream:
+            yield json.loads(line)
+
+def same_json(a,b):
+    # Equality of the decoded semantics, not whitespace or dictionary order.
+    if type(a) is bool or type(b) is bool:
+        return type(a) is type(b) and a == b
+    if isinstance(a,dict) and isinstance(b,dict):
+        return a.keys() == b.keys() and all(same_json(a[k],b[k]) for k in a)
+    if isinstance(a,list) and isinstance(b,list):
+        return len(a)==len(b) and all(same_json(x,y) for x,y in zip(a,b))
+    return a == b
+
+def native(binary,cmd,client,id=None):
+    args=[str(binary),cmd,str(ROOT),str(client)]
+    if id is not None:
+        args.append(id)
+    # Do not echo resource rows. Native preview commands report only counts.
+    result=subprocess.run(args,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE,timeout=1800)
+    if result.returncode:
+        raise ValueError(f"{cmd} refused (exit {result.returncode}); inspect via launcher")
+    return result
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--client",type=Path)
+    parser.add_argument("--self-test",action="store_true")
+    parser.add_argument("--section",choices=("all","dogma","localization","classic","stock","existing"),default="all")
+    args=parser.parse_args()
+    if args.self_test:
+        assert escape("a\tb\\c\n")=="a\\tb\\\\c\\n"
+        assert same_json({"a":1,"b":[True]},{"b":[True],"a":1})
+        assert not same_json(True,1)
+        assert numbers(("1","2","3.5"),("1","2","3.5"))
+        print("PASS: parity comparator synthetic fixture")
+        return 0
+    if args.client is None or os.name!="nt":
+        parser.error("Windows and --client are required")
+    client=args.client.resolve(strict=True)
+    binary=ROOT/"out/windows-build/x86_64-pc-windows-msvc/release/eve-launcher.exe"
+    if not binary.is_file():
+        raise ValueError("Native launcher missing; extract the complete preview")
+    import fsd
+    import dogma
+    import loctable
+    local=fsd.Client(str(client),str(client.parent/"ResFiles"))
+    checks=("existing","stock","localization","dogma","classic") if args.section=="all" else (args.section,)
+    failed=0
+    for section in checks:
+        try:
+            if section=="existing":
+                native(binary,"native-conversion-check",client)
+                print("PASS: existing installation")
+            elif section=="stock":
+                native(binary,"client-stock-plan",client)
+                print("PASS: all stock backup transformations")
+            elif section=="localization":
+                id=uuid.uuid4().hex
+                native(binary,"semantic-localization",client,id)
+                _,messages=loctable.load_lang("en-us",path=local.path("res:/localizationfsd/localization_fsd_en-us.pickle"))
+                expected=((str(k),escape(messages[k][0])) for k in sorted(messages))
+                compare(rows(ROOT/"out"/f"semantic-localization-{id}"/"messages.tsv","#message_id\traw_text"),expected,"English raw messages")
+            elif section=="dogma":
+                id=uuid.uuid4().hex
+                native(binary,"semantic-dogma",client,id)
+                stage=ROOT/"out"/f"semantic-dogma-{id}"
+                d=dogma.Dogma(local)
+                compare(rows(stage/"type_attributes.tsv","#type_id\tattribute_id\tvalue"),typedogma_rows(d,"attrs"),"Type attributes",numbers)
+                compare(rows(stage/"type_effects.tsv","#type_id\teffect_id\tis_default\tordinal"),typedogma_rows(d,"effects"),"Type effects")
+                compare(rows(stage/"required_skills.tsv","#type_id\tskill_type_id\tlevel"),skill_rows(d),"Required skills")
+            elif section=="classic":
+                id=uuid.uuid4().hex
+                native(binary,"semantic-classic",client,id)
+                stage=ROOT/"out"/f"semantic-classic-{id}"
+                for stem in ("asteroidcountbytypeidbeltid","solarsystemcontent"):
+                    compare(classic_actual(stage/(stem+".jsonl")),classic_rows(local,"res:/staticdata/"+stem+".static"),stem,same_json)
+        except Exception as exc:
+            failed+=1
+            # Legacy decoder exceptions may contain data. Never emit them.
+            print(f"FAIL: {section} ({type(exc).__name__}); use individual launcher action to inspect locally.",flush=True)
+    print(f"Qualification: {len(checks)-failed}/{len(checks)} selected checks passed. Live restore, gameplay and fresh content publication are separate.")
+    return int(failed!=0)
+
+if __name__=="__main__":
+    raise SystemExit(main())
