@@ -36,6 +36,8 @@ mod client_settings;
 mod client_maintenance;
 #[path = "launcher/bytecode_extract.rs"]
 mod bytecode_extract;
+#[path = "launcher/semantic_taxonomy.rs"]
+mod semantic_taxonomy;
 #[path = "launcher/desktop.rs"]
 mod desktop;
 #[path = "launcher/client_patch.rs"]
@@ -387,6 +389,9 @@ fn run() -> Result<(), String> {
         if cmd == "bytecode-unpack" { return bytecode_extract::run(Path::new(root),Path::new(client),Path::new(stage)); }
     }
     if let [cmd, root, client, confirm] = args.as_slice() {
+        if cmd == "semantic-taxonomy" {
+            return semantic_taxonomy::run(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
+        }
         if cmd == "client-cache-apply" || cmd == "client-cache-restore" {
             return client_cache_transaction::run(Path::new(root),Path::new(client),cmd=="client-cache-restore",confirm.to_str().ok_or("Invalid confirmation")?);
         }

@@ -873,6 +873,9 @@ def main():
         subprocess.run([str(shell), "-NoLogo", "-NoProfile", "-NonInteractive", "-File",
                         str(launcher.ROOT / "tools/windows/native_cache_transaction.ps1"), "-Fixture"],
                        check=True, timeout=20)
+        subprocess.run([str(shell), "-NoLogo", "-NoProfile", "-NonInteractive", "-File",
+                        str(launcher.ROOT / "tools/windows/Measure-Runtime.ps1"), "-Fixture"],
+                       check=True, timeout=25)
         desktop = (launcher.ROOT / "tools/windows/native_desktop.ps1").read_text(encoding="utf-8")
         if desktop.count("$timer.Add_Tick(") != 1 or desktop.count("$form.Add_FormClosing(") != 1:
             raise ValueError("Duplicate desktop event handlers")

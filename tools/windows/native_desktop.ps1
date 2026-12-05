@@ -295,6 +295,12 @@ New-Button $setup 'restoreCache' 'Restore native / legacy cache registry' { Try-
         Queue-Run @((Job 'Restore current-user cache registry' @('client-cache-restore',$root,$c,'confirm-closed-and-cache-write') 'mutation'))
     }
 } }
+New-Button $setup 'semanticTaxonomy' 'Extract native taxonomy preview' { Try-UI {
+    $c=Selected-Client
+    if ([Windows.Forms.MessageBox]::Show('Read only the pinned group and category resources into a separate local out directory? Close all game processes first. This does not replace the existing full content bundle.','Native semantic extraction preview','YesNo','Information') -eq 'Yes') {
+        Queue-Run @((Job 'Native group/category semantic extraction' @('semantic-taxonomy',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
+    }
+} }
 New-Button $setup 'patchPlan' 'Generate and verify pinned files (dry run)' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Native binary generation check' @('client-patch-plan',$root,$c))) } }
 New-Button $setup 'planClient' 'Plan client preparation' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Inspect pinned file states' @('client-maintenance-plan',$root,$c)),(Job 'Inspect client settings' @('client-settings-plan',$root,$c))) } }
 New-Button $setup 'verifyClient' 'Verify prepared client' { Try-UI { $c=Selected-Client; Queue-Run @((Job 'Verify client and settings' @('client-launch-verify',$root,$c)),(Job 'Verify content provenance' @('bundle-verify-client',$root,$c))) } }
@@ -883,7 +889,7 @@ $form.Add_FormClosing({
 })
 try {
     if ($smoke) {
-        if ($tabs.TabPages.Count -ne 6 -or $script:buttons.Count -ne 50) { throw 'Desktop control inventory mismatch' }
+        if ($tabs.TabPages.Count -ne 6 -or $script:buttons.Count -ne 51) { throw 'Desktop control inventory mismatch' }
         if ($loginButton.Enabled -or $closeClient.Enabled -or -not $passwordBox.UseSystemPasswordChar) { throw 'Desktop client controls unsafe at startup' }
         if ($botStart.Enabled -or $botStop.Enabled -or $dashboard.Enabled -or $modeBox.SelectedIndex -ne 0) { throw 'Unsafe initial admin state' }
         if (@($adminButtons + $botActionButtons + @($restartGroup) | Where-Object Enabled).Count -ne 0) { throw 'Admin actions enabled before ownership' }

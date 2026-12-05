@@ -133,7 +133,11 @@ pub(crate) fn write_private(path: &Path, text: &str) -> io::Result<()> {
 /// Create a new ACL-verified empty file for local maintenance. The fixed
 /// OS adapter enforces the permitted directory and basename policy.
 pub fn create_maintenance_file(path:&Path)->io::Result<()> {
-    if fs::symlink_metadata(path).is_ok(){return Err(io::Error::new(io::ErrorKind::AlreadyExists,"Private maintenance destination exists"));}
+    match fs::symlink_metadata(path){
+        Ok(_)=>return Err(io::Error::new(io::ErrorKind::AlreadyExists,"Private maintenance destination exists")),
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>{},
+        Err(e)=>return Err(e),
+    }
     check("create-file",path)
 }
 

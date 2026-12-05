@@ -91,6 +91,10 @@ jobs:
             $cacheErrors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'tools/windows/native_cache_transaction.ps1'),[ref]$cacheTokens,[ref]$cacheErrors)
             if ($cacheErrors.Count) { $cacheErrors | ForEach-Object { Write-Host $_.Message }; throw 'Cache transaction parser validation failed' }
+            $measureTokens = $null
+            $measureErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'tools/windows/Measure-Runtime.ps1'),[ref]$measureTokens,[ref]$measureErrors)
+            if ($measureErrors.Count) { $measureErrors | ForEach-Object { Write-Host $_.Message }; throw 'Runtime benchmark parser validation failed' }
           }
       - name: Verify native private ACL support before compiling
         shell: pwsh
