@@ -131,7 +131,9 @@ fn session(config: Config, server: Owned) -> Result<(), String> {
     let reader = std::thread::Builder::new().name("session-control".into()).spawn(move || {
         let mut input = io::stdin().lock();
         while let Ok(Some(fields)) = read_frame(&mut input) {
-            if tx.send(fields).is_err() { break; }
+            // Never block the pipe reader behind a flooded command queue.
+            // An unexpected overflow is a protocol fault and drains the session.
+            if tx.try_send(fields).is_err() { break; }
         }
         // Mark EOF before queued start commands can be accepted.
         signal.store(true, Ordering::Release);

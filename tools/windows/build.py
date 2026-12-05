@@ -100,7 +100,8 @@ def native_build(args, out):
         "targeted_tests": args.targeted or args.preview,
         "workspace_tests": args.test, "python_tests": args.test or args.targeted or args.preview,
         "server_smoke": args.smoke, "controls_smoke": args.smoke_controls,
-        "binary_hashes": not args.targeted,
+        "binary_hashes": not args.targeted, "native_launcher_smoke": not args.targeted,
+        "native_launcher_unit": args.test or args.targeted or args.preview,
     })
     print("Build receipt:", report.path, flush=True)
     try:
@@ -134,6 +135,14 @@ def native_build(args, out):
         # Type-check binaries, libraries, examples and test targets before spending
         # minutes on optimized codegen. Keep the release and test gates too.
         report.step("workspace_check", lambda: run(common + ["check", "--all-targets"] + flags, ROOT / "server"))
+        if args.test or args.targeted or args.preview:
+            focused = [flag for flag in flags if flag != "--workspace"]
+            # Check the global clock guard immediately, then run every native
+            # launcher unit before the longer server simulation tests.
+            run(common + ["test", "-p", "eve-server", "--lib"] + focused +
+                ["--", "--exact", "game_clock::clock::tests::every_time_source_is_sanctioned"], ROOT / "server")
+            report.step("native_launcher_unit", lambda: run(
+                common + ["test", "-p", "eve-server", "--bin", "eve-launcher"] + focused, ROOT / "server"))
         if args.targeted or args.preview:
             def targeted_tests():
                 focused = [flag for flag in flags if flag != "--workspace"]
@@ -192,11 +201,7 @@ def native_build(args, out):
                     failed.append("loopback")
                 if failed:
                     raise RuntimeError("Targeted failures: " + ", ".join(failed))
-            def targeted_with_launcher():
-                targeted_tests()
-                focused = [flag for flag in flags if flag != "--workspace"]
-                run(common + ["test", "-p", "eve-server", "--bin", "eve-launcher"] + focused, ROOT / "server")
-            report.step("targeted_tests", targeted_with_launcher)
+            report.step("targeted_tests", targeted_tests)
             if args.targeted:
                 report.finish(ROOT, True)
                 print("PASS: targeted checks only; not a qualified release", flush=True)
@@ -223,7 +228,7 @@ def native_build(args, out):
                 raise RuntimeError("missing binaries: " + ", ".join(missing))
             report.data["binaries"] = [receipt.hash_binary(binary / name) for name in required]
         report.step("binary_hashes", binaries)
-        run([sys.executable, "-I", str(ROOT / "tools/windows/native_launcher_smoke.py"), str(binary / "eve-launcher.exe")])
+        report.step("native_launcher_smoke", lambda: run([sys.executable, "-I", str(ROOT / "tools/windows/native_launcher_smoke.py"), str(binary / "eve-launcher.exe")]))
         print("Windows binaries:", binary)
         if args.smoke:
             report.step("server_smoke", lambda: run([sys.executable, "-I", str(ROOT / "tools/windows/smoke.py"),

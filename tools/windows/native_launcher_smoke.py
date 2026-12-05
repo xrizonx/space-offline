@@ -319,6 +319,34 @@ def integrated_session_fixture(binary):
         raise ValueError("Native readiness accepted invalid PID")
 
 
+def integrated_malformed_command_fixture(binary):
+    with tempfile.TemporaryDirectory(prefix="native malformed session ") as tmp:
+        root = Path(tmp)
+        session = launcher.NativeSession(("session-fixture", root), binary=binary)
+        try:
+            deadline = time.monotonic() + 5
+            while session.server.pid is None and session.server.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if session.server.pid is None:
+                raise ValueError("Malformed-command fixture did not start")
+            # Zero-length command frame is a protocol fault. The controller
+            # must drain without needing the writer to close the pipe.
+            session.process.stdin.write(b"\0\0\0\0")
+            session.process.stdin.flush()
+            if session.process.wait(timeout=12) != 0:
+                raise ValueError("Malformed command did not drain native session")
+            session.reader.join(3)
+            if session.server.poll() != 7 or session.recovery_required or not (root / "server.stop").is_file():
+                raise ValueError("Malformed command lost cooperative exit")
+            if (root / "bot.log").exists() or (root / "client.log").exists():
+                raise ValueError("Unexpected child started during protocol failure")
+        finally:
+            session.close_input()
+            session.process.wait(timeout=15)
+            session.reader.join(3)
+    print("PASS: integrated malformed command drains owned server without forced termination")
+
+
 def shutdown_fixture(binary):
     for state, expected in [
         ((1, 1, 0, 1, 0, 1), "close-client"),
@@ -658,6 +686,7 @@ def main():
     native_http_fixture(binary)
     persistent_portrait_fixture(binary)
     integrated_session_fixture(binary)
+    integrated_malformed_command_fixture(binary)
     shutdown_fixture(binary)
     bundle_integrity_fixture(binary)
     client_provenance_fixture(binary)

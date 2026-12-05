@@ -19,10 +19,10 @@ BIN_REL = f"out/windows-build/{TARGET}/release"
 REQUIRED = ("eve-offline-server.exe", "eve-server.exe", "eve-bots.exe", "eve-dns.exe", "evecap.exe", "eve-launcher.exe")
 STEPS = ("registry", "toolchain", "target_dependency_check", "workspace_check", "release_build", "workspace_tests",
          "python_tests", "private_acl_tests", "bot_control_tests",
-         "server_smoke", "controls_smoke", "binary_hashes")
+         "server_smoke", "controls_smoke", "binary_hashes", "native_launcher_unit", "native_launcher_smoke")
 PREVIEW_STEPS = ("registry", "toolchain", "target_dependency_check", "workspace_check",
                  "targeted_tests", "bot_control_tests", "release_build", "python_tests",
-                 "server_smoke", "controls_smoke", "binary_hashes")
+                 "server_smoke", "controls_smoke", "binary_hashes", "native_launcher_unit", "native_launcher_smoke")
 CENSUS_LINKS = frozenset("tools/census/bin/" + name for name in (
     "chromium", "chromium-browser", "dillo", "firefox", "galeon", "gio",
     "gnome-open", "google-chrome", "kde-open", "kde-open5", "konqueror",

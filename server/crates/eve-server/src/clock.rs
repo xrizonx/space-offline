@@ -324,6 +324,15 @@ pub fn wall_sleep(duration: Duration) {
     std::thread::sleep(duration);
 }
 
+/// Bounded real-time TCP connection for local OS readiness/maintenance checks.
+/// Like wall_sleep, this budget must never scale with simulated game time.
+pub fn wall_tcp_connect(
+    address: &std::net::SocketAddr,
+    timeout: Duration,
+) -> std::io::Result<std::net::TcpStream> {
+    std::net::TcpStream::connect_timeout(address, timeout)
+}
+
 /// Real-time `SystemTime::now()`, for seeds and ids.
 pub fn wall_system() -> SystemTime {
     GLOBAL.wall_system()

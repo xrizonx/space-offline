@@ -1461,7 +1461,7 @@ def main(*, ui_smoke=False):
         work(setup_worker, finished)
 
     def prepare_content():
-        if recovery_required or native_session is not None or busy or server is not None or bot is not None or client is not None:
+        if recovery_required or shutdown_requested or native_session is not None or busy or server is not None or bot is not None or client is not None or portrait_service is not None:
             return
         selected = path.get()
         if not selected.strip():
@@ -1528,7 +1528,7 @@ def main(*, ui_smoke=False):
         use_native_client = native_client_enabled.get()
         def launch_done(result):
             nonlocal client, next_listener_check
-            if (not ready or server is None or server.poll() is not None
+            if (recovery_required or shutdown_requested or not ready or server is None or server.poll() is not None
                     or stopping or listener_fault):
                 raise ValueError("Local server state changed; launch cancelled.")
             clientdir, block, checked = result
@@ -1776,7 +1776,7 @@ def main(*, ui_smoke=False):
     def probe_done(result):
         nonlocal ready
         ok, reason = result
-        if server is not None and server.poll() is None and not stopping:
+        if not recovery_required and not shutdown_requested and server is not None and server.poll() is None and not stopping:
             if ok:
                 ready = True
                 status.set("Server ready. " + ("New local accounts allowed." if active_signup

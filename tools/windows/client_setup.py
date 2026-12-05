@@ -137,9 +137,10 @@ def run_action(selected, action, confirmed, write_confirmed=False, cache_confirm
     elif action == "verify":
         if native:
             launcher.prepare_launch(str(client), native=True)
-            launcher.verify_native_bundle(client=client)
-            # Preserve section-specific content checks in addition to hashes.
+            # Preserve the full legacy semantic check and its recovery of a
+            # pending preparation marker BEFORE the native gate rejects it.
             run(launcher.content_prepare_command(str(client), True) + ["--check-only"])
+            launcher.verify_native_bundle(client=client)
         else:
             run(patch_command(client, "verify"))
             run(launcher.content_prepare_command(str(client), True) + ["--check-only"])

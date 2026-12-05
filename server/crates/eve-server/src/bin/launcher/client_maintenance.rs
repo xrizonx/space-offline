@@ -5,7 +5,7 @@ use super::{bundle_verify::{digest,rel_path},client_verify::{canonical_file,veri
 use std::fs::{self,File,OpenOptions};
 use std::io::{Read,Write};
 use std::path::{Path,PathBuf};
-use std::net::{SocketAddr,Ipv4Addr,TcpStream};
+use std::net::{SocketAddr,Ipv4Addr};
 use std::time::Duration;
 
 type Pin<'a>=(&'a str,&'a str,&'a str,bool);
@@ -63,7 +63,7 @@ fn audit<'a>(client:&Path,pins:&[Pin<'a>])->Result<Vec<Item<'a>>,String>{
 fn closed_ports()->Result<(),String>{
     for port in [26000,5222,8443,8090]{
         let addr=SocketAddr::from((Ipv4Addr::LOCALHOST,port));
-        match TcpStream::connect_timeout(&addr,Duration::from_millis(400)){
+        match eve_server::game_clock::clock::wall_tcp_connect(&addr,Duration::from_millis(400)){
             Ok(_)=>return Err(format!("Local server port {port} occupied; stop all local servers")),
             Err(e) if e.kind()==std::io::ErrorKind::ConnectionRefused=>{},
             Err(_)=>return Err(format!("Cannot confirm local port {port} is closed")),
