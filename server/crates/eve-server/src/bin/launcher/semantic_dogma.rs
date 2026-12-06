@@ -819,6 +819,109 @@ fn mission_chain(title:&str)->(String,String,String){
     }
     (String::new(),String::new(),String::new())
 }
+// Pinned dungeon layout: findings/pyd-schemas.tsv (3720952 uses the
+// reference layout). The legacy decoder establishes integer room keys;
+// objects and entities also carry repeated IDs. Do not infer unknown layouts.
+fn tag_list(d:&[u8],slot:usize,a:&Range<usize>)->Result<String,String>{
+    let(p,n)=array(d,slot,8,a,MAX_ARRAY)?;
+    let mut tags=Vec::with_capacity(n);
+    for i in 0..n{tags.push(clean(raw_text(d,p+i*8,a)?));}
+    Ok(tags.join(","))
+}
+fn dungeon_dict(d:&[u8],slot:usize,stride:usize,a:&Range<usize>)->Result<BTreeMap<u32,usize>,String>{
+    // The records are eight-byte aligned; integer key at +0, struct at +8.
+    // Reject overlapping bucket arrays before exposing borrowed record offsets.
+    bucket_spans(d,slot,stride,a)?;
+    nested(d,slot,index(d,slot+8)?,stride,a,|pos|Ok(pos+8))
+}
+fn dungeon_guard(d:&[u8],object:usize,mask:u32)->Result<[String;10],String>{
+    if mask&8==0{return Ok(["".into(),"".into(),"0".into(),"0".into(),"".into(),"".into(),"0".into(),"0".into(),"".into(),"".into()]);}
+    let g=object+64;
+    Ok([i32_at(d,g+20)?.to_string(),i32_at(d,g+16)?.to_string(),u8::from(bool_at(d,g+30)?).to_string(),u8::from(bool_at(d,g+31)?).to_string(),
+        i32_at(d,g+8)?.to_string(),i32_at(d,g+4)?.to_string(),u8::from(bool_at(d,g+29)?).to_string(),u8::from(bool_at(d,g+28)?).to_string(),
+        f32_at(d,g)?.to_string(),f32_at(d,g+24)?.to_string()])
+}
+fn dungeon_row_push(rows:&mut Vec<String>,row:String,budget:&mut usize)->Result<(),String>{
+    *budget=budget.checked_add(row.len()+1).ok_or("Dungeon output size overflow")?;
+    if *budget>192*1024*1024||rows.len()>=2_000_000||row.contains(['\r','\n']){return Err("Dungeon output limit".into());}
+    rows.push(row);Ok(())
+}
+pub(super) fn dungeon_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String)>),String>{
+    let stems=["dungeons","archetypes","agentsinspace"];
+    let pins=pins_for(client,&stems)?;
+    let resources=client.parent().ok_or("Missing dungeon resource parent")?.join("ResFiles");unlinked(&resources)?;
+    let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing dungeon source")?);
+    let mut budget=0usize;
+    let mut dungeon=BTreeMap::new();
+    walk(&read("dungeons")?,120,Some(76),|d,id,row,a|{
+        let p=u32_at(d,row+112)?;
+        let tags=if p&4!=0{tag_list(d,row+32,&a)?}else{String::new()};
+        let mut tables:[Vec<String>;5]=std::array::from_fn(|_|Vec::new());
+        dungeon_row_push(&mut tables[0],format!("{id}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{tags}",i32_at(d,row+64)?,signed_optional(d,row,p,0x80,92)?,signed_optional(d,row,p,0x10,72)?,signed_optional(d,row,p,0x20,84)?,signed_optional(d,row,p,0x40,88)?,signed_optional(d,row,p,0x400,104)?,i32_at(d,row+80)?),&mut budget)?;
+        if p&0x800!=0{
+            for(rid,r) in dungeon_dict(d,row+40,104,&a)?{
+                let rp=u32_at(d,r+88)?;
+                let short=clean(raw_text(d,r+56,&a)?);
+                dungeon_row_push(&mut tables[1],format!("{id}\t{rid}\t{}\t{}\t{}\t{short}",signed_optional(d,r,rp,2,64)?,signed_optional(d,r,rp,4,68)?,signed_optional(d,r,rp,0x10,72)?),&mut budget)?;
+                if rp&0x40==0{continue;}
+                for(oid,o) in dungeon_dict(d,r+32,160,&a)?{
+                    let op=u32_at(d,o+148)?;
+                    if u32_at(d,o+100)?!=oid||u32_at(d,o+136)?!=rid{return Err("Dungeon object/room key mismatch".into());}
+                    let g=dungeon_guard(d,o,op)?;
+                    let obj=[id.to_string(),rid.to_string(),oid.to_string(),i32_at(d,o+140)?.to_string(),
+                        f32_at(d,o+116)?.to_string(),f32_at(d,o+120)?.to_string(),f32_at(d,o+124)?.to_string(),
+                        opt_f32(d,o,op,0x400,128)?,opt_f32(d,o,op,0x1000,144)?,opt_f32(d,o,op,0x200,112)?,opt_f32(d,o,op,0x800,132)?,
+                        g[0].clone(),g[1].clone(),g[2].clone(),g[3].clone(),signed_optional(d,o,op,0x40,104)?];
+                    dungeon_row_push(&mut tables[2],obj.join("\t"),&mut budget)?;
+                    if op&2==0{continue;}
+                    let jitter=if op&8!=0{signed_optional(d,o+64,u32_at(d,o+96)?,1,12)?}else{String::new()};
+                    for(eid,e) in dungeon_dict(d,o+16,72,&a)?{
+                        if u32_at(d,e+36)?!=eid||u32_at(d,e+48)?!=oid{return Err("Dungeon entity/object key mismatch".into());}
+                        let ep=u32_at(d,e+56)?;
+                        let txt=|bit,off|->Result<String,String>{if ep&bit!=0{Ok(clean(raw_text(d,e+off,&a)?))}else{Ok(String::new())}};
+                        let trigger=if ep&0x80!=0{u8::from(bool_at(d,e+52)?)}else{0};
+                        let spawn=[id.to_string(),rid.to_string(),oid.to_string(),eid.to_string(),signed_optional(d,e,ep,0x20,44)?,txt(2,0)?,txt(8,8)?,trigger.to_string(),signed_optional(d,e,ep,1,32)?,
+                            g[4].clone(),g[5].clone(),g[6].clone(),g[7].clone(),g[8].clone(),g[9].clone(),jitter.clone(),signed_optional(d,e,ep,4,40)?];
+                        dungeon_row_push(&mut tables[4],spawn.join("\t"),&mut budget)?;
+                    }
+                }
+            }
+        }
+        if p&2!=0{
+            let(start,n)=array(d,row+24,24,&a,MAX_ARRAY)?;
+            for i in 0..n{
+                let c=start+i*24;let cp=u32_at(d,c+20)?;
+                dungeon_row_push(&mut tables[3],format!("{id}\t{}\t{}\t{}\t{}",i32_at(d,c+16)?,signed_optional(d,c,cp,2,8)?,signed_optional(d,c,cp,4,12)?,opt_list(d,c,cp,1,0,&a)?),&mut budget)?;
+            }
+        }
+        if dungeon.insert(id,tables).is_some(){return Err("Duplicate dungeon ID".into());}
+        Ok(())
+    })?;
+    let mut tables:[Vec<String>;5]=std::array::from_fn(|_|Vec::new());
+    for rows in dungeon.into_values(){for(dst,src) in tables.iter_mut().zip(rows){dst.extend(src);}}
+    if tables[0].is_empty()||tables[1].is_empty()||tables[2].is_empty(){return Err("Missing dungeon geometry".into());}
+    let mut archetypes=BTreeMap::new();
+    walk(&read("archetypes")?,40,None,|d,id,row,a|{
+        let p=u32_at(d,row+32)?;
+        let tags=if p&1!=0{tag_list(d,row+8,&a)?}else{String::new()};
+        let location=if p&4!=0{clean(raw_text(d,row+16,&a)?)}else{String::new()};
+        archetypes.insert(id,format!("{id}\t{}\t{tags}\t{location}",signed_optional(d,row,p,8,28)?));Ok(())
+    })?;
+    let mut agents=BTreeMap::new();
+    walk(&read("agentsinspace")?,20,None,|d,id,row,_|{
+        agents.insert(id,format!("{id}\t{}\t{}\t{}\t{}",i32_at(d,row+4)?,i32_at(d,row+8)?,i32_at(d,row+12)?,i32_at(d,row+16)?));Ok(())
+    })?;
+    let [dungeons,rooms,objects,gates,spawns]=tables;
+    Ok((vec![
+        ("dungeons/dungeons.tsv","#dungeon_id\tarchetype_id\tfaction_id\tdifficulty\tentry_object_id\tentry_type_id\tobjectives_id\tname_id\tcontent_tags",dungeons),
+        ("dungeons/rooms.tsv","#dungeon_id\troom_id\tempty_reset_delay\tmessage_header_id\tmessage_text_id\tshort_name",rooms),
+        ("dungeons/objects.tsv","#dungeon_id\troom_id\tobject_id\ttype_id\tx\ty\tz\tradius\tyaw\tpitch\troll\tobject_min_respawn\tobject_max_respawn\tobject_delay_spawn\tobject_trigger_spawn\tname_id",objects),
+        ("dungeons/gates.tsv","#dungeon_id\tfrom_object_id\tallowed_ships_list\tdisallowed_fitted_types_list\tallowed_ship_races",gates),
+        ("dungeons/spawns.tsv","#dungeon_id\troom_id\tobject_id\tentity_id\tnpc_grouping_id\tbehavior_name\tgroup_behavior_name\ttrigger_spawn\tadditional_loot_id\tentity_min_respawn\tentity_max_respawn\tspawn_once\tdelay_spawn\taggression_range\torbit_range\tjitter_radius\tentity_name_id",spawns),
+        ("dungeons/archetypes.tsv","#archetype_id\ttitle_id\tcontent_tags\tlocation",archetypes.into_values().collect()),
+        ("dungeons/agents-in-space.tsv","#key\tdungeon_id\tsystem_id\tspawn_point_id\ttype_id",agents.into_values().collect())
+    ],stems.iter().map(|s|((*s).to_owned(),pins[*s].md5.clone())).collect()))
+}
 pub(super) fn mission_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String)>),String>{
     let stems=["missions","dungeons","types"];
     let pins=pins_for(client,&stems)?;
@@ -979,6 +1082,19 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
 }
 #[cfg(test)]
 mod tests{
+    #[test]fn dungeon_guard_presence_and_values(){
+        let mut d=vec![0u8;152];
+        let a=super::dungeon_guard(&d,0,0).unwrap();
+        assert_eq!((&a[0],&a[2],&a[8]),(&String::new(),&"0".to_owned(),&String::new()));
+        d[84..88].copy_from_slice(&12i32.to_le_bytes());
+        d[64..68].copy_from_slice(&2.5f32.to_le_bytes());
+        d[94]=1;
+        let a=super::dungeon_guard(&d,0,8).unwrap();
+        assert_eq!((&a[0],&a[2],&a[8]),(&"12".to_owned(),&"1".to_owned(),&"2.5".to_owned()));
+        d[94]=2;
+        assert!(super::dungeon_guard(&d,0,8).is_err());
+    }
+
     use super::*;
     fn p32(b:&mut[u8],o:usize,n:u32){b[o..o+4].copy_from_slice(&n.to_le_bytes());}
     fn p64(b:&mut[u8],o:usize,n:u64){b[o..o+8].copy_from_slice(&n.to_le_bytes());}
