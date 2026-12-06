@@ -128,7 +128,7 @@ fn client_sources(root: &Path, client: &Path, sources: &BTreeMap<&str,&str>) -> 
     Ok(())
 }
 
-pub(super) fn verify(root: &Path, client: Option<&Path>, full: bool) -> Result<usize,String> {
+pub(super) fn verified_inventory(root: &Path, client: Option<&Path>, full: bool) -> Result<BTreeSet<String>,String> {
     let root=std::path::absolute(root).map_err(|e|e.to_string())?;
     let bundle=under(&root,"out/content");
     unlinked(&bundle)?;
@@ -199,7 +199,10 @@ pub(super) fn verify(root: &Path, client: Option<&Path>, full: bool) -> Result<u
         if digest(&root,rel)?!=checksum { return Err("Authored input changed; re-extract".into()); }
     }
     if let Some(client)=client { client_sources(&root,client,&sources)?; }
-    Ok(files.len())
+    Ok(files.keys().map(|rel|(*rel).to_owned()).collect())
+}
+pub(super) fn verify(root: &Path, client: Option<&Path>, full: bool) -> Result<usize,String> {
+    Ok(verified_inventory(root,client,full)?.len())
 }
 pub(super) fn run(root: &Path) -> Result<(),String> {
     let count=verify(root,None,true)?;
