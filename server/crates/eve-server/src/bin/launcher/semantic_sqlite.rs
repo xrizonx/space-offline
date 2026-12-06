@@ -136,12 +136,12 @@ fn read_cache(raw:&[u8],mut visit:impl FnMut(u32,&str)->R<()>)->R<usize>{
     })
 }
 pub(super) fn cache_rows(client:&Path,stem:&str,visit:impl FnMut(u32,&str)->R<()>)->R<String>{
-    if !["skinlicenses","skins","blueprints","dbuffcollections","fighterabilities","fighterabilitiesbytype"].contains(&stem){return Err("Unsupported fsdlite resource".into());}
+    if !["skinlicenses","skins","blueprints","dbuffcollections","fighterabilities","fighterabilitiesbytype","industry_activity_modifier_sources","industry_activity_target_filters"].contains(&stem){return Err("Unsupported fsdlite resource".into());}
     let (raw,md5)=super::semantic_classic::load(client,&format!("res:/staticdata/{stem}.static"))?;
     read_cache(&raw,visit)?;Ok(md5)
 }
 // Strict bounded data-only JSON decoder for selected cache projections.
-pub(super) enum Json{Null,Bool(bool),Int(i64),Number,Text,List(Vec<Json>),Object(BTreeMap<String,Json>)}
+pub(super) enum Json{Null,Bool(bool),Int(i64),Number(f64),Text(String),List(Vec<Json>),Object(BTreeMap<String,Json>)}
 struct Parser<'a>{d:&'a[u8],at:usize,left:usize}
 impl Parser<'_>{
     fn ws(&mut self){while self.d.get(self.at).is_some_and(|b|matches!(b,b' '|b'\t'|b'\r'|b'\n')){self.at+=1;}}
@@ -178,13 +178,13 @@ impl Parser<'_>{
         if matches!(self.d.get(self.at),Some(b'e'|b'E')){real=true;self.at+=1;if matches!(self.d.get(self.at),Some(b'+'|b'-')){self.at+=1;}let p=self.at;while self.d.get(self.at).is_some_and(u8::is_ascii_digit){self.at+=1;}if self.at==p{return Err(bad());}}
         let s=std::str::from_utf8(&self.d[start..self.at]).map_err(|_|bad())?;
         if !real{return Ok(Json::Int(s.parse().map_err(|_|bad())?));}
-        if !s.parse::<f64>().is_ok_and(f64::is_finite){return Err(bad());}Ok(Json::Number)
+        let n=s.parse::<f64>().map_err(|_|bad())?;if !n.is_finite(){return Err(bad());}Ok(Json::Number(n))
     }
     fn value(&mut self,depth:usize)->R<Json>{
         if depth>48||self.left==0{return Err(bad());}self.left-=1;self.ws();
         match self.d.get(self.at){
             Some(b'n')=>{self.token(b"null")?;Ok(Json::Null)},Some(b't')=>{self.token(b"true")?;Ok(Json::Bool(true))},Some(b'f')=>{self.token(b"false")?;Ok(Json::Bool(false))},
-            Some(b'"')=>{self.string()?;Ok(Json::Text)},Some(b'-'|b'0'..=b'9')=>self.number(),
+            Some(b'"')=>{Ok(Json::Text(self.string()?))},Some(b'-'|b'0'..=b'9')=>self.number(),
             Some(b'[')=>{self.at+=1;self.ws();let mut v=Vec::new();
                 if self.d.get(self.at)!=Some(&b']'){loop{v.push(self.value(depth+1)?);self.ws();if self.d.get(self.at)!=Some(&b','){break;}self.at+=1;}}
                 self.byte(b']')?;Ok(Json::List(v))},
@@ -199,8 +199,13 @@ pub(super) fn json(s:&str)->R<Json>{
     let mut p=Parser{d:s.as_bytes(),at:0,left:250000};let v=p.value(0)?;p.ws();if p.at!=p.d.len(){return Err(bad());}Ok(v)
 }
 impl Json{
-    fn field(&self,k:&str)->R<Option<&Self>>{match self{Self::Object(m)=>Ok(m.get(k)),_=>Err(bad())}}
+    pub(super) fn field(&self,k:&str)->R<Option<&Self>>{match self{Self::Object(m)=>Ok(m.get(k)),_=>Err(bad())}}
     pub(super) fn id(&self,k:&str)->R<u32>{match self.field(k)?{Some(Self::Int(i))=>u32::try_from(*i).map_err(|_|bad()),_=>Err(bad())}}
+    pub(super) fn object(&self)->R<&BTreeMap<String,Self>>{match self{Self::Object(m)=>Ok(m),_=>Err(bad())}}
+    pub(super) fn list(&self,k:&str)->R<&[Self]>{match self.field(k)?{None|Some(Self::Null)=>Ok(&[]),Some(Self::List(v))=>Ok(v),_=>Err(bad())}}
+    pub(super) fn string(&self,k:&str)->R<&str>{match self.field(k)?{None|Some(Self::Null)=>Ok(""),Some(Self::Text(s))=>Ok(s),_=>Err(bad())}}
+    pub(super) fn opt_int(&self,k:&str)->R<Option<i64>>{match self.field(k)?{None|Some(Self::Null)=>Ok(None),Some(Self::Int(i))=>Ok(Some(*i)),_=>Err(bad())}}
+    pub(super) fn opt_number(&self,k:&str)->R<Option<f64>>{match self.field(k)?{None|Some(Self::Null)=>Ok(None),Some(Self::Int(i))=>Ok(Some(*i as f64)),Some(Self::Number(n))=>Ok(Some(*n)),_=>Err(bad())}}
     pub(super) fn signed(&self,k:&str)->R<i64>{match self.field(k)?{Some(Self::Int(i))=>Ok(*i),_=>Err(bad())}}
     pub(super) fn flag(&self,k:&str)->R<u8>{match self.field(k)?{None|Some(Self::Null|Self::Bool(false)|Self::Int(0))=>Ok(0),Some(Self::Bool(true)|Self::Int(1))=>Ok(1),_=>Err(bad())}}
     pub(super) fn ids(&self,k:&str)->R<BTreeSet<u32>>{match self.field(k)?{

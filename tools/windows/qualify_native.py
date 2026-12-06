@@ -116,7 +116,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client",type=Path)
     parser.add_argument("--self-test",action="store_true")
-    parser.add_argument("--section",choices=("all","dogma","localization","classic","stock","existing","skills","types","universe","belts","planets","extensions","classic-more"),default="all")
+    parser.add_argument("--section",choices=("all","dogma","localization","classic","stock","existing","skills","types","universe","belts","planets","extensions","classic-more","industry"),default="all")
     args=parser.parse_args()
     if args.self_test:
         assert escape("a\tb\\c\n")=="a\\tb\\\\c\\n"
@@ -136,7 +136,7 @@ def main():
     import dogma
     import loctable
     local=fsd.Client(str(client),str(client.parent/"ResFiles"))
-    checks=("existing","stock","localization","dogma","types","skills","classic","universe","belts","planets","extensions","classic-more") if args.section=="all" else (args.section,)
+    checks=("existing","stock","localization","dogma","types","skills","classic","universe","belts","planets","extensions","classic-more","industry") if args.section=="all" else (args.section,)
     failed=0
     for section in checks:
         try:
@@ -176,6 +176,34 @@ def main():
                 path=ROOT/"out"/f"semantic-skills-{id}"/"types"/"skills.tsv"
                 with path.open(encoding="utf-8") as stream:
                     compare(runtime_skill_rows(stream),runtime_skill_rows(expected.splitlines()),"Runtime skills",skill_equal)
+            elif section=="industry":
+                import content
+                import content_econ as econ
+                from types import SimpleNamespace
+                id=uuid.uuid4().hex
+                native(binary,"semantic-industry",client,id)
+                stage=ROOT/"out"/f"semantic-industry-{id}"
+                ctx=content.Ctx(SimpleNamespace(systems_list=None,client=str(client),resfiles=str(client.parent/"ResFiles")),str(stage))
+                ctx._client=local
+                expected=[]
+                for s in content.discover():
+                    if s.name in ("fighters","dbuffs"):
+                        expected.extend(s.section(ctx))
+                for stem,rel,derive in (
+                    ("blueprints","industry/blueprints.tsv",econ.blueprint_rows),
+                    ("industry_activity_modifier_sources","industry/modifier-sources.tsv",econ.modifier_source_rows),
+                    ("industry_activity_target_filters","industry/target-filters.tsv",econ.target_filter_rows)):
+                    data={int(k):v for k,v in fsd.sqlite_rows(local.path("res:/staticdata/"+stem+".static"))}
+                    expected.append((rel,(),derive(data),()))
+                if len(expected)!=7:
+                    raise ValueError("Industry projection inventory mismatch")
+                nums={"fighters/slots.tsv":{3,5},"industry/blueprints.tsv":{5}}
+                for rel,header,records,_sources in expected:
+                    cols=nums.get(rel,set())
+                    def eq(a,b):
+                        return len(a)==len(b) and all(float(x)==float(y) if i in cols and x and y else x==y for i,(x,y) in enumerate(zip(a,b)))
+                    with (stage/rel).open(encoding="utf-8") as stream:
+                        compare(runtime_skill_rows(stream),runtime_skill_rows(content.encode_row(r) for r in records),rel,eq)
             elif section=="extensions":
                 import content
                 from types import SimpleNamespace

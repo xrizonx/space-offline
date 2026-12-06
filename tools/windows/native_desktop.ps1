@@ -20,7 +20,7 @@ $tip = New-Object Windows.Forms.ToolTip
 $tip.AutoPopDelay = 10000
 $nl=[Environment]::NewLine
 $form = New-Object Windows.Forms.Form
-$form.Text = 'SPACE OFFLINE // IN RUST WE TRUST | L7.20 preview'
+$form.Text = 'SPACE OFFLINE // IN RUST WE TRUST | L7.21 preview'
 $form.Size = New-Object Drawing.Size(1320,870)
 $form.MinimumSize = New-Object Drawing.Size(1030,700)
 $form.AutoScaleMode = 'Dpi'
@@ -59,7 +59,7 @@ $word.AutoSize = $true
 $word.Location = New-Object Drawing.Point(82,3)
 $header.Controls.Add($word)
 $tagline = New-Object Windows.Forms.Label
-$tagline.Text = '///  IN RUST WE TRUST    |    L7.20  /  WINDOWS PREVIEW'
+$tagline.Text = '///  IN RUST WE TRUST    |    L7.21  /  WINDOWS PREVIEW'
 $tagline.ForeColor = $amber
 $tagline.AutoSize = $true
 $tagline.Location = New-Object Drawing.Point(85,43)
@@ -558,13 +558,17 @@ New-Button $setup 'classicMore' 'Extract additional classic sidecars & indexes' 
     $c=Selected-Client
     Queue-Run @((Job 'Additional classic sidecars' @('semantic-classic-more',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
 } }
+New-Button $setup 'runtimeIndustry' 'Generate fighters, warfare buffs & blueprints' { Try-UI {
+    $c=Selected-Client
+    Queue-Run @((Job 'Native fighters, buffs and industry inputs' @('semantic-industry',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
+} }
 New-Button $setup 'runtimeExtensions' 'Generate wallet, deployables, moon & SKINs' { Try-UI {
     $c=Selected-Client
     Queue-Run @((Job 'Native registered sections preview' @('semantic-extensions',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
 } }
 New-Button $setup 'runtimeBuiltins' 'Build and verify native core content stage' { Try-UI {
     $c=Selected-Client
-    if ([Windows.Forms.MessageBox]::Show('Generate all four built-in runtime sections, verify their receipts and consolidate eighteen files including selected registered sections? Existing out/content will not be replaced. Remaining registered sections are not yet supported.','Native built-in content stage','YesNo','Information') -eq 'Yes') {
+    if ([Windows.Forms.MessageBox]::Show('Generate all four built-in runtime sections, verify their receipts and consolidate twenty-five files including selected registered sections? Existing out/content will not be replaced. Remaining registered sections are not yet supported.','Native built-in content stage','YesNo','Information') -eq 'Yes') {
         Queue-Run @((Job 'Assemble verified native built-in content stage' @('semantic-builtins',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
     }
 } }
@@ -1223,7 +1227,7 @@ $form.PerformLayout()
 Select-Page 0
 try {
     if ($smoke) {
-        if ($script:pages.Count -ne 6 -or $script:navButtons.Count -ne 6 -or $script:buttons.Count -ne 66) { throw 'Desktop control inventory mismatch' }
+        if ($script:pages.Count -ne 6 -or $script:navButtons.Count -ne 6 -or $script:buttons.Count -ne 67) { throw 'Desktop control inventory mismatch' }
         if ($loginButton.Enabled -or $closeClient.Enabled -or -not $passwordBox.UseSystemPasswordChar) { throw 'Desktop client controls unsafe at startup' }
         if ($botStart.Enabled -or $botStop.Enabled -or $dashboard.Enabled -or $modeBox.SelectedIndex -ne 0) { throw 'Unsafe initial admin state' }
         if (@($adminButtons + $botActionButtons + @($restartGroup) | Where-Object Enabled).Count -ne 0) { throw 'Admin actions enabled before ownership' }

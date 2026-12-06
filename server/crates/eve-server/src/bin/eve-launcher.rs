@@ -50,6 +50,8 @@ mod semantic_bundle;
 mod semantic_extensions;
 #[path = "launcher/semantic_sqlite.rs"]
 mod semantic_sqlite;
+#[path = "launcher/semantic_industry.rs"]
+mod semantic_industry;
 #[path = "launcher/semantic_yaml.rs"]
 mod semantic_yaml;
 #[path = "launcher/desktop.rs"]
@@ -426,6 +428,9 @@ fn run() -> Result<(), String> {
         }
         if cmd == "semantic-classic-more" {
             return semantic_classic::run_more(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
+        }
+        if cmd == "semantic-industry" {
+            return semantic_industry::run(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
         }
         if cmd == "semantic-extensions" {
             return semantic_extensions::run(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
