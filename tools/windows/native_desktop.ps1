@@ -554,7 +554,7 @@ New-Button $setup 'conversionCheck' 'Check native launcher migration readiness' 
     $c=Selected-Client
     Queue-Run @((Job 'Verify prepared installation and full existing runtime bundle' @('native-conversion-check',$root,$c) 'mutation'))
 } }
-New-Button $setup 'runtimeExtensions' 'Generate wallet, deployables & moon mining' { Try-UI {
+New-Button $setup 'runtimeExtensions' 'Generate wallet, deployables, moon & SKINs' { Try-UI {
     $c=Selected-Client
     Queue-Run @((Job 'Native registered sections preview' @('semantic-extensions',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
 } }

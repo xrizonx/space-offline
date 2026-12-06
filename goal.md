@@ -581,3 +581,5 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 ### L7.20 registered section migration
 
 - [x] Build 86 passed registry and Windows jobs. Source: native wallet entry names with arithmetic-run guard, deployable group base-row selection and skill injector item data, moon beacons with coordinate-frame validation and Metenox component fields. Five runtime-format files from three registered sections, with pinned source receipts and independent parity comparison. Local stage only; CI and real-client parity pending. Other registered sections and full publication remain outstanding.
+
+- [x] Source: bounded read-only standalone SQLite rowid B-tree/cache decoder (header, page size, varints, serial types, overflow chains, cache column order, duplicate keys); strict bounded JSON projection. Native SKIN license and hull files with category and referential validation. Four registered sections and seven files now staged together; independent parity harness includes skins. No SQL engine, writes, new dependencies or journal replay. Other SQLite cache projections and actual corpus acceptance remain outstanding.

@@ -48,6 +48,8 @@ mod semantic_classic;
 mod semantic_bundle;
 #[path = "launcher/semantic_extensions.rs"]
 mod semantic_extensions;
+#[path = "launcher/semantic_sqlite.rs"]
+mod semantic_sqlite;
 #[path = "launcher/semantic_yaml.rs"]
 mod semantic_yaml;
 #[path = "launcher/desktop.rs"]

@@ -372,7 +372,7 @@ fn extract_rows(schema:&Schema,data:&[u8],out:&mut impl Write)->R<usize>{
         writeln!(out,"{json}").map_err(|e|e.to_string())?;
     }Ok(rows.len())
 }
-fn load(client:&Path,resource:&str)->R<(Vec<u8>,String)>{
+pub(super) fn load(client:&Path,resource:&str)->R<(Vec<u8>,String)>{
     let mut reader=BufReader::new(File::open(rel_path(client,"resfileindex.txt")?).map_err(|e|e.to_string())?);
     let mut line=String::new();let mut pin=None;
     for i in 0..=5_000_000{

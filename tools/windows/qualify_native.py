@@ -184,10 +184,10 @@ def main():
                 stage=ROOT/"out"/f"semantic-extensions-{id}"
                 ctx=content.Ctx(SimpleNamespace(systems_list=None,client=str(client),resfiles=str(client.parent/"ResFiles")),str(stage))
                 ctx._client=local
-                selected=[s for s in content.discover() if s.name in ("wallet","deploy","moon")]
-                if len(selected)!=3:
+                selected=[s for s in content.discover() if s.name in ("wallet","deploy","moon","skins")]
+                if len(selected)!=4:
                     raise ValueError("Registered section inventory mismatch")
-                nums={"deploy/units.tsv":set(range(1,13)),"deploy/injectors.tsv":{4},"moon/beacons.tsv":{2,3,4},"moon/metenox.tsv":{1,3,4}}
+                nums={"deploy/units.tsv":set(range(1,13)),"deploy/injectors.tsv":{4},"moon/beacons.tsv":{2,3,4},"moon/metenox.tsv":{1,3,4},"skins/licenses.tsv":{5}}
                 for s in selected:
                     for rel,header,records,_sources in s.section(ctx):
                         expected=(content.encode_row(r) for r in records)

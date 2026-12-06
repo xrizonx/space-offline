@@ -171,6 +171,38 @@ pub(super) fn deploy_types(client:&Path)->Result<DeployTypes,String>{
     Ok(DeployTypes{groups:types.iter().filter_map(|r|r.parent.map(|g|(r.id,g))).collect(),injectors,
         pins:vec![("types".into(),type_md5),("groups".into(),group_md5),("en-us".into(),loc_md5)]})
 }
+pub(super) fn skin_rows(client:&Path)->Result<(Vec<String>,Vec<String>,Vec<(String,String)>),String>{
+    let mut parsed=read_resources(client)?;
+    let(type_md5,types)=parsed.remove(TYPES).ok_or("Types missing")?;
+    let(group_md5,groups)=parsed.remove(GROUPS).ok_or("Groups missing")?;
+    let cats=groups.iter().filter_map(|r|r.parent.map(|c|(r.id,c))).collect::<BTreeMap<_,_>>();
+    let types=types.iter().map(|r|(r.id,r)).collect::<BTreeMap<_,_>>();
+    let mut licences=BTreeMap::new();let mut used=BTreeSet::new();let mut mids=BTreeSet::new();
+    let license_md5=super::semantic_sqlite::cache_rows(client,"skinlicenses",|id,raw|{
+        let Some(r)=types.get(&id)else{return Ok(());};
+        let group=r.parent.ok_or("Missing SKIN licence group")?;
+        if cats.get(&group)!=Some(&91){return Err("SKIN licence has unexpected category".into());}
+        let j=super::semantic_sqlite::json(raw)?;
+        let sid=j.id("skinID")?;let duration=j.signed("duration")?;let single=j.flag("isSingleUse")?;
+        licences.insert(id,(group,sid,duration,single,r.details.as_ref().and_then(|d|d.volume).unwrap_or(0.0),r.name_id));
+        mids.insert(r.name_id);used.insert(sid);Ok(())
+    })?;
+    let mut skins=BTreeMap::new();
+    let skin_md5=super::semantic_sqlite::cache_rows(client,"skins",|id,raw|{
+        if !used.contains(&id){return Ok(());}
+        let j=super::semantic_sqlite::json(raw)?;
+        let hulls=j.ids("types")?.into_iter().map(|v|v.to_string()).collect::<Vec<_>>().join(",");
+        skins.insert(id,format!("{id}\t{}\t{}\t{hulls}",j.flag("visibleTranquility")?,j.flag("isStructureSkin")?));Ok(())
+    })?;
+    if used.iter().any(|id|!skins.contains_key(id)){return Err("SKIN licence references missing skin".into());}
+    let(names,loc_md5,_)=super::semantic_localization::selected_messages(client,&mids)?;
+    let mut lines=Vec::new();
+    for(id,(group,sid,duration,single,volume,mid)) in licences{
+        let name=names.get(&mid).map(|s|s.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        lines.push(format!("{id}\t{group}\t{sid}\t{duration}\t{single}\t{volume}\t{name}"));
+    }
+    Ok((lines,skins.into_values().collect(),vec![("types".into(),type_md5),("groups".into(),group_md5),("en-us".into(),loc_md5),("res:/staticdata/skinlicenses.static".into(),license_md5),("res:/staticdata/skins.static".into(),skin_md5)]))
+}
 fn output(path:&Path,header:&str,rows:&[Row])->Result<(),String>{
     fresh(path)?;
     let mut file=std::io::BufWriter::new(OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|e.to_string())?);
