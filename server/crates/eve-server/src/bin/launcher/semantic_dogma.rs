@@ -1103,6 +1103,19 @@ mod tests{
         let n=(b.len()-32) as u64;p64(&mut b,24,n);
         let d=&mut b[32..];p64(d,0,24);p64(d,8,1);p64(d,16,1);p64(d,24,40);p64(d,32,1);p32(d,40,101);b
     }
+    #[test]fn dungeon_nested_dictionary_bounds(){
+        let mut d=vec![0u8;256];
+        // One dictionary entry: one bucket pointer at 40, count at
+        // 56, integer key and 96-byte room value at 64 and 72.
+        p64(&mut d,0,40);p64(&mut d,8,1);p64(&mut d,32,1);
+        p64(&mut d,40,64);p64(&mut d,56,1);p32(&mut d,64,7);
+        let arena=24..256;
+        assert_eq!(dungeon_dict(&d,0,104,&arena).unwrap(),BTreeMap::from([(7,72)]));
+        p64(&mut d,8,2);
+        assert!(dungeon_dict(&d,0,104,&arena).is_err());
+        p64(&mut d,8,1);p64(&mut d,40,240);
+        assert!(dungeon_dict(&d,0,104,&arena).is_err());
+    }
     #[test]fn array_and_strings_stay_in_arena(){
         let mut raw=table(24,40);let d=&mut raw[32..];
         p64(d,48,72);p64(d,64,1);p64(d,72,3.5f64.to_bits());p32(d,80,7);
