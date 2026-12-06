@@ -11,7 +11,7 @@ const SECTIONS:[(&str,&str,&[&str]);8]=[
     ("planets","runtime-planets-preview-1",&["planets/pi-statics.tsv"]),
     ("extensions","runtime-extensions-preview-1",&["wallet/entry-types.tsv","deploy/units.tsv","deploy/injectors.tsv","moon/beacons.tsv","moon/metenox.tsv","skins/licenses.tsv","skins/skins.tsv"]),
     ("industry","runtime-industry-preview-1",&["fighters/abilities.tsv","fighters/slots.tsv","dbuffs/collections.tsv","dbuffs/modifiers.tsv","industry/blueprints.tsv","industry/modifier-sources.tsv","industry/target-filters.tsv"]),
-    ("catalogue","runtime-catalogue-preview-1",&["types/market.tsv","types/marketgroups.tsv","types/typelists.tsv","types/materials.tsv","types/materials-random.tsv","types/compress.tsv","agents/agents.tsv","agents/schools.tsv","agents/races.tsv","agents/bloodlines.tsv","agents/epic-arcs.tsv"])
+    ("catalogue","runtime-catalogue-preview-1",&["types/market.tsv","types/marketgroups.tsv","types/typelists.tsv","types/materials.tsv","types/materials-random.tsv","types/compress.tsv","agents/agents.tsv","agents/schools.tsv","agents/races.tsv","agents/bloodlines.tsv","agents/epic-arcs.tsv","agents/missions.tsv","agents/mission-messages.tsv"])
 ];
 fn hex(s:&str,n:usize)->bool{s.len()==n&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
 fn source_name(s:&str)->Result<String,String>{
@@ -122,6 +122,6 @@ mod tests{
         assert_eq!(source_name("groups").unwrap(),"res:/staticdata/groups.fsdbinary");
         assert!(source_name("../x").is_err());assert!(source_name("res:/a/../b").is_err());
         let files=SECTIONS.iter().flat_map(|(_,_,f)|f.iter()).copied().collect::<BTreeSet<_>>();
-        assert_eq!(files.len(),36);
+        assert_eq!(files.len(),38);
     }
 }

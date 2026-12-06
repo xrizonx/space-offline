@@ -195,9 +195,29 @@ def main():
                     ("agents/bloodlines.tsv",ca.bloodline_rows(read("bloodlines"))),
                     ("agents/epic-arcs.tsv",ca.epic_arc_rows(read("epicarcs")))
                 ])
+                missions=read("missions")
+                volumes={int(k):float(v["volume"]) for k,v in read("types").items() if v.get("volume") is not None}
+                canon,_=ca.canonical_name_ids(missions,ctx.text)
+                expected.extend([
+                    ("agents/missions.tsv",ca.mission_rows(missions,read("dungeons"),volumes,canon,ctx.text)),
+                    ("agents/mission-messages.tsv",ca.message_rows(missions))
+                ])
                 for rel,records in expected:
                     def eq(a,b):
-                        return len(a)==len(b) and all(float(x)==float(y) if rel=="types/market.tsv" and i==4 and x and y else x==y for i,(x,y) in enumerate(zip(a,b)))
+                        if len(a)!=len(b):
+                            return False
+                        for i,(x,y) in enumerate(zip(a,b)):
+                            if rel=="agents/missions.tsv" and i==30:
+                                def mp(s):
+                                    return {k:float(v) for k,v in (e.split("=") for e in s.split(";") if e)}
+                                if mp(x)!=mp(y):
+                                    return False
+                            elif x and y and ((rel=="types/market.tsv" and i==4) or (rel=="agents/missions.tsv" and i==11)):
+                                if float(x)!=float(y):
+                                    return False
+                            elif x!=y:
+                                return False
+                        return True
                     with (stage/rel).open(encoding="utf-8") as stream:
                         compare(runtime_skill_rows(stream),runtime_skill_rows(content.encode_row(r) for r in records),rel,eq)
             elif section=="industry":

@@ -8,8 +8,10 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
     let(stations,station_pins)=semantic_classic::station_system_rows(client)?;
     let(agent_rows,agent_pins)=semantic_dogma::agent_rows(client,&stations)?;
     rows.extend(agent_rows);
+    let(missions,mission_pins)=semantic_dogma::mission_rows(client)?;
+    rows.extend(missions);
     let mut sources=BTreeMap::new();
-    for(s,md5) in pins.into_iter().chain(station_pins).chain(agent_pins){
+    for(s,md5) in pins.into_iter().chain(station_pins).chain(agent_pins).chain(mission_pins){
         if let Some(old)=sources.insert(s,md5.clone()){if old!=md5{return Err("Catalogue source conflict".into());}}
     }
     unlinked(root)?;let out=root.join("out");
@@ -36,5 +38,5 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
     let mut w=OpenOptions::new().write(true).create_new(true).open(stage.join("COMPLETE")).map_err(|e|e.to_string())?;
     w.write_all(receipt.as_bytes()).and_then(|_|w.sync_all()).map_err(|e|e.to_string())?;drop(w);
     fresh(&final_dir)?;fs::rename(&stage,&final_dir).map_err(|e|e.to_string())?;
-    println!("Catalogue and foundational agent tables staged in out/{label}. Mission definitions/messages remain separate.");Ok(())
+    println!("Catalogue and foundational agent tables staged in out/{label}. Mission definitions and messages included; full dungeon geometry remains separate.");Ok(())
 }

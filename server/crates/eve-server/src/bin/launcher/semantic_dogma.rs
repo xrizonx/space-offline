@@ -744,6 +744,161 @@ pub(super) fn agent_rows(client:&Path,stations:&BTreeMap<u32,u32>)->Result<(Runt
         ("agents/epic-arcs.tsv","#arc_id\tmission_id\tagent_id\tnext_missions\tfail_mission_id\trestart_minutes\tfaction_id\tname_id",arcs.into_values().collect())
     ],stems.iter().map(|s|((*s).to_owned(),pins[*s].md5.clone())).collect()))
 }
+// Mission text slots have string keys, unlike the integer-key skill maps.
+// Validate the full bucket vector and all referenced key strings.
+fn bucket_spans(d:&[u8],slot:usize,stride:usize,a:&Range<usize>)->Result<(Vec<(usize,usize,usize)>,usize),String>{
+    let expected=index(d,slot+8)?;
+    if expected>MAX_ARRAY{return Err("Mission dictionary count limit".into());}
+    let(p,n)=array(d,slot,8,a,MAX_ARRAY)?;
+    let mut spans=Vec::new();let mut count=0usize;
+    for b in 0..n{
+        let(start,c)=array(d,p+b*8,stride,a,MAX_ARRAY)?;
+        count=count.checked_add(c).ok_or("Mission dictionary count overflow")?;
+        if c!=0{spans.push((b,start,c));}
+    }
+    if count!=expected{return Err("Mission dictionary count mismatch".into());}
+    spans.sort_unstable_by_key(|s|s.1);
+    let mut packed=0;
+    for pair in spans.windows(2){
+        let end=pair[0].1.checked_add(pair[0].2*stride).ok_or("Mission bucket overflow")?;
+        let next=pair[1].1.checked_sub(8).ok_or("Mission bucket offset")?;
+        if end>next{return Err("Mission dictionary buckets overlap".into());}
+        if (end+7)&!7==next{packed+=1;}
+    }
+    Ok((spans,packed))
+}
+fn mission_messages(d:&[u8],slot:usize,a:&Range<usize>)->Result<BTreeMap<String,u32>,String>{
+    let(spans,_)=bucket_spans(d,slot,16,a)?;let mut out=BTreeMap::new();
+    for(_,start,n) in spans{for i in 0..n{
+        let p=start+i*16;let key=raw_text(d,p,a)?;
+        if key.is_empty()||key.len()>1024||key.chars().any(char::is_control)||key.contains([';','=']){return Err("Invalid mission message slot".into());}
+        if out.insert(key.to_owned(),u32_at(d,p+8)?).is_some(){return Err("Duplicate mission message slot".into());}
+    }}
+    Ok(out)
+}
+// The legacy reader documents both f32 and f64 value layouts. Compare
+// physically plausible integer and numeric-string-key candidates. Refuse
+// ambiguous values rather than silently selecting a different standing.
+fn mission_standings(d:&[u8],slot:usize,a:&Range<usize>)->Result<String,String>{
+    let(_,buckets)=array(d,slot,8,a,MAX_ARRAY)?;
+    let mut candidates=Vec::new();
+    for (string,double,stride,off) in [(false,false,8,4),(false,true,16,8),(true,false,16,8),(true,true,16,8)]{
+        let result=(||->Result<(usize,BTreeMap<u32,f64>),String>{
+            let(spans,packed)=bucket_spans(d,slot,stride,a)?;let mut map=BTreeMap::new();
+            for(b,start,n) in spans{for i in 0..n{
+                let p=start+i*stride;
+                let key=if string{raw_text(d,p,a)?.parse::<u32>().map_err(|_|"Invalid standing faction key")?}else{
+                    let k=u32_at(d,p)?;if buckets==0||k as usize%buckets!=b{return Err("Standing bucket mismatch".into());}k
+                };
+                let v=if double{finite(f64::from_bits(u64_at(d,p+off)?))?}else{f32_at(d,p+off)?};
+                if v!=0.0&&v.abs()<1e-300||v.abs()>1e300||map.insert(key,v).is_some(){return Err("Invalid standing value".into());}
+            }}
+            Ok((packed,map))
+        })();
+        if let Ok(c)=result{candidates.push(c);}
+    }
+    let score=candidates.iter().map(|c|c.0).max().ok_or("No supported standing dictionary layout")?;
+    let mut best=candidates.into_iter().filter(|c|c.0==score);
+    let (_,map)=best.next().ok_or("Missing standing candidate")?;
+    if best.any(|(_,other)|other!=map){return Err("Ambiguous mission standing dictionary layout".into());}
+    Ok(map.into_iter().map(|(k,v)|format!("{k}={v}")).collect::<Vec<_>>().join(";"))
+}
+fn mission_chain(title:&str)->(String,String,String){
+    // Equivalent of the legacy "(k of n)" title grammar without a regex
+    // dependency. Preserve the first matching parenthesis and spaced dash.
+    for (at,_) in title.match_indices('('){
+        let Some(end)=title[at+1..].find(')')else{continue;};
+        let inner=&title[at+1..at+1+end];let parts=inner.split_whitespace().collect::<Vec<_>>();
+        if parts.len()!=3||parts[1]!="of"||!parts[0].bytes().all(|b|b.is_ascii_digit())||!parts[2].bytes().all(|b|b.is_ascii_digit()){continue;}
+        let (Ok(k),Ok(n))=(parts[0].parse::<u32>(),parts[2].parse::<u32>())else{continue;};
+        let head=&title[..at];
+        let split=head.char_indices().find(|(i,c)|matches!(c,'-'|'–')&&head[..*i].chars().next_back().is_some_and(char::is_whitespace)).map(|(i,_)|i).unwrap_or(head.len());
+        let key=head[..split].split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+        if key.is_empty(){break;}
+        return(key,k.to_string(),n.to_string())
+    }
+    (String::new(),String::new(),String::new())
+}
+pub(super) fn mission_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String)>),String>{
+    let stems=["missions","dungeons","types"];
+    let pins=pins_for(client,&stems)?;
+    let resources=client.parent().ok_or("Missing resource parent")?.join("ResFiles");unlinked(&resources)?;
+    let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing mission source")?);
+    let mut dungeon=BTreeMap::new();
+    walk(&read("dungeons")?,120,None,|d,id,row,_|{
+        let p=u32_at(d,row+112)?;
+        dungeon.insert(id,(signed_optional(d,row,p,0x10,72)?,signed_optional(d,row,p,0x80,92)?));Ok(())
+    })?;
+    let mut volumes=BTreeMap::new();
+    walk(&read("types")?,152,None,|d,id,row,_|{
+        if u32_at(d,row+148)?&0x800000!=0{volumes.insert(id,finite(f64::from_bits(u64_at(d,row+56)?))?);}Ok(())
+    })?;
+    let raw=read("missions")?;let mut mids=BTreeSet::new();
+    walk(&raw,224,None,|d,_,row,_|{mids.insert(u32_at(d,row+196)?);Ok(())})?;
+    let(names,loc_md5,_)=super::semantic_localization::selected_messages(client,&mids)?;
+    let mut canonical=BTreeMap::new();
+    for(&id,name) in &names{let s=clean(name);if !s.is_empty(){canonical.entry(s).and_modify(|v:&mut u32|*v=(*v).min(id)).or_insert(id);}}
+    let mut missions=BTreeMap::new();let mut messages=BTreeMap::new();let mut message_count=0usize;
+    walk(&raw,224,None,|d,id,row,a|{
+        let p=u32_at(d,row+216)?;
+        let mut template=raw_text(d,row+48,&a)?;
+        template=template.strip_prefix("agent.missionTemplatizedContent_").unwrap_or(template);
+        template=template.strip_suffix("Mission").unwrap_or(template);
+        let family=if ["EpicArcTalkToAgent","EpicArcAgentInteraction"].contains(&template){"talk"}else if template.ends_with("Kill"){"kill"}else if template.ends_with("Courier"){"courier"}else if template.ends_with("Mining"){"mining"}else if template.ends_with("Trade"){"trade"}else{"other"};
+        let kill=row+140;let kp=if p&0x4000!=0{u32_at(d,kill+20)?}else{0};
+        let did=signed_optional(d,kill,kp,2,4)?;
+        let (obj_type,obj_qty)=if p&0x10!=0{
+            let c=row+96;(u32_at(d,c+4)?.to_string(),signed_optional(d,c,u32_at(d,c+12)?,1,0)?)
+        }else{(signed_optional(d,kill,kp,0x10,16)?,signed_optional(d,kill,kp,8,12)?)};
+        let volume=match (obj_type.parse::<u32>(),obj_qty.parse::<i32>()){
+            (Ok(t),Ok(q))=>volumes.get(&t).map(|v|finite(*v*f64::from(q))).transpose()?,_=>None
+        };
+        let (difficulty,faction)=did.parse::<u32>().ok().and_then(|k|dungeon.get(&k)).cloned().unwrap_or_default();
+        let (level,source)=if !difficulty.is_empty(){(difficulty,"difficulty")}else if family=="courier"&&volume.is_some(){
+            let v=volume.unwrap_or(0.0);((if v<=250.0{1}else if v<=1000.0{2}else if v<=4000.0{3}else{4}).to_string(),"volume_band")
+        }else{(String::new(),"none")};
+        let nid=u32_at(d,row+196)?;let title=names.get(&nid).map(|s|clean(s)).unwrap_or_default();
+        let name=canonical.get(&title).copied().unwrap_or(nid);
+        let(chain,k,n)=mission_chain(&title);
+        let msgs=if p&0x8000!=0{mission_messages(d,row+72,&a)?}else{BTreeMap::new()};
+        message_count=message_count.checked_add(msgs.len()).ok_or("Mission message count overflow")?;
+        if message_count>2_000_000{return Err("Mission message budget".into());}
+        let next=u8::from(msgs.keys().any(|s|s.ends_with("completed.nextmission.agentsays")));
+        let msg_field=msgs.iter().map(|(s,m)|format!("{s}={m}")).collect::<Vec<_>>().join(";");
+        for(s,m) in msgs{messages.insert((id,s.clone()),format!("{id}\t{s}\t{m}"));}
+        let r=row+164;let rp=if p&0x10000!=0{u32_at(d,r+28)?}else{0};
+        let reward=if rp&4!=0{u32_at(d,r+24)?}else{0};
+        let bonus=if rp&1!=0{u32_at(d,r+8)?}else{0};
+        let standings=if p&0x80!=0{mission_standings(d,row+56,&a)?}else{String::new()};
+        let tags=if p&4!=0{
+            let(start,count)=array(d,row+40,8,&a,MAX_ARRAY)?;let mut vals=Vec::new();
+            for i in 0..count{vals.push(clean(raw_text(d,start+i*8,&a)?));}vals.join(",")
+        }else{String::new()};
+        let fixed=if p&0x400!=0{i32_at(d,row+128)?}else{0};
+        let standing=if p&0x800!=0{u8::from(bool_at(d,row+212)?)}else{0};
+        let fields=vec![id.to_string(),name.to_string(),clean(template),family.into(),level,source.into(),signed_optional(d,row,p,0x100,120)?,faction,did,obj_type,obj_qty,volume.map(|v|v.to_string()).unwrap_or_default(),
+            signed_optional(d,kill,kp,4,8)?,signed_optional(d,kill,kp,1,0)?,signed_optional(d,row,p,0x40,116)?,signed_optional(d,row,p,1,88)?,signed_optional(d,row,p,8,92)?,
+            chain,k,n,next.to_string(),signed_optional(d,row,p,0x2000,136)?,signed_optional(d,row,p,0x1000,132)?,signed_optional(d,r+16,reward,2,4)?,signed_optional(d,r+16,reward,1,0)?,
+            signed_optional(d,r,bonus,2,4)?,signed_optional(d,r,bonus,1,0)?,signed_optional(d,r,rp,2,12)?,fixed.to_string(),standing.to_string(),standings,tags,msg_field];
+        missions.insert(id,fields.join("\t"));Ok(())
+    })?;
+    if missions.is_empty()||messages.is_empty(){return Err("Empty mission data".into());}
+    let mut sources=stems.iter().map(|s|((*s).to_owned(),pins[*s].md5.clone())).collect::<Vec<_>>();sources.push(("en-us".into(),loc_md5));
+    Ok((vec![
+        ("agents/missions.tsv","#mission_id\tname_id\ttemplate\tfamily\tlevel\tlevel_src\toffer_faction_id\tenemy_faction_id\tdungeon_id\tobj_type_id\tobj_qty\tobj_volume_total\tobj_group_id\tdrop_item_type_id\texpire_minutes\tagent_type_id\tcorp_id\tchain_key\tchain_index\tchain_len\thas_next_slot\tgift_type_id\tgift_qty\treward_type_id\treward_qty\tbonus_type_id\tbonus_qty\tbonus_minutes\tfixed_lp\thas_standing_rewards\textra_standings\tcontent_tags\tmessages",missions.into_values().collect()),
+        ("agents/mission-messages.tsv","#mission_id\tslot\tmessage_id",messages.into_values().collect())
+    ],sources))
+}
+#[cfg(test)]
+mod mission_tests{
+    use super::*;
+    #[test]fn chain_title(){
+        assert_eq!(mission_chain("Series - Part ( 2 of 4) (extra)"),("series".into(),"2".into(),"4".into()));
+        assert_eq!(mission_chain("Sign-up (1 of 3)"),("sign-up".into(),"1".into(),"3".into()));
+        assert_eq!(mission_chain("No series"),(String::new(),String::new(),String::new()));
+    }
+}
+
 const SKILL_STATS:[u32;3]=[275,180,181];
 pub(super) struct SkillInputs{
     pub(super) defaults:[f64;3],
