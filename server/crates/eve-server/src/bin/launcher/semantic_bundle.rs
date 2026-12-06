@@ -3,12 +3,13 @@
 //! additional sections. Never write MANIFEST.tsv or out/content here.
 use std::{collections::{BTreeMap,BTreeSet},fs::{self,File,OpenOptions},io::{Read,Write},path::Path};
 use super::{unlinked,fresh,bundle_verify::{rel_path,file_rows},semantic_classic,semantic_taxonomy};
-const SECTIONS:[(&str,&str,&[&str]);5]=[
+const SECTIONS:[(&str,&str,&[&str]);6]=[
     ("universe","runtime-universe-preview-1",&["universe/regions.tsv","universe/constellations.tsv","universe/centers.tsv","universe/systems.tsv","universe/system-effects.tsv","universe/celestials.tsv","universe/dock-locators.tsv"]),
     ("belts","runtime-belts-preview-1",&["belts/rocks.tsv"]),
     ("types","runtime-types-preview-1",&["types/typedata.tsv"]),
     ("skills","runtime-skills-preview-1",&["types/skills.tsv"]),
-    ("planets","runtime-planets-preview-1",&["planets/pi-statics.tsv"])
+    ("planets","runtime-planets-preview-1",&["planets/pi-statics.tsv"]),
+    ("extensions","runtime-extensions-preview-1",&["wallet/entry-types.tsv","deploy/units.tsv","deploy/injectors.tsv","moon/beacons.tsv","moon/metenox.tsv","skins/licenses.tsv","skins/skins.tsv"])
 ];
 fn hex(s:&str,n:usize)->bool{s.len()==n&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
 fn source_name(s:&str)->Result<String,String>{
@@ -78,8 +79,8 @@ fn consolidate(root:&Path,client:&Path,id:&str)->Result<(),String>{
     }
     if matched.len()!=sources.len(){return Err("Source missing from selected client index".into());}
     fs::create_dir(&pending).map_err(|e|e.to_string())?;
-    for dir in ["universe","belts","types","planets"]{fs::create_dir(pending.join(dir)).map_err(|e|e.to_string())?;}
-    let mut text=String::from("native-builtins-1\nbuild\t3720952\nscope\tbuiltins-only\npublication\tblocked\n");
+    for dir in ["universe","belts","types","planets","wallet","deploy","moon","skins"]{fs::create_dir(pending.join(dir)).map_err(|e|e.to_string())?;}
+    let mut text=String::from("native-builtins-1\nbuild\t3720952\nscope\tbuiltins-and-selected-extensions\npublication\tblocked\n");
     for(rel,(stage,rec)) in &inventory{
         let src=rel_path(stage,rel)?;
         let len=src.metadata().map_err(|e|e.to_string())?.len();
@@ -98,7 +99,7 @@ fn consolidate(root:&Path,client:&Path,id:&str)->Result<(),String>{
     w.write_all(text.as_bytes()).and_then(|_|w.sync_all()).map_err(|e|e.to_string())?;drop(w);
     super::client_maintenance::closed_ports()?;
     fresh(&final_dir)?;fs::rename(&pending,&final_dir).map_err(|e|e.to_string())?;
-    println!("Native built-in stage consolidated: {} verified files. out/native-builtins-{id}; additional registered sections and publication are still blocked.",inventory.len());Ok(())
+    println!("Native built-in and selected registered sections consolidated: {} verified files. out/native-builtins-{id}; additional registered sections and publication are still blocked.",inventory.len());Ok(())
 }
 pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
     if !hex(id,32){return Err("Invalid native stage ID".into());}
@@ -107,6 +108,7 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
     semantic_taxonomy::run_types(root,client,id)?;
     semantic_taxonomy::run_skills(root,client,id)?;
     semantic_taxonomy::run_planets(root,client,id)?;
+    super::semantic_extensions::run(root,client,id)?;
     consolidate(root,client,id)
 }
 #[cfg(test)]
@@ -116,6 +118,6 @@ mod tests{
         assert_eq!(source_name("groups").unwrap(),"res:/staticdata/groups.fsdbinary");
         assert!(source_name("../x").is_err());assert!(source_name("res:/a/../b").is_err());
         let files=SECTIONS.iter().flat_map(|(_,_,f)|f.iter()).copied().collect::<BTreeSet<_>>();
-        assert_eq!(files.len(),11);
+        assert_eq!(files.len(),18);
     }
 }

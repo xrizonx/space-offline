@@ -1,4 +1,4 @@
-//! Three additional registered runtime sections. Never publish active content.
+//! Four additional registered runtime sections. Never publish active content.
 use std::{collections::BTreeMap,fs::{self,OpenOptions},io::{BufWriter,Write},path::Path};
 use super::{unlinked,fresh,bundle_verify::digest,semantic_dogma,semantic_taxonomy,semantic_classic};
 pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{

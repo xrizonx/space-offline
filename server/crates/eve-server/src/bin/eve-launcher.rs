@@ -424,6 +424,9 @@ fn run() -> Result<(), String> {
         if cmd == "semantic-skills" {
             return semantic_taxonomy::run_skills(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
         }
+        if cmd == "semantic-classic-more" {
+            return semantic_classic::run_more(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
+        }
         if cmd == "semantic-extensions" {
             return semantic_extensions::run(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
         }

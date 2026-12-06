@@ -1,6 +1,6 @@
 //! Native classic FSD embedded-schema preview. Format documented by tools/fsd.py.
 //! Decode only data; do not execute embedded Python code or import modules.
-//! This is the primary index decoder, not the YAML/SQLite/secondary-index reader.
+//! Bounded primary and named integer secondary indexes; unsupported layouts refuse.
 use std::{collections::{BTreeMap,BTreeSet},fs::{self,File,OpenOptions},io::{BufRead,BufReader,BufWriter,Read,Write},path::Path};
 use super::{unlinked,fresh,bundle_verify::{rel_path,digest},semantic_localization::{Graph,Node,parse_schema}};
 const CAP:u64=256*1024*1024;
@@ -66,10 +66,11 @@ enum Shape{
     Int(bool),Float(bool),Bool,Text(bool),Enum(usize,bool,BTreeMap<u32,String>),
     Vector(usize,bool,Vec<(String,usize)>),Union(Vec<Schema>),
     List{item:Box<Schema>,length:Option<usize>,fixed:bool},
-    Dict{value:Box<Schema>,sized:bool},
+    Dict{value:Box<Schema>,sized:bool,secondary:Option<Box<Secondary>>},
     Object{fields:Vec<Field>,fixed_end:usize,variable:Vec<usize>,has_mask:bool},
 }
 struct Schema{size:Option<usize>,shape:Shape}
+struct Secondary{lookup:Schema,parts:BTreeMap<u32,Schema>,names:BTreeMap<String,Vec<u32>>}
 struct Field{name:String,schema:Schema,offset:Option<usize>,mask:Option<u64>,default:Option<String>}
 const INT_TYPES:[&str;19]=["int","typeID","localizationID","npcTag","deploymentType","npcEnemyFleetTypeID","groupBehaviorTreeID","npcCorporationID","spawnTableID","npcFleetCounterTableID","dungeonID","typeListID","npcFleetTypeID","metaGroupID","fsdReference","raceID","marketGroupID","ShipGroupID","certificateTemplateID"];
 fn compile(g:&Graph,id:usize,depth:usize,budget:&mut usize)->R<Schema>{
@@ -113,11 +114,28 @@ fn compile(g:&Graph,id:usize,depth:usize,budget:&mut usize)->R<Schema>{
         "dict"=>{
             let key=map(g,get(&m,"keyTypes")?)?;
             if strval(g,get(&key,"type")?)?!="int"{return Err("Classic non-integer dictionary footer not implemented".into());}
-            if flag(g,&m,"multiIndex")?{return Err("Classic secondary indexes not implemented".into());}
+            let secondary=if flag(g,&m,"multiIndex")?{
+                let lookup=compile(g,get(&m,"subIndexOffsetLookup")?,depth+1,budget)?;
+                let mut parts=BTreeMap::new();
+                for pair in pairs(g,get(&m,"indexableSchemas")?)?.chunks_exact(2){
+                    let id=u32::try_from(intval(g,pair[0])?).map_err(|_|bad())?;
+                    let schema=compile(g,pair[1],depth+1,budget)?;
+                    if !matches!(&schema.shape,Shape::Dict{secondary:None,..})||parts.insert(id,schema).is_some(){return Err("Unsupported secondary index schema".into());}
+                }
+                let mut names=BTreeMap::new();
+                for (name,id) in map(g,get(&m,"indexNameToIds")?)?{
+                    if name.len()>256||name.contains(['\r','\n','\t']){return Err(bad());}
+                    let ids=seq(g,id)?.iter().map(|&id|u32::try_from(intval(g,id)?).map_err(|_|bad())).collect::<R<Vec<_>>>()?;
+                    if ids.is_empty()||ids.iter().any(|i|!parts.contains_key(i))||ids.iter().collect::<BTreeSet<_>>().len()!=ids.len(){return Err(bad());}
+                    names.insert(name,ids);
+                }
+                if parts.len()>1024||names.len()>1024{return Err(bad());}
+                Some(Box::new(Secondary{lookup,parts,names}))
+            }else{None};
             let footer=map(g,get(&m,"keyFooter")?)?;
             let item=map(g,get(&footer,"itemTypes")?)?;
             let attrs=map(g,get(&item,"attributes")?)?;
-            Shape::Dict{value:Box::new(compile(g,get(&m,"valueTypes")?,depth+1,budget)?),sized:attrs.contains_key("size")}
+            Shape::Dict{value:Box::new(compile(g,get(&m,"valueTypes")?,depth+1,budget)?),sized:attrs.contains_key("size"),secondary}
         }
         "object"=>{
             let attrs=map(g,get(&m,"attributes")?)?;
@@ -218,7 +236,7 @@ fn decode(s:&Schema,d:&[u8],out:&mut String,depth:usize,budget:&mut usize)->R<()
                 }
             }out.push(']');
         }
-        Shape::Dict{value,sized}=>{
+        Shape::Dict{value,sized,..}=>{
             let rows=dict_rows(d,*sized)?;
             if rows.len()>*budget{return Err(bad());}out.push('{');
             for (i,(k,p,n)) in rows.into_iter().enumerate(){if i>0{out.push(',');}quote(out,&k.to_string())?;out.push(':');decode(value,span(d,p,n)?,out,depth+1,budget)?;}out.push('}');
@@ -312,7 +330,7 @@ impl<'a> View<'a>{
         match self{
             Self::Default("{}")=>Ok(Vec::new()),
             Self::Data(s,d)=>{
-                let Shape::Dict{value,sized}=&s.shape else{return Err(bad());};
+                let Shape::Dict{value,sized,..}=&s.shape else{return Err(bad());};
                 dict_rows(d,*sized)?.into_iter().map(|(k,p,n)|Ok((u32::try_from(k).map_err(|_|bad())?,Self::Data(value,span(d,p,n)?)))).collect()
             },_=>Err(bad())
         }
@@ -356,12 +374,70 @@ fn embedded(raw:&[u8])->R<(Schema,&[u8])>{
     let s=compile(&g,id,0,&mut budget)?;
     Ok((s,raw.get(add(4,n)?..).ok_or_else(bad)?))
 }
+// Secondary footer locations and values are relative to the containing
+// dictionary. A footer cannot overlap the lookup or another footer.
+fn secondary_entries<'a>(schema:&'a Schema,d:&'a[u8])->R<Vec<(String,i32,View<'a>)>>{
+    let Shape::Dict{secondary:Some(sec),..}=&schema.shape else{return Ok(Vec::new());};
+    let end=at(d,0)?;let footer_size=at(d,end)?;
+    let footer=end.checked_sub(footer_size).ok_or_else(bad)?;
+    let lut_size_at=footer.checked_sub(4).ok_or_else(bad)?;
+    let lut_start=lut_size_at.checked_sub(at(d,lut_size_at)?).ok_or_else(bad)?;
+    if lut_start<4{return Err(bad());}
+    let lookup=View::Data(&sec.lookup,span(d,lut_start,lut_size_at-lut_start)?).entries()?;
+    let mut ranges=BTreeMap::new();let mut intervals=Vec::new();
+    for (id,row) in lookup{
+        let start=row.id("offset")? as usize;
+        let n=row.id("size")? as usize;let stop=add(start,n)?;
+        if start<4||n<4||stop>lut_start||!sec.parts.contains_key(&id)||ranges.insert(id,(start,n)).is_some(){return Err("Invalid secondary footer span".into());}
+        intervals.push((start,stop));
+    }
+    intervals.sort_unstable();
+    if intervals.windows(2).any(|v|v[0].1>v[1].0){return Err("Overlapping secondary index footers".into());}
+    let value_limit=intervals.first().map(|v|v.0).unwrap_or(lut_start);
+    let mut output=Vec::new();
+    for (name,ids) in &sec.names{
+        for id in ids{
+            let(start,n)=*ranges.get(id).ok_or("Missing secondary index lookup entry")?;
+            let part=sec.parts.get(id).ok_or_else(bad)?;
+            let Shape::Dict{value,sized,..}=&part.shape else{return Err(bad());};
+            let footer=span(d,start,n)?;let count=at(footer,0)?;let stride=if *sized{12}else{8};
+            if count>ITEMS||add(4,mul(count,stride)?)?!=n||output.len().saturating_add(count)>ITEMS{return Err(bad());}
+            let mut entries=Vec::with_capacity(count);let mut physical=BTreeSet::new();
+            for i in 0..count{
+                let p=4+i*stride;let key=u32_at(footer,p)? as i32;let off=add(4,at(footer,p+4)?)?;
+                if off>=value_limit{return Err(bad());}
+                let len=if *sized{at(footer,p+8)?}else{0};
+                physical.insert(off);entries.push((key,off,len));
+            }
+            for(key,off,len) in entries{
+                let next=physical.range((std::ops::Bound::Excluded(off),std::ops::Bound::Unbounded)).next().copied().unwrap_or(value_limit);
+                let n=if len==0{next-off}else{len};
+                if add(off,n)?>next{return Err(bad());}
+                output.push((name.clone(),key,View::Data(value,span(d,off,n)?)));
+            }
+        }
+    }
+    Ok(output)
+}
+fn write_secondary(schema:&Schema,d:&[u8],out:&mut impl Write)->R<usize>{
+    let entries=secondary_entries(schema,d)?;
+    let mut bytes=0u64;
+    for (name,key,view) in &entries{
+        let View::Data(s,data)=view else{return Err(bad());};
+        let mut line=String::from("[");quote(&mut line,name)?;line.push_str(&format!(",{key},"));
+        let mut budget=ITEMS;decode(s,data,&mut line,0,&mut budget)?;line.push(']');
+        bytes=bytes.checked_add(line.len() as u64+1).ok_or_else(bad)?;
+        if bytes>OUTPUT{return Err("Secondary index output limit".into());}
+        writeln!(out,"{line}").map_err(|e|e.to_string())?;
+    }
+    Ok(entries.len())
+}
 fn extract(raw:&[u8],out:&mut impl Write)->R<usize>{
     let (schema,data)=embedded(raw)?;
     extract_rows(&schema,data,out)
 }
 fn extract_rows(schema:&Schema,data:&[u8],out:&mut impl Write)->R<usize>{
-    let Shape::Dict{value,sized}=&schema.shape else{return Err("Classic table root is not an integer dictionary".into());};
+    let Shape::Dict{value,sized,..}=&schema.shape else{return Err("Classic table root is not an integer dictionary".into());};
     let rows=dict_rows(data,*sized)?;
     let mut bytes=0u64;
     for (key,offset,size) in &rows{
@@ -580,6 +656,50 @@ pub(super) fn run_universe(root:&Path,client:&Path,id:&str)->R<()>{
     receipt.sync_all().map_err(|e|e.to_string())?;drop(receipt);fresh(&final_dir)?;fs::rename(&stage,&final_dir).map_err(|e|e.to_string())?;
     println!("Seven runtime-format universe files staged in out/{label}. Full bundle publication remains separate.");Ok(())
 }
+// Additional sidecars remain separate from the established classic action.
+pub(super) fn run_more(root:&Path,client:&Path,id:&str)->R<()>{
+    if id.len()!=32||!id.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err("Invalid classic stage ID".into());}
+    super::client_verify::verify_manifest(root,client)?;super::client_maintenance::closed_ports()?;
+    unlinked(root)?;let out=root.join("out");
+    match fs::create_dir(&out){Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{},Err(e)=>return Err(e.to_string())}
+    unlinked(&out)?;
+    let label=format!("semantic-classic-more-{id}");let stage=out.join(format!("{label}.pending"));let final_dir=out.join(&label);
+    fresh(&stage)?;fresh(&final_dir)?;fs::create_dir(&stage).map_err(|e|e.to_string())?;
+    let mut receipt=String::from("classic-extra-preview-1\nbuild\t3720952\n");
+    for stem in ["jumps","dialogs","factionsowningsolarsystems"]{
+        let src=Source::open(client,stem,true)?;
+        let filename=format!("{stem}.jsonl");
+        let mut w=BufWriter::new(OpenOptions::new().write(true).create_new(true).open(stage.join(&filename)).map_err(|e|e.to_string())?);
+        let n=match &src.schema.shape{
+            Shape::Dict{..}=>extract_rows(&src.schema,&src.raw[src.offset..],&mut w)?,
+            Shape::List{..}=>{
+                let entries=src.view().list()?;let mut bytes=0u64;
+                for(i,view) in entries.iter().enumerate(){
+                    let View::Data(s,d)=view else{return Err(bad());};
+                    let mut line=format!("[{i},");let mut budget=ITEMS;decode(s,d,&mut line,0,&mut budget)?;line.push(']');
+                    bytes=bytes.checked_add(line.len() as u64+1).ok_or_else(bad)?;
+                    if bytes>OUTPUT{return Err(bad());}writeln!(w,"{line}").map_err(|e|e.to_string())?;
+                }entries.len()
+            }
+            _=>return Err("Unsupported classic sidecar root".into())
+        };
+        w.flush().and_then(|_|w.get_ref().sync_all()).map_err(|e|e.to_string())?;drop(w);
+        receipt.push_str(&format!("file\t{filename}\t{n}\t{}\n",digest(&stage,&filename)?));
+        if matches!(&src.schema.shape,Shape::Dict{secondary:Some(_),..}){
+            let name=format!("{stem}.secondary.jsonl");
+            let mut w=BufWriter::new(OpenOptions::new().write(true).create_new(true).open(stage.join(&name)).map_err(|e|e.to_string())?);
+            let n=write_secondary(&src.schema,&src.raw[src.offset..],&mut w)?;
+            w.flush().and_then(|_|w.get_ref().sync_all()).map_err(|e|e.to_string())?;drop(w);
+            receipt.push_str(&format!("file\t{name}\t{n}\t{}\n",digest(&stage,&name)?));
+        }
+        for(res,md5) in src.pins{receipt.push_str(&format!("input\t{res}\t{md5}\n"));}
+        println!("{stem}: {n} primary rows");
+    }
+    let mut w=OpenOptions::new().write(true).create_new(true).open(stage.join("COMPLETE")).map_err(|e|e.to_string())?;
+    w.write_all(receipt.as_bytes()).and_then(|_|w.sync_all()).map_err(|e|e.to_string())?;drop(w);
+    fresh(&final_dir)?;fs::rename(&stage,&final_dir).map_err(|e|e.to_string())?;
+    println!("Additional classic sidecar preview: out/{label}. Integer-key indexes only.");Ok(())
+}
 pub(super) fn moon_beacon_rows(client:&Path)->R<(Vec<String>,Vec<(String,String)>)>{
     let content=Source::open(client,"solarsystemcontent",false)?;
     let mut rows=BTreeMap::new();
@@ -666,6 +786,23 @@ mod tests{
         assert_eq!(v.field("center").unwrap().unwrap().xyz().unwrap(),[1.0,2.0,3.0]);
         assert_eq!(v.get("missing").unwrap(),"0");
         assert_eq!(v.get("absent").unwrap(),"");
+    }
+    #[test]fn secondary_integer_index_fixture(){
+        fn int()->Schema{Schema{size:Some(4),shape:Shape::Int(true)}}
+        fn dict(value:Schema,sized:bool)->Schema{Schema{size:None,shape:Shape::Dict{value:Box::new(value),sized,secondary:None}}}
+        let row=Schema{size:Some(8),shape:Shape::Object{fixed_end:8,variable:vec![],has_mask:false,fields:vec![
+            Field{name:"offset".into(),schema:int(),offset:Some(0),mask:None,default:None},
+            Field{name:"size".into(),schema:int(),offset:Some(4),mask:None,default:None}
+        ]}};
+        let schema=Schema{size:None,shape:Shape::Dict{value:Box::new(int()),sized:true,secondary:Some(Box::new(Secondary{
+            lookup:dict(row,true),parts:BTreeMap::from([(1,dict(int(),true))]),names:BTreeMap::from([("byName".into(),vec![1])])
+        }))}};
+        let words=[76u32,99,1,7,0,4,28,8,16,1,1,0,8,16,32,1,42,0,4,16];
+        let raw=words.iter().flat_map(|n|n.to_le_bytes()).collect::<Vec<_>>();
+        let mut w=Vec::new();assert_eq!(write_secondary(&schema,&raw,&mut w).unwrap(),1);
+        assert_eq!(String::from_utf8(w).unwrap(),"[\"byName\",7,99]\n");
+        let mut bad=raw.clone();bad[28..32].copy_from_slice(&1000u32.to_le_bytes());
+        assert!(secondary_entries(&schema,&bad).is_err());
     }
     #[test]fn checked_integer_footer(){
         // one invented key and four-byte scalar, footer at 8, end at 20

@@ -116,7 +116,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client",type=Path)
     parser.add_argument("--self-test",action="store_true")
-    parser.add_argument("--section",choices=("all","dogma","localization","classic","stock","existing","skills","types","universe","belts","planets","extensions"),default="all")
+    parser.add_argument("--section",choices=("all","dogma","localization","classic","stock","existing","skills","types","universe","belts","planets","extensions","classic-more"),default="all")
     args=parser.parse_args()
     if args.self_test:
         assert escape("a\tb\\c\n")=="a\\tb\\\\c\\n"
@@ -136,7 +136,7 @@ def main():
     import dogma
     import loctable
     local=fsd.Client(str(client),str(client.parent/"ResFiles"))
-    checks=("existing","stock","localization","dogma","types","skills","classic","universe","belts","planets","extensions") if args.section=="all" else (args.section,)
+    checks=("existing","stock","localization","dogma","types","skills","classic","universe","belts","planets","extensions","classic-more") if args.section=="all" else (args.section,)
     failed=0
     for section in checks:
         try:
@@ -245,6 +245,24 @@ def main():
                             compare(celestial_rows(stream),celestial_rows(expected),filename,eq)
                         else:
                             compare(runtime_skill_rows(stream),runtime_skill_rows(expected),filename,eq)
+            elif section=="classic-more":
+                id=uuid.uuid4().hex
+                native(binary,"semantic-classic-more",client,id)
+                stage=ROOT/"out"/f"semantic-classic-more-{id}"
+                def plain(value):
+                    value=value.unwrap(depth=48) if hasattr(value,"unwrap") else value
+                    return json.loads(json.dumps(value,ensure_ascii=False,allow_nan=False))
+                for stem in ("jumps","dialogs","factionsowningsolarsystems"):
+                    table=local.load("res:/staticdata/"+stem+".static")
+                    entries=table.items() if hasattr(table,"items") else enumerate(table)
+                    compare(classic_actual(stage/(stem+".jsonl")),([k,plain(v)] for k,v in entries),stem,same_json)
+                    path=stage/(stem+".secondary.jsonl")
+                    secondary=getattr(table,"secondary",{})
+                    if secondary:
+                        expected=([name,k,plain(v)] for name,index in sorted(secondary.items()) for k,v in index.items())
+                        compare(classic_actual(path),expected,stem+" secondary",same_json)
+                    elif path.exists() and list(classic_actual(path)):
+                        raise ValueError("Unexpected secondary rows")
             elif section=="classic":
                 id=uuid.uuid4().hex
                 native(binary,"semantic-classic",client,id)
