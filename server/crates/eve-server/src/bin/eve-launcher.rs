@@ -418,6 +418,9 @@ fn run() -> Result<(), String> {
         if cmd == "semantic-skills" {
             return semantic_taxonomy::run_skills(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
         }
+        if cmd == "semantic-universe" {
+            return semantic_classic::run_universe(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
+        }
         if cmd == "semantic-classic" {
             return semantic_classic::run(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
         }

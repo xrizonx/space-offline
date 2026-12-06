@@ -119,6 +119,11 @@ fn read_resources(client:&Path)->Result<BTreeMap<String,(String,Vec<Row>)>,Strin
     if [GROUPS,CATEGORIES,TYPES].iter().any(|name|!found.contains_key(*name)){return Err("Required taxonomy resource missing".into());}
     Ok(found)
 }
+pub(super) fn type_radii(client:&Path)->Result<(BTreeMap<u32,f64>,String),String>{
+    let mut parsed=read_resources(client)?;
+    let (md5,rows)=parsed.remove(TYPES).ok_or("Types resource missing")?;
+    Ok((rows.into_iter().map(|r|(r.id,r.details.and_then(|d|d.radius).unwrap_or(0.0))).collect(),md5))
+}
 fn output(path:&Path,header:&str,rows:&[Row])->Result<(),String>{
     fresh(path)?;
     let mut file=std::io::BufWriter::new(OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|e.to_string())?);

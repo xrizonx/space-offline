@@ -116,7 +116,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client",type=Path)
     parser.add_argument("--self-test",action="store_true")
-    parser.add_argument("--section",choices=("all","dogma","localization","classic","stock","existing","skills","types"),default="all")
+    parser.add_argument("--section",choices=("all","dogma","localization","classic","stock","existing","skills","types","universe"),default="all")
     args=parser.parse_args()
     if args.self_test:
         assert escape("a\tb\\c\n")=="a\\tb\\\\c\\n"
@@ -136,7 +136,7 @@ def main():
     import dogma
     import loctable
     local=fsd.Client(str(client),str(client.parent/"ResFiles"))
-    checks=("existing","stock","localization","dogma","types","skills","classic") if args.section=="all" else (args.section,)
+    checks=("existing","stock","localization","dogma","types","skills","classic","universe") if args.section=="all" else (args.section,)
     failed=0
     for section in checks:
         try:
@@ -176,6 +176,32 @@ def main():
                 path=ROOT/"out"/f"semantic-skills-{id}"/"types"/"skills.tsv"
                 with path.open(encoding="utf-8") as stream:
                     compare(runtime_skill_rows(stream),runtime_skill_rows(expected.splitlines()),"Runtime skills",skill_equal)
+            elif section=="universe":
+                import content
+                from types import SimpleNamespace
+                id=uuid.uuid4().hex
+                native(binary,"semantic-universe",client,id)
+                stage=ROOT/"out"/f"semantic-universe-{id}"
+                ctx=content.Ctx(SimpleNamespace(systems_list=None,client=str(client),resfiles=str(client.parent/"ResFiles")),str(stage))
+                ctx._client=local
+                numeric={"systems.tsv":{5,15},"centers.tsv":{2,3,4},"system-effects.tsv":{4,5,6},"celestials.tsv":{3,4,5,6}}
+                for rel,header,records,_sources in content.section_universe(ctx):
+                    filename=Path(rel).name
+                    if filename=="dock-locators.tsv":
+                        continue
+                    expected=(content.encode_row(r) for r in records) if header is not None else iter(records)
+                    cols=numeric.get(filename,set())
+                    def eq(a,b):
+                        if len(a)!=len(b):
+                            return False
+                        return all(float(x)==float(y) if i in cols and x and y and a[0]!="#system" else x==y for i,(x,y) in enumerate(zip(a,b)))
+                    with (stage/rel).open(encoding="utf-8") as stream:
+                        if filename=="celestials.tsv":
+                            def celestial_rows(lines):
+                                return (tuple(s.rstrip("\r\n").split("\t")) for s in lines if s.startswith("#system\t") or (s.strip() and not s.startswith("#")))
+                            compare(celestial_rows(stream),celestial_rows(expected),filename,eq)
+                        else:
+                            compare(runtime_skill_rows(stream),runtime_skill_rows(expected),filename,eq)
             elif section=="classic":
                 id=uuid.uuid4().hex
                 native(binary,"semantic-classic",client,id)

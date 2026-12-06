@@ -249,6 +249,106 @@ fn decode(s:&Schema,d:&[u8],out:&mut String,depth:usize,budget:&mut usize)->R<()
     }
     if out.len()>MAX_VALUE{return Err("Classic FSD output value exceeds limit".into());}Ok(())
 }
+// Borrow only the fields needed for runtime projection. Do not materialize
+// the full classic data tree or serialize it through a JSON intermediate.
+#[derive(Clone,Copy)]
+enum View<'a>{Data(&'a Schema,&'a [u8]),Default(&'a str)}
+impl<'a> View<'a>{
+    fn field(self,name:&str)->R<Option<Self>>{
+        let Self::Data(s,d)=self else{return Err(bad());};
+        let Shape::Object{fields,fixed_end,variable,has_mask}=&s.shape else{return Err(bad());};
+        let d=if let Some(n)=s.size{span(d,0,n)?}else{d};
+        span(d,0,*fixed_end)?;
+        let Some(i)=fields.iter().position(|f|f.name==name)else{return Ok(None);};
+        let f=&fields[i];
+        if let Some(p)=f.offset{
+            let end=fields.iter().filter_map(|f|f.offset).filter(|x|*x>p).min().unwrap_or(*fixed_end);
+            return Ok(Some(Self::Data(&f.schema,span(d,p,end-p)?)));
+        }
+        if s.size.is_none(){
+            let mask=if *has_mask{u64_at(d,*fixed_end)?}else{0};
+            let present=variable.iter().copied().filter(|i|fields[*i].mask.is_none_or(|m|mask&m!=0)).collect::<Vec<_>>();
+            let table=add(*fixed_end,8)?;let base=add(table,mul(present.len(),4)?)?;span(d,0,base)?;
+            if let Some(j)=present.iter().position(|&x|x==i){
+                let p=add(base,at(d,table+j*4)?)?;
+                let end=if j+1<present.len(){add(base,at(d,table+(j+1)*4)?)?}else{d.len()};
+                if p>end||end>d.len(){return Err(bad());}
+                return Ok(Some(Self::Data(&f.schema,span(d,p,end-p)?)));
+            }
+        }
+        Ok(f.default.as_deref().filter(|s|*s!="null").map(Self::Default))
+    }
+    fn scalar(self)->R<String>{
+        match self{
+            Self::Default(s)=>{
+                if let Some(s)=s.strip_prefix('"').and_then(|s|s.strip_suffix('"')){
+                    if s.contains(['\\','"']){return Err(bad());}return Ok(s.to_owned());
+                }
+                if matches!(s,"true"|"false"){return Ok(if s=="true"{"1"}else{"0"}.into());}
+                if s.parse::<f64>().is_ok_and(f64::is_finite){return Ok(s.into());}
+                Err(bad())
+            }
+            Self::Data(s,d)=>match &s.shape{
+                Shape::Text(strict)=>{let n=at(d,0)?;let b=span(d,4,n)?;
+                    if *strict{Ok(std::str::from_utf8(b).map_err(|_|bad())?.to_owned())}else{Ok(String::from_utf8_lossy(b).into_owned())}},
+                Shape::Enum(width,raw,names)=>{
+                    let b=span(d,0,*width)?;let mut n=[0;4];n[..*width].copy_from_slice(b);let n=u32::from_le_bytes(n);
+                    Ok(if !raw{names.get(&n).cloned().unwrap_or_else(||n.to_string())}else{n.to_string()})
+                }
+                Shape::Bool=>Ok(match span(d,0,1)?[0]{0=>"0",255=>"1",_=>return Err(bad())}.into()),
+                Shape::Int(unsigned)=>{let n=u32_at(d,0)?;Ok(if *unsigned{n.to_string()}else{(n as i32).to_string()})},
+                Shape::Float(double)=>Ok(float(d,*double)?.to_string()),
+                _=>Err(bad())
+            }
+        }
+    }
+    fn get(self,key:&str)->R<String>{self.field(key)?.map(Self::scalar).transpose().map(Option::unwrap_or_default)}
+    fn id(self,key:&str)->R<u32>{self.get(key)?.parse().map_err(|_|bad())}
+    fn optional_id(self,key:&str)->R<u32>{let s=self.get(key)?;if s.is_empty(){Ok(0)}else{s.parse().map_err(|_|bad())}}
+    fn real(self,key:&str)->R<f64>{let s=self.get(key)?;let v=s.parse::<f64>().map_err(|_|bad())?;if v.is_finite(){Ok(v)}else{Err(bad())}}
+    fn optional_real(self,key:&str)->R<f64>{if self.field(key)?.is_none(){Ok(0.0)}else{self.real(key)}}
+    fn truth(self,key:&str)->R<&'static str>{Ok(match self.get(key)?.as_str(){""|"0"=>"0","1"=>"1",_=>return Err(bad())})}
+    fn entries(self)->R<Vec<(u32,Self)>>{
+        match self{
+            Self::Default("{}")=>Ok(Vec::new()),
+            Self::Data(s,d)=>{
+                let Shape::Dict{value,sized}=&s.shape else{return Err(bad());};
+                dict_rows(d,*sized)?.into_iter().map(|(k,p,n)|Ok((u32::try_from(k).map_err(|_|bad())?,Self::Data(value,span(d,p,n)?)))).collect()
+            },_=>Err(bad())
+        }
+    }
+    fn children(self,key:&str)->R<Vec<(u32,Self)>>{self.field(key)?.map(Self::entries).transpose().map(Option::unwrap_or_default)}
+    fn list(self)->R<Vec<Self>>{
+        match self{
+            Self::Default("[]")=>Ok(Vec::new()),
+            Self::Data(s,d)=>{
+                let Shape::List{item,length,fixed}=&s.shape else{return Err(bad());};
+                let(n,base)=match length{Some(n)=>(*n,0),None=>(at(d,0)?,4)};
+                if n>ITEMS{return Err(bad());}
+                let mut out=Vec::with_capacity(n);
+                if *fixed{let size=item.size.ok_or_else(bad)?;span(d,base,mul(n,size)?)?;
+                    for i in 0..n{out.push(Self::Data(item,span(d,base+i*size,size)?));}}
+                else{let start=add(base,mul(n,4)?)?;span(d,0,start)?;
+                    for i in 0..n{let p=at(d,base+i*4)?;let end=if i+1<n{at(d,base+(i+1)*4)?}else{d.len()};
+                        if p<start||p>end{return Err(bad());}out.push(Self::Data(item,span(d,p,end-p)?));}}
+                Ok(out)
+            },_=>Err(bad())
+        }
+    }
+    fn xyz(self)->R<[f64;3]>{
+        if let Self::Data(s,d)=self{
+            if let Shape::Vector(n,double,aliases)=&s.shape{
+                if *n!=3{return Err(bad());}let width=if *double{8}else{4};let mut out=[0.0;3];
+                for (i,key) in ["x","y","z"].iter().enumerate(){
+                    let j=if aliases.is_empty(){i}else{aliases.iter().find(|(k,_)|k==key).ok_or_else(bad)?.1};
+                    out[i]=float(span(d,j*width,width)?,*double)?;
+                }return Ok(out)
+            }
+        }
+        Ok([self.real("x")?,self.real("y")?,self.real("z")?])
+    }
+    fn position(self)->R<[f64;3]>{self.field("position")?.map(Self::xyz).transpose().map(|v|v.unwrap_or([0.0;3]))}
+}
 fn embedded(raw:&[u8])->R<(Schema,&[u8])>{
     let n=at(raw,0)?;if n==0||n>8*1024*1024{return Err(bad());}
     let (g,id)=parse_schema(span(raw,4,n)?)?;
@@ -329,6 +429,149 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->R<()>{
     fresh(&final_dir)?;fs::rename(&stage,&final_dir).map_err(|e|e.to_string())?;
     println!("Classic FSD preview completed: out/{name}. Not a runtime bundle.");Ok(())
 }
+// Own each table's bytes for its borrowing views. Sidecar schemas are
+// compiled separately; the actual resource bytes stay in their original layout.
+struct Source{schema:Schema,raw:Vec<u8>,offset:usize,pins:Vec<(String,String)>}
+impl Source{
+    fn open(client:&Path,stem:&str,sidecar:bool)->R<Self>{
+        let res=format!("res:/staticdata/{stem}.static");
+        let (raw,md5)=load(client,&res)?;let mut pins=vec![(res,md5)];
+        let (schema,offset)=if sidecar{
+            let res=format!("res:/staticdata/{stem}.schema");let (bytes,md5)=load(client,&res)?;
+            let (g,id)=super::semantic_yaml::parse(&bytes)?;pins.push((res,md5));(compile(&g,id,0,&mut 100000)?,0)
+        }else{let (s,d)=embedded(&raw)?;(s,raw.len()-d.len())};
+        Ok(Self{schema,raw,offset,pins})
+    }
+    fn view(&self)->View<'_>{View::Data(&self.schema,&self.raw[self.offset..])}
+}
+struct Tsv{w:BufWriter<File>,rows:usize,bytes:u64}
+impl Tsv{
+    fn new(dir:&Path,name:&str,header:&str)->R<Self>{
+        let path=dir.join(name);fresh(&path)?;
+        let mut t=Self{w:BufWriter::new(OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|e.to_string())?),rows:0,bytes:0};
+        t.line(header,false)?;Ok(t)
+    }
+    fn line(&mut self,s:&str,data:bool)->R<()>{
+        self.bytes=self.bytes.checked_add(s.len() as u64+1).ok_or_else(bad)?;
+        if self.bytes>OUTPUT||self.rows>2_000_000{return Err("Universe output limit".into());}
+        writeln!(self.w,"{s}").map_err(|e|e.to_string())?;
+        if data{self.rows+=1;}Ok(())
+    }
+    fn finish(mut self)->R<usize>{self.w.flush().and_then(|_|self.w.get_ref().sync_all()).map_err(|e|e.to_string())?;Ok(self.rows)}
+}
+fn first(a:String,b:String)->String{if a.is_empty(){b}else{a}}
+fn clean(s:&str)->String{s.replace(['\r','\n','\t']," ")}
+fn name(names:&BTreeMap<u32,String>,id:u32)->String{names.get(&id).map(|s|clean(s)).unwrap_or_default()}
+fn write_area(table:&[(u32,View<'_>)],col:&str,names:&BTreeMap<u32,String>,out:&mut Tsv)->R<()>{
+    for &(id,v) in table{
+        let neighbours=v.field("neighbours")?.map(View::list).transpose()?.unwrap_or_default().into_iter().map(View::scalar).collect::<R<Vec<_>>>()?.join(",");
+        out.line(&[id.to_string(),v.get(col)?,v.get("factionID")?,v.get("wormholeClassID")?,neighbours,name(names,v.optional_id("nameID")?)].join("\t"),true)?;
+    }Ok(())
+}
+fn write_centers(kind:&str,table:&[(u32,View<'_>)],out:&mut Tsv)->R<()>{
+    for &(id,v) in table{
+        let [x,y,z]=v.field("center")?.ok_or("Missing galaxy center")?.xyz()?;
+        out.line(&format!("{kind}\t{id}\t{x}\t{y}\t{z}"),true)?;
+    }Ok(())
+}
+fn celestial(out:&mut Tsv,kind:&str,id:u32,v:View<'_>,system:u32,radius:f64,pos:[f64;3],dest:u32,dest_system:u32)->R<()>{
+    let [x,y,z]=pos;let tid=v.id("typeID")?;
+    out.line(&format!("{kind}\t{id}\t{tid}\t{radius:.1}\t{x:.1}\t{y:.1}\t{z:.1}\t{system}\t{dest}\t{dest_system}"),true)
+}
+fn stations(out:&mut Tsv,v:View<'_>,system:u32)->R<()>{
+    for(id,s) in v.children("npcStations")?{celestial(out,"station",id,s,system,s.optional_real("radius")?,s.position()?,0,0)?;}Ok(())
+}
+fn write_celestials(content:&[(u32,View<'_>)],systems:&BTreeMap<u32,View<'_>>,radii:&BTreeMap<u32,f64>,out:&mut Tsv)->R<()>{
+    let mut gates=BTreeMap::new();
+    for &(sid,v) in content{
+        for(id,_) in v.children("stargates")?{
+            if gates.insert(id,sid).is_some(){return Err("Duplicate universe stargate ID".into());}
+        }
+        let info=systems.get(&sid);
+        let c=info.map(|s|s.optional_id("constellationID")).transpose()?.unwrap_or(0);
+        let r=info.map(|s|s.optional_id("regionID")).transpose()?.unwrap_or(0);
+        out.line(&format!("#system\t{sid}\t{c}\t{r}"),false)?;
+    }
+    for &(sid,v) in content{
+        if let Some(star)=v.field("star")?{
+            celestial(out,"star",star.id("id")?,star,sid,star.optional_real("radius")?,[0.0;3],0,0)?;
+            stations(out,star,sid)?;
+        }
+        for(pid,planet) in v.children("planets")?{
+            celestial(out,"planet",pid,planet,sid,planet.optional_real("radius")?,planet.position()?,0,0)?;
+            for(mid,moon) in planet.children("moons")?{
+                celestial(out,"moon",mid,moon,sid,moon.optional_real("radius")?,moon.position()?,0,0)?;
+                stations(out,moon,sid)?;
+            }
+            for(bid,belt) in planet.children("asteroidBelts")?{celestial(out,"belt",bid,belt,sid,0.0,belt.position()?,0,0)?;}
+            stations(out,planet,sid)?;
+        }
+        for(gid,gate) in v.children("stargates")?{
+            let mut radius=gate.optional_real("radius")?;
+            if radius==0.0{radius=radii.get(&gate.id("typeID")?).copied().unwrap_or(0.0);}
+            let dest=gate.optional_id("destination")?;
+            celestial(out,"gate",gid,gate,sid,radius,gate.position()?,dest,gates.get(&dest).copied().unwrap_or(0))?;
+        }
+    }Ok(())
+}
+pub(super) fn run_universe(root:&Path,client:&Path,id:&str)->R<()>{
+    if id.len()!=32||!id.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err("Invalid universe stage ID".into());}
+    super::client_verify::verify_manifest(root,client)?;super::client_maintenance::closed_ports()?;
+    let regions=Source::open(client,"regions",true)?;
+    let constellations=Source::open(client,"constellations",true)?;
+    let systems=Source::open(client,"systems",true)?;
+    let content=Source::open(client,"solarsystemcontent",false)?;
+    let owning=Source::open(client,"factionsowningsolarsystems",true)?;
+    let rr=regions.view().entries()?;let cr=constellations.view().entries()?;
+    let sr=systems.view().entries()?;let sc=content.view().entries()?;
+    let info=sr.iter().copied().collect::<BTreeMap<_,_>>();
+    let owners=owning.view().list()?.into_iter().map(|v|v.scalar()?.parse::<u32>().map_err(|_|bad())).collect::<R<BTreeSet<_>>>()?;
+    let mut wanted=BTreeSet::new();
+    for (_,v) in rr.iter().chain(&cr){wanted.insert(v.optional_id("nameID")?);}
+    for (_,v) in &sc{wanted.insert(v.optional_id("solarSystemNameID")?);}
+    wanted.remove(&0);
+    let(names,loc_md5,_)=super::semantic_localization::selected_messages(client,&wanted)?;
+    let(radii,type_md5)=super::semantic_taxonomy::type_radii(client)?;
+    unlinked(root)?;let out=root.join("out");
+    match fs::create_dir(&out){Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{},Err(e)=>return Err(e.to_string())}
+    unlinked(&out)?;
+    let label=format!("semantic-universe-{id}");let stage=out.join(format!("{label}.pending"));let final_dir=out.join(&label);
+    fresh(&stage)?;fresh(&final_dir)?;fs::create_dir(&stage).map_err(|e|e.to_string())?;
+    let dir=stage.join("universe");fs::create_dir(&dir).map_err(|e|e.to_string())?;
+    let mut files=Vec::new();
+    let mut w=Tsv::new(&dir,"regions.tsv","#region_id\tnebula_id\tfaction_id\twormhole_class_id\tneighbours\tname")?;
+    write_area(&rr,"nebulaID",&names,&mut w)?;files.push(("regions.tsv",w.finish()?));
+    let mut w=Tsv::new(&dir,"constellations.tsv","#constellation_id\tregion_id\tfaction_id\twormhole_class_id\tneighbours\tname")?;
+    write_area(&cr,"regionID",&names,&mut w)?;files.push(("constellations.tsv",w.finish()?));
+    let mut w=Tsv::new(&dir,"centers.tsv","#kind\tid\tx\ty\tz")?;
+    write_centers("s",&sr,&mut w)?;write_centers("c",&cr,&mut w)?;write_centers("r",&rr,&mut w)?;files.push(("centers.tsv",w.finish()?));
+    let mut w=Tsv::new(&dir,"systems.tsv","#system_id\tregion_id\tconstellation_id\tfaction_id\towner_faction\tsecurity\tsecurity_class\thub\tborder\tfringe\tcorridor\tregional\tinternational\twormhole_class_id\tdisallow_scanning\tdscan_range\tsun_type_id\tname")?;
+    let mut effects=Tsv::new(&dir,"system-effects.tsv","#system_id\tbeacon_type_id\tsun_type_id\tsun_item_id\tx\ty\tz")?;
+    for &(sid,v) in &sc{
+        let s=info.get(&sid);
+        let get=|key:&str|s.map(|s|s.get(key)).transpose().map(Option::unwrap_or_default);
+        let faction=get("factionID")?;
+        let owner=if faction.parse::<u32>().is_ok_and(|id|owners.contains(&id)){faction.clone()}else{String::new()};
+        let row=[sid.to_string(),get("regionID")?,get("constellationID")?,faction,owner,v.real("security")?.to_string(),
+            first(v.get("securityClass")?,get("securityClass")?),v.truth("hub")?.into(),v.truth("border")?.into(),v.truth("fringe")?.into(),v.truth("corridor")?.into(),v.truth("regional")?.into(),v.truth("international")?.into(),
+            first(v.get("wormholeClassID")?,get("wormholeClassID")?),v.truth("disallowScanning")?.into(),v.get("dscanRange")?,v.get("sunTypeID")?,name(&names,v.optional_id("solarSystemNameID")?)];
+        w.line(&row.join("\t"),true)?;
+        if let Some(sun)=v.field("secondarySun")?{
+            let beacon=sun.optional_id("effectBeaconTypeID")?;
+            if beacon!=0{let [x,y,z]=sun.position()?;effects.line(&format!("{sid}\t{beacon}\t{}\t{}\t{x}\t{y}\t{z}",sun.get("typeID")?,sun.get("itemID")?),true)?;}
+        }
+    }
+    files.push(("systems.tsv",w.finish()?));files.push(("system-effects.tsv",effects.finish()?));
+    let mut w=Tsv::new(&dir,"celestials.tsv","#kind\tid\ttype_id\tradius\tx\ty\tz\tsystem\tdest\tdest_system")?;
+    write_celestials(&sc,&info,&radii,&mut w)?;files.push(("celestials.tsv",w.finish()?));
+    let mut receipt=OpenOptions::new().write(true).create_new(true).open(stage.join("COMPLETE")).map_err(|e|e.to_string())?;
+    writeln!(receipt,"runtime-universe-preview-1\nbuild\t3720952").map_err(|e|e.to_string())?;
+    for src in [&regions,&constellations,&systems,&content,&owning]{for (res,md5) in &src.pins{writeln!(receipt,"input\t{res}\t{md5}").map_err(|e|e.to_string())?;}}
+    writeln!(receipt,"input\tres:/staticdata/types.fsdbinary\t{type_md5}\ninput\tres:/localizationfsd/localization_fsd_en-us.pickle\t{loc_md5}").map_err(|e|e.to_string())?;
+    for (file,count) in files{let rel=format!("universe/{file}");writeln!(receipt,"file\t{rel}\t{count}\t{}",digest(&stage,&rel)?).map_err(|e|e.to_string())?;println!("{rel}: {count} rows");}
+    receipt.sync_all().map_err(|e|e.to_string())?;drop(receipt);fresh(&final_dir)?;fs::rename(&stage,&final_dir).map_err(|e|e.to_string())?;
+    println!("Six runtime-format universe files staged in out/{label}. Dock locators and full bundle publication remain separate.");Ok(())
+}
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -345,6 +588,16 @@ mod tests{
         let mut out=String::new();
         decode(&s,&[1,0,0,0,2,0,0,0],&mut out,0,&mut 100).unwrap();
         assert_eq!(out,r#"{"a":1,"b":2}"#);
+    }
+    #[test]fn runtime_field_projection(){
+        let (g,id)=super::super::semantic_yaml::parse(b"type: object\nattributes: {id: {type: int, size: 4}, center: {type: vector3, size: 12}, missing: {type: int, default: 0}}\nconstantAttributeOffsets: {id: 0, center: 4}\nsize: 16\n").unwrap();
+        let s=compile(&g,id,0,&mut 100).unwrap();
+        let mut bytes=42u32.to_le_bytes().to_vec();for v in [1.0f32,2.0,3.0]{bytes.extend_from_slice(&v.to_le_bytes());}
+        let v=View::Data(&s,&bytes);
+        assert_eq!(v.id("id").unwrap(),42);
+        assert_eq!(v.field("center").unwrap().unwrap().xyz().unwrap(),[1.0,2.0,3.0]);
+        assert_eq!(v.get("missing").unwrap(),"0");
+        assert_eq!(v.get("absent").unwrap(),"");
     }
     #[test]fn checked_integer_footer(){
         // one invented key and four-byte scalar, footer at 8, end at 20

@@ -216,3 +216,7 @@ For actual pinned-client reader parity on the owner's stopped Windows installati
 Classic FSD preview also reads the optimized YAML sidecars of regions, constellations and systems. Only the documented restricted grammar is accepted; aliases are inert references, not external includes. Both schema and data pins are recorded. The independent classic parity check covers the added tables. Unsupported schemas refuse without replacing runtime content.
 
 **Generate runtime-format ship & item data** produces local `types/typedata.tsv` preview with type, attribute, attrmeta, effect and modifier records. It uses the existing category/group selection rules, preserves effect order, and refuses missing definitions. Compare against the independent legacy reader using `qualify_native.py --section types`. It remains separate from the active bundle until qualification.
+
+### L7.19 universe runtime preview
+
+**Generate runtime-format universe data** projects six runtime files from pinned classic resources, English names and type radii. It writes to `out/semantic-universe-<id>` only, including structured celestial system comments and resolved gate destinations, and records source/schema pins and output hashes. Independent parity: `qualify_native.py --section universe`. The dock-locators file still requires its separate cFSD graphic reader. No active content is replaced; parity on the real pinned installation remains mandatory.
