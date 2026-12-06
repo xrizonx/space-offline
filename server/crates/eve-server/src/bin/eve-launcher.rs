@@ -399,6 +399,9 @@ fn run() -> Result<(), String> {
         if cmd == "client-settings-verify" { return client_settings::preparation_verify(Path::new(root),Path::new(client)); }
         if cmd == "client-maintenance-plan" { return client_maintenance::plan(Path::new(root),Path::new(client)); }
         if cmd == "client-stock-plan" { return client_patch::stock_plan(Path::new(root),Path::new(client)); }
+        if cmd == "native-content-coverage" {
+            return semantic_bundle::audit(Path::new(root),Path::new(client));
+        }
         if cmd == "native-conversion-check" {
             let root=Path::new(root);let client=Path::new(client);
             client_maintenance::closed_ports()?;
