@@ -446,6 +446,9 @@ fn run() -> Result<(), String> {
         if cmd == "semantic-builtins" {
             return semantic_bundle::run(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
         }
+        if cmd == "semantic-dungeon-geometry" {
+            return semantic_catalogue::run_dungeons(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
+        }
         if cmd == "semantic-dungeon-resources" {
             return semantic_classic::run_dungeon_resources(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
         }
