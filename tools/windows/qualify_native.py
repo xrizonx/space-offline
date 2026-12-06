@@ -116,7 +116,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client",type=Path)
     parser.add_argument("--self-test",action="store_true")
-    parser.add_argument("--section",choices=("all","dogma","localization","classic","stock","existing","skills","types","universe","belts","planets","extensions","classic-more","industry","catalogue","dungeon-resources","dungeon-geometry"),default="all")
+    parser.add_argument("--section",choices=("all","dogma","localization","classic","stock","existing","skills","types","universe","belts","planets","extensions","classic-more","industry","catalogue","dungeon-resources","dungeon-geometry","npc-stations"),default="all")
     args=parser.parse_args()
     if args.self_test:
         assert escape("a\tb\\c\n")=="a\\tb\\\\c\\n"
@@ -136,7 +136,7 @@ def main():
     import dogma
     import loctable
     local=fsd.Client(str(client),str(client.parent/"ResFiles"))
-    checks=("existing","stock","localization","dogma","types","skills","classic","universe","belts","planets","extensions","classic-more","industry","catalogue","dungeon-resources","dungeon-geometry") if args.section=="all" else (args.section,)
+    checks=("existing","stock","localization","dogma","types","skills","classic","universe","belts","planets","extensions","classic-more","industry","catalogue","dungeon-resources","dungeon-geometry","npc-stations") if args.section=="all" else (args.section,)
     failed=0
     for section in checks:
         try:
@@ -176,6 +176,24 @@ def main():
                 path=ROOT/"out"/f"semantic-skills-{id}"/"types"/"skills.tsv"
                 with path.open(encoding="utf-8") as stream:
                     compare(runtime_skill_rows(stream),runtime_skill_rows(expected.splitlines()),"Runtime skills",skill_equal)
+            elif section=="npc-stations":
+                import content
+                import content_npc as npc
+                import content_econ as econ
+                from types import SimpleNamespace
+                id=uuid.uuid4().hex
+                native(binary,"semantic-npc-stations",client,id)
+                stage=ROOT/"out"/f"semantic-npc-stations-{id}"
+                ctx=content.Ctx(SimpleNamespace(systems_list=None,client=str(client),resfiles=str(client.parent/"ResFiles")),str(stage))
+                ctx._client=local
+                selected={"npc/corporations.tsv","npc/components.tsv","npc/reactive-spawn.tsv"}
+                expected=[(rel,header,records) for rel,header,records,_ in npc.section(ctx) if rel in selected]
+                expected.append(("stations/operations.tsv",econ.OPERATIONS_HEADER,econ.operation_rows(fsd.rows(local,"stationoperations"))))
+                for rel,header,records in expected:
+                    cols={"npc/corporations.tsv":{6,7},"npc/reactive-spawn.tsv":{7,8},"stations/operations.tsv":{4,5}}.get(rel,set())
+                    def eq(a,b):
+                        return len(a)==len(b) and all(float(x)==float(y) if i in cols and x and y else x==y for i,(x,y) in enumerate(zip(a,b)))
+                    compare(rows(stage/rel,"#"+"\t".join(header)),runtime_skill_rows(content.encode_row(row) for row in records),rel,eq)
             elif section=="dungeon-geometry":
                 import content
                 import content_dungeons as cd

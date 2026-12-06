@@ -846,6 +846,202 @@ fn dungeon_row_push(rows:&mut Vec<String>,row:String,budget:&mut usize)->Result<
     if *budget>192*1024*1024||rows.len()>=2_000_000||row.contains(['\r','\n']){return Err("Dungeon output limit".into());}
     rows.push(row);Ok(())
 }
+// Pinned 3720952 component presence fields from findings/pyd-schemas.tsv,
+// including the three high-bit corrections from tools/fsd.py.
+const NPC_COMPONENTS:&[(&str,usize,u32)]=&[
+    ("activate",1808,0x1),
+    ("additionalLoot",1808,0x2),
+    ("alignmentBasedToll",1808,0x4),
+    ("appliedProximityEffects",1808,0x8),
+    ("autoLooter",1808,0x10),
+    ("autoMoonMiner",1808,0x20),
+    ("autoTractorBeam",1808,0x40),
+    ("autoWarpScrambler",1808,0x80),
+    ("behavior",1808,0x100),
+    ("billboard",1808,0x200),
+    ("bookmark",1808,0x400),
+    ("boombox",1808,0x800),
+    ("bountyEscrow",1808,0x1000),
+    ("breachPointAsteroid",1808,0x2000),
+    ("builtLandingPad",1808,0x4000),
+    ("cameraLimitation",1808,0x8000),
+    ("cargoBay",1808,0x10000),
+    ("companionModel",1808,0x20000),
+    ("cynoBeaconGenerator",1808,0x40000),
+    ("cynoInhibitor",1808,0x80000),
+    ("deathzoneDamageGenerator",1808,0x100000),
+    ("deathzoneImmunityGenerator",1808,0x200000),
+    ("decay",1808,0x400000),
+    ("decloakEmitter",1808,0x800000),
+    ("deploy",1808,0x1000000),
+    ("deployBlocker",1808,0x2000000),
+    ("destinyServerBallClass",1808,0x4000000),
+    ("dogmatic",1808,0x8000000),
+    ("dungeonFracture",1808,0x10000000),
+    ("dynamicEntityName",1808,0x20000000),
+    ("enforceCriminalFlag",1808,0x40000000),
+    ("entityBounty",1808,0x80000000),
+    ("entityStandings",1812,0x1),
+    ("entosisCommandNode",1812,0x2),
+    ("entosisLootTarget",1812,0x4),
+    ("entosisSovereigntyHub",1812,0x8),
+    ("essBracket",1812,0x10),
+    ("essLink",1812,0x20),
+    ("essRegistration",1812,0x40),
+    ("fighterSquadron",1812,0x80),
+    ("filamentSpoolup",1812,0x100),
+    ("fitModulesByOwner",1812,0x200),
+    ("fitting",1812,0x400),
+    ("fwCapturePoint",1812,0x800),
+    ("fwObjective",1812,0x1000),
+    ("fwScoreboard",1812,0x2000),
+    ("genericMultiEffect",1812,0x4000),
+    ("hackingSecurityState",1812,0x8000),
+    ("hostileBaiter",1812,0x10000),
+    ("ignoreFittingRestrictions",1812,0x20000),
+    ("itemTrader",1812,0x40000),
+    ("jumpPolarization",1812,0x80000),
+    ("linkWithShip",1812,0x100000),
+    ("mercenaryDen",1812,0x200000),
+    ("microJumpDriver",1812,0x400000),
+    ("mineable",1812,0x800000),
+    ("npcWarpBeacon",1812,0x1000000),
+    ("npcpilot",1812,0x2000000),
+    ("orbitalSkyhook",1812,0x4000000),
+    ("phaseStabilizer",1812,0x8000000),
+    ("phaseable",1812,0x10000000),
+    ("physics",1812,0x20000000),
+    ("pilotPresenceTracker",1812,0x40000000),
+    ("proximityDisplacement",1812,0x80000000),
+    ("proximityLock",1816,0x1),
+    ("proximityNotifier",1816,0x2),
+    ("proximityPersistAnchoredContainers",1816,0x4),
+    ("proximitySensor",1816,0x8),
+    ("proximityTrap",1816,0x10),
+    ("pvpMatchResult",1816,0x20),
+    ("reactiveSpawnComponent",1816,0x40),
+    ("reinforce",1816,0x80),
+    ("reorientor",1816,0x100),
+    ("roomCaptureProximityTrigger",1816,0x200),
+    ("scanBlocker",1816,0x400),
+    ("scoop",1816,0x800),
+    ("shipGroup",1816,0x1000),
+    ("shipcasterLauncher",1816,0x2000),
+    ("siphon",1816,0x4000),
+    ("skybox",1816,0x8000),
+    ("skyhookReagentSilo",1816,0x10000),
+    ("sofOwnerMapper",1816,0x20000),
+    ("sovHub",1816,0x40000),
+    ("standingsRestrictionList",1816,0x80000),
+    ("starterShipcaster",1816,0x100000),
+    ("stellarHarvester",1816,0x200000),
+    ("storeSlimItemFieldInItemSettings",1816,0x400000),
+    ("structureJumpBridge",1816,0x800000),
+    ("systemDbuffEmitter",1816,0x1000000),
+    ("systemWideEffects",1816,0x2000000),
+    ("targeting",1816,0x4000000),
+    ("towGameGoalpost",1816,0x8000000),
+    ("towGameObjective",1816,0x10000000),
+    ("towGameOperator",1816,0x20000000),
+    ("turboShield",1816,0x40000000),
+    ("underConstruction",1816,0x80000000),
+    ("visualProximityEffect",1820,0x1),
+    ("warpDisruption",1820,0x2),
+];
+fn component_names(d:&[u8],row:usize)->Result<Vec<&'static str>,String>{
+    let mut out=Vec::new();
+    for &(name,off,bit) in NPC_COMPONENTS{if u32_at(d,row+off)?&bit!=0{out.push(name);}}
+    Ok(out)
+}
+fn npc_spawn_fields(d:&[u8],base:usize,root:bool)->Result<[String;4],String>{
+    let p=u32_at(d,base+if root{140}else{16})?;
+    if root{Ok([signed_optional(d,base,p,0x100,120)?,signed_optional(d,base,p,4,84)?,signed_optional(d,base,p,0x10,108)?,signed_optional(d,base,p,1,68)?])}
+    else{Ok([i32_at(d,base+12)?.to_string(),signed_optional(d,base,p,1,4)?,signed_optional(d,base,p,2,8)?,i32_at(d,base)?.to_string()])}
+}
+// Numeric dictionary keys can be stored as integer keys or numeric strings.
+// Compare plausible packed candidates, refusing ambiguous semantic results.
+fn numeric_dict<T:PartialEq>(d:&[u8],slot:usize,int_stride:usize,int_off:usize,str_stride:usize,str_off:usize,a:&Range<usize>,mut value:impl FnMut(usize)->Result<T,String>)->Result<BTreeMap<i32,T>,String>{
+    let(_,nb)=array(d,slot,8,a,MAX_ARRAY)?;
+    let mut candidates=Vec::new();
+    for (string,stride,off) in [(false,int_stride,int_off),(true,str_stride,str_off)]{
+        let result=(||->Result<(usize,BTreeMap<i32,T>),String>{
+            let(spans,packed)=bucket_spans(d,slot,stride,a)?;
+            let mut out=BTreeMap::new();
+            for(b,start,n) in spans{for i in 0..n{
+                let pos=start+i*stride;
+                let key=if string{raw_text(d,pos,a)?.parse::<i32>().map_err(|_|"Invalid numeric dictionary key")?}
+                    else{let k=u32_at(d,pos)?;if nb==0||k as usize%nb!=b{return Err("Numeric dictionary bucket mismatch".into());}k as i32};
+                if out.insert(key,value(pos+off)?).is_some(){return Err("Duplicate numeric dictionary key".into());}
+            }}
+            Ok((packed,out))
+        })();
+        if let Ok(candidate)=result{candidates.push(candidate);}
+    }
+    let score=candidates.iter().map(|c|c.0).max().ok_or("Unsupported numeric dictionary layout")?;
+    let mut best=candidates.into_iter().filter(|c|c.0==score);
+    let(_,map)=best.next().ok_or("Missing numeric dictionary candidate")?;
+    if best.any(|(_,other)|other!=map){return Err("Ambiguous numeric dictionary layout".into());}
+    Ok(map)
+}
+pub(super) fn npc_station_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String)>),String>{
+    let stems=["npccorporations","spacecomponentsbytype","stationoperations"];
+    let pins=pins_for(client,&stems)?;
+    let resources=client.parent().ok_or("Missing NPC resource parent")?.join("ResFiles");unlinked(&resources)?;
+    let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing NPC source")?);
+    let raw=read("npccorporations")?;
+    let mut mids=BTreeSet::new();
+    walk(&raw,224,None,|d,_,r,_|{mids.insert(u32_at(d,r+188)?);Ok(())})?;
+    let(names,loc_md5,_)=super::semantic_localization::selected_messages(client,&mids)?;
+    let mut corps=BTreeMap::new();
+    walk(&raw,224,None,|d,id,r,a|{
+        let p=u32_at(d,r+220)?;
+        let name=names.get(&u32_at(d,r+188)?).map(|s|clean(s)).unwrap_or_default();
+        let fields=[id.to_string(),signed_optional(d,r,p,0x100,160)?,signed_optional(d,r,p,0x40000,208)?,signed_optional(d,r,p,0x20000,204)?,
+            signed_optional(d,r,p,0x200,164)?,signed_optional(d,r,p,0x40,156)?,f32_at(d,r+212)?.to_string(),finite(f64::from_bits(u64_at(d,r+96)?))?.to_string(),
+            signed_optional(d,r,p,0x2000,176)?,clean(raw_text(d,r+112,&a)?),clean(raw_text(d,r+64,&a)?),opt_list(d,r,p,0x1000,88,&a)?,clean(raw_text(d,r+128,&a)?),name];
+        corps.insert(id,fields.join("\t"));Ok(())
+    })?;
+    drop(raw);
+    let mut components=BTreeMap::new();let mut spawns=BTreeMap::new();let mut counts=BTreeMap::new();let mut budget=0usize;
+    let total=walk(&read("spacecomponentsbytype")?,1824,None,|d,id,r,a|{
+        let mut rows=Vec::new();
+        for name in component_names(d,r)?{
+            *counts.entry(name).or_insert(0usize)+=1;
+            dungeon_row_push(&mut rows,format!("{id}\t{name}"),&mut budget)?;
+        }
+        components.insert(id,rows);
+        if u32_at(d,r+1816)?&0x40!=0{
+            let base=r+696;let p=u32_at(d,base+140)?;let fields=npc_spawn_fields(d,base,true)?;
+            let mut rows=Vec::new();
+            dungeon_row_push(&mut rows,format!("{id}\ttype\t\t{}\t{}\t{}",fields.join("\t"),f32_at(d,base+64)?,f32_at(d,base+72)?),&mut budget)?;
+            for(scope,bit,off) in [("dungeon",0x40,32),("faction",0x80,48)]{
+                if p&bit==0{continue;}
+                let entries=numeric_dict(d,base+off,24,4,32,8,&a,|pos|npc_spawn_fields(d,pos,false))?;
+                for(key,fields) in entries{
+                    dungeon_row_push(&mut rows,format!("{id}\t{scope}\t{key}\t{}\t\t",fields.join("\t")),&mut budget)?;
+                }
+            }
+            spawns.insert(id,rows);
+        }
+        Ok(())
+    })?;
+    if total>100&&counts.iter().any(|(name,n)|*n==total&&*name!="destinyServerBallClass"){return Err("Unexpected universal NPC component: pinned presence layout mismatch".into());}
+    let mut ops=BTreeMap::new();
+    walk(&read("stationoperations")?,88,None,|d,id,r,a|{
+        let p=u32_at(d,r+80)?;
+        let types=if p&2!=0{numeric_dict(d,r+32,8,4,16,8,&a,|pos|i32_at(d,pos))?.into_iter().map(|(k,v)|format!("{k}={v}")).collect::<Vec<_>>().join(";")}else{String::new()};
+        let fields=[id.to_string(),i32_at(d,r+48)?.to_string(),id_list(d,r+24,&a)?,types,finite(f64::from_bits(u64_at(d,r+8)?))?.to_string(),finite(f64::from_bits(u64_at(d,r+16)?))?.to_string()];
+        ops.insert(id,fields.join("\t"));Ok(())
+    })?;
+    if corps.is_empty()||components.is_empty()||ops.is_empty(){return Err("Required NPC or station data empty".into());}
+    let mut sources=stems.iter().map(|s|((*s).to_owned(),pins[*s].md5.clone())).collect::<Vec<_>>();sources.push(("en-us".into(),loc_md5));
+    Ok((vec![
+        ("npc/corporations.tsv","#corp_id\tfaction_id\tstation_id\tsystem_id\tfriend_id\tenemy_id\ttax_rate\tmin_security\tmain_activity_id\tsize\textent\tlp_offer_tables\tticker\tname",corps.into_values().collect()),
+        ("npc/components.tsv","#type_id\tcomponent",components.into_values().flatten().collect()),
+        ("npc/reactive-spawn.tsv","#type_id\tscope\tkey\tspawn_table_id\tinitial_fleet_type_id\towner_id\tfleet_counter_table_id\tbounty_payout_multiplier\tfriendly_response_threshold",spawns.into_values().flatten().collect()),
+        ("stations/operations.tsv","#operation_id\tactivity_id\tservices\tstation_types\tmanufacturing_factor\tresearch_factor",ops.into_values().collect())
+    ],sources))
+}
 pub(super) fn dungeon_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String)>),String>{
     let stems=["dungeons","archetypes","agentsinspace"];
     let pins=pins_for(client,&stems)?;
@@ -1082,6 +1278,22 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
 }
 #[cfg(test)]
 mod tests{
+    #[test]fn npc_component_presence_corrections(){
+        let mut d=vec![0u8;1824];
+        p32(&mut d,1808,0x80000000|0x04000000);
+        p32(&mut d,1812,0x80000000);
+        p32(&mut d,1816,0x80000000|0x40);
+        assert_eq!(component_names(&d,0).unwrap(),vec!["destinyServerBallClass","entityBounty","proximityDisplacement","reactiveSpawnComponent","underConstruction"]);
+        assert!(component_names(&d[..1808],0).is_err());
+    }
+    #[test]fn station_numeric_dict_and_spawn_presence(){
+        let mut d=vec![0u8;256];
+        p64(&mut d,0,40);p64(&mut d,8,1);p64(&mut d,32,1);
+        p64(&mut d,40,64);p64(&mut d,56,1);p32(&mut d,64,7);p32(&mut d,68,23);
+        assert_eq!(numeric_dict(&d,0,8,4,16,8,&(24..256),|pos|i32_at(&d,pos)).unwrap(),BTreeMap::from([(7,23)]));
+        let mut row=vec![0;144];p32(&mut row,140,0x104);p32(&mut row,120,12);p32(&mut row,84,34);
+        assert_eq!(npc_spawn_fields(&row,0,true).unwrap(),["12","34","",""].map(str::to_owned));
+    }
     #[test]fn dungeon_guard_presence_and_values(){
         let mut d=vec![0u8;152];
         let a=super::dungeon_guard(&d,0,0).unwrap();
