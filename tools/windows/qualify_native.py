@@ -116,7 +116,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client",type=Path)
     parser.add_argument("--self-test",action="store_true")
-    parser.add_argument("--section",choices=("all","dogma","localization","classic","stock","existing","skills","types","universe","belts","planets","extensions","classic-more","industry","catalogue","dungeon-resources"),default="all")
+    parser.add_argument("--section",choices=("all","dogma","localization","classic","stock","existing","skills","types","universe","belts","planets","extensions","classic-more","industry","catalogue","dungeon-resources","dungeon-geometry"),default="all")
     args=parser.parse_args()
     if args.self_test:
         assert escape("a\tb\\c\n")=="a\\tb\\\\c\\n"
@@ -136,7 +136,7 @@ def main():
     import dogma
     import loctable
     local=fsd.Client(str(client),str(client.parent/"ResFiles"))
-    checks=("existing","stock","localization","dogma","types","skills","classic","universe","belts","planets","extensions","classic-more","industry","catalogue","dungeon-resources") if args.section=="all" else (args.section,)
+    checks=("existing","stock","localization","dogma","types","skills","classic","universe","belts","planets","extensions","classic-more","industry","catalogue","dungeon-resources","dungeon-geometry") if args.section=="all" else (args.section,)
     failed=0
     for section in checks:
         try:
@@ -176,6 +176,30 @@ def main():
                 path=ROOT/"out"/f"semantic-skills-{id}"/"types"/"skills.tsv"
                 with path.open(encoding="utf-8") as stream:
                     compare(runtime_skill_rows(stream),runtime_skill_rows(expected.splitlines()),"Runtime skills",skill_equal)
+            elif section=="dungeon-geometry":
+                import content
+                import content_dungeons as cd
+                id=uuid.uuid4().hex
+                native(binary,"semantic-dungeon-geometry",client,id)
+                stage=ROOT/"out"/f"semantic-dungeon-geometry-{id}"
+                files=cd.dungeon_files(fsd.rows(local,"dungeons"))
+                expected=[
+                    ("dungeons/dungeons.tsv",cd.H_DUNGEONS,files["dungeons"]),
+                    ("dungeons/rooms.tsv",cd.H_ROOMS,files["rooms"]),
+                    ("dungeons/objects.tsv",cd.H_OBJECTS,files["objects"]),
+                    ("dungeons/gates.tsv",cd.H_GATES,files["gates"]),
+                    ("dungeons/spawns.tsv",cd.H_SPAWNS,files["spawns"]),
+                    ("dungeons/archetypes.tsv",cd.H_ARCHETYPES,cd.archetype_rows(fsd.rows(local,"archetypes"))),
+                    ("dungeons/agents-in-space.tsv",cd.H_AGENTS,cd.agent_rows(fsd.rows(local,"agentsinspace")))
+                ]
+                for rel,header,records in expected:
+                    cols={"dungeons/objects.tsv":set(range(4,11)),"dungeons/spawns.tsv":{13,14,15}}.get(rel,set())
+                    def eq(a,b):
+                        return len(a)==len(b) and all(
+                            float(x)==float(y) if i in cols and x and y else x==y
+                            for i,(x,y) in enumerate(zip(a,b)))
+                    compare(rows(stage/rel,"#"+"\t".join(header)),
+                            runtime_skill_rows(content.encode_row(row) for row in records),rel,eq)
             elif section=="dungeon-resources":
                 import content
                 import content_dungeons as cd
