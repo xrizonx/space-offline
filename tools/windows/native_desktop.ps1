@@ -566,6 +566,10 @@ New-Button $setup 'nativeCoverage' 'Audit missing native content writers' { Try-
     $c=Selected-Client
     Queue-Run @((Job 'Compare native writers with verified runtime manifest' @('native-content-coverage',$root,$c) 'mutation'))
 } }
+New-Button $setup 'runtimeDungeonGeometry' 'Generate dungeon geometry & NPC spawns' { Try-UI {
+    $c=Selected-Client
+    Queue-Run @((Job 'Native dungeon geometry and spawn tables' @('semantic-dungeon-geometry',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
+} }
 New-Button $setup 'runtimeDungeonResources' 'Generate dungeon resources & room rocks' { Try-UI {
     $c=Selected-Client
     Queue-Run @((Job 'Native dungeon resources and room rocks' @('semantic-dungeon-resources',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
@@ -580,7 +584,7 @@ New-Button $setup 'runtimeExtensions' 'Generate wallet, deployables, moon & SKIN
 } }
 New-Button $setup 'runtimeBuiltins' 'Build and verify native core content stage' { Try-UI {
     $c=Selected-Client
-    if ([Windows.Forms.MessageBox]::Show('Generate all four built-in runtime sections, verify their receipts and consolidate forty files including selected registered sections? Existing out/content will not be replaced. Remaining registered sections are not yet supported.','Native built-in content stage','YesNo','Information') -eq 'Yes') {
+    if ([Windows.Forms.MessageBox]::Show('Generate all four built-in runtime sections, verify their receipts and consolidate forty-seven files including selected registered sections? Existing out/content will not be replaced. Remaining registered sections are not yet supported.','Native built-in content stage','YesNo','Information') -eq 'Yes') {
         Queue-Run @((Job 'Assemble verified native built-in content stage' @('semantic-builtins',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
     }
 } }
@@ -1239,12 +1243,12 @@ $form.PerformLayout()
 Select-Page 0
 try {
     if ($smoke) {
-        if ($script:pages.Count -ne 6 -or $script:navButtons.Count -ne 6 -or $script:buttons.Count -ne 70) {
-            throw "Desktop control inventory mismatch: pages=$($script:pages.Count), navigation=$($script:navButtons.Count), buttons=$($script:buttons.Count); expected 6/6/70"
+        if ($script:pages.Count -ne 6 -or $script:navButtons.Count -ne 6 -or $script:buttons.Count -ne 71) {
+            throw "Desktop control inventory mismatch: pages=$($script:pages.Count), navigation=$($script:navButtons.Count), buttons=$($script:buttons.Count); expected 6/6/71"
         }
         $buttonNames = @($script:buttons | ForEach-Object { $_.Name })
         if (@($buttonNames | Sort-Object -Unique).Count -ne $buttonNames.Count) { throw 'Duplicate desktop button name' }
-        foreach ($required in @('nativeCoverage','runtimeDungeonResources','runtimeBuiltins','runtimeCatalogue')) {
+        foreach ($required in @('nativeCoverage','runtimeDungeonResources','runtimeDungeonGeometry','runtimeBuiltins','runtimeCatalogue')) {
             if ($buttonNames -notcontains $required) { throw "Missing desktop control: $required" }
         }
         if ($loginButton.Enabled -or $closeClient.Enabled -or -not $passwordBox.UseSystemPasswordChar) { throw 'Desktop client controls unsafe at startup' }
