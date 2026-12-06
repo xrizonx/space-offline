@@ -478,6 +478,49 @@ pub(super) fn pi_rows(client:&Path,all_types:&BTreeSet<u32>)->Result<(Vec<String
     })?;
     Ok((schematics.into_values().collect(),resources_rows.into_values().collect(),sources.iter().map(|s|((*s).to_owned(),pins[*s].md5.clone())).collect()))
 }
+// Pinned graphic IDs / locations from findings/pyd-schemas.tsv and
+// tools/fsd.py. Only the directional locator projection is required.
+pub(super) struct Locator{
+    pub(super) category:String,pub(super) name:String,
+    pub(super) direction:[f64;3],pub(super) position:[f64;3],
+}
+pub(super) struct Location{pub(super) hull:String,pub(super) locators:Vec<Locator>}
+pub(super) struct GraphicLocations{
+    pub(super) ids:BTreeMap<u32,u32>,
+    pub(super) locations:BTreeMap<u32,Location>,
+    pub(super) pins:Vec<(String,String)>
+}
+fn optional_text(d:&[u8],slot:usize,a:&Range<usize>)->Result<String,String>{
+    if index(d,slot)?==0{Ok(String::new())}else{Ok(clean(raw_text(d,slot,a)?))}
+}
+fn vec3(d:&[u8],at:usize)->Result<[f64;3],String>{
+    let mut out=[0.0;3];for(i,x) in out.iter_mut().enumerate(){*x=finite(f64::from(f32::from_bits(u32_at(d,at+i*4)?)))?;}Ok(out)
+}
+pub(super) fn graphic_locations(client:&Path,wanted:&BTreeSet<u32>)->Result<GraphicLocations,String>{
+    let sources=["graphicids","graphiclocations"];
+    let pins=pins_for(client,&sources)?;
+    let resources=client.parent().ok_or("Missing client resource parent")?.join("ResFiles");unlinked(&resources)?;
+    let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing graphics resource pin")?);
+    let mut ids=BTreeMap::new();
+    walk(&read("graphicids")?,160,None,|d,id,row,_|{
+        if wanted.contains(&id)&&u32_at(d,row+156)?&0x80!=0{ids.insert(id,u32_at(d,row+148)?);}Ok(())
+    })?;
+    let selected=ids.values().copied().collect::<BTreeSet<_>>();
+    let mut locations=BTreeMap::new();let mut total=0usize;
+    walk(&read("graphiclocations")?,40,None,|d,id,row,a|{
+        if !selected.contains(&id){return Ok(());}
+        let hull=optional_text(d,row+16,&a)?;let pres=u32_at(d,row+32)?;
+        let mut locators=Vec::new();
+        if pres&1!=0{
+            let(p,n)=array(d,row+8,40,&a,MAX_ARRAY)?;
+            total=total.checked_add(n).ok_or("Directional locator overflow")?;
+            if total>100_000{return Err("Directional locator limit".into());}
+            for i in 0..n{let at=p+i*40;locators.push(Locator{category:optional_text(d,at,&a)?,name:optional_text(d,at+8,&a)?,direction:vec3(d,at+16)?,position:vec3(d,at+28)?});}
+        }
+        locations.insert(id,Location{hull,locators});Ok(())
+    })?;
+    Ok(GraphicLocations{ids,locations,pins:sources.iter().map(|s|((*s).to_owned(),pins[*s].md5.clone())).collect()})
+}
 const SKILL_STATS:[u32;3]=[275,180,181];
 pub(super) struct SkillInputs{
     pub(super) defaults:[f64;3],

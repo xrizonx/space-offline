@@ -209,11 +209,9 @@ def main():
                 stage=ROOT/"out"/f"semantic-universe-{id}"
                 ctx=content.Ctx(SimpleNamespace(systems_list=None,client=str(client),resfiles=str(client.parent/"ResFiles")),str(stage))
                 ctx._client=local
-                numeric={"systems.tsv":{5,15},"centers.tsv":{2,3,4},"system-effects.tsv":{4,5,6},"celestials.tsv":{3,4,5,6}}
+                numeric={"systems.tsv":{5,15},"centers.tsv":{2,3,4},"system-effects.tsv":{4,5,6},"celestials.tsv":{3,4,5,6},"dock-locators.tsv":{5,6,7,8,9,10}}
                 for rel,header,records,_sources in content.section_universe(ctx):
                     filename=Path(rel).name
-                    if filename=="dock-locators.tsv":
-                        continue
                     expected=(content.encode_row(r) for r in records) if header is not None else iter(records)
                     cols=numeric.get(filename,set())
                     def eq(a,b):

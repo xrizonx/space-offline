@@ -24,7 +24,7 @@ impl Kind{
     fn layout(self)->(usize,usize,usize){match self{Self::Group=>(32,8,12),Self::Category=>(40,16,20),Self::Type=>(152,128,132)}}
 }
 #[derive(Debug,PartialEq)]
-struct TypeFields{published:Option<bool>,volume:Option<f64>,capacity:Option<f64>,mass:Option<f64>,radius:Option<f64>,portion:Option<i64>,base_price:Option<f64>,meta:Option<u32>}
+struct TypeFields{published:Option<bool>,volume:Option<f64>,capacity:Option<f64>,mass:Option<f64>,radius:Option<f64>,portion:Option<i64>,base_price:Option<f64>,meta:Option<u32>,graphic:Option<u32>}
 #[derive(Debug,PartialEq)]
 struct Row{id:u32,parent:Option<u32>,name_id:u32,details:Option<TypeFields>}
 fn optional_float(data:&[u8],row:usize,off:usize,pres:u32,bit:u32)->Result<Option<f64>,String>{
@@ -43,7 +43,7 @@ fn type_fields(data:&[u8],row:usize)->Result<TypeFields,String>{
     let portion=if pres&0x4000!=0{
         Some(i64::from_le_bytes(data.get(row+40..row+48).ok_or("Truncated type portion")?.try_into().unwrap()))
     }else{None};
-    Ok(TypeFields{published,volume:optional_float(data,row,56,pres,0x800000)?,capacity:optional_float(data,row,16,pres,0x2)?,mass:optional_float(data,row,32,pres,0x800)?,radius:optional_float(data,row,48,pres,0x80000)?,portion,base_price:optional_float(data,row,8,pres,1)?,meta:if pres&0x2000!=0{Some(u32_at(data,row+104)?)}else{None}})
+    Ok(TypeFields{published,volume:optional_float(data,row,56,pres,0x800000)?,capacity:optional_float(data,row,16,pres,0x2)?,mass:optional_float(data,row,32,pres,0x800)?,radius:optional_float(data,row,48,pres,0x80000)?,portion,base_price:optional_float(data,row,8,pres,1)?,meta:if pres&0x2000!=0{Some(u32_at(data,row+104)?)}else{None},graphic:if pres&0x40!=0{Some(u32_at(data,row+80)?)}else{None}})
 }
 fn parse(raw:&[u8],kind:Kind)->Result<Vec<Row>,String>{
     if raw.len() as u64>CAP||raw.len()<56{return Err("cFSD size outside bound".into());}
@@ -123,6 +123,27 @@ pub(super) fn type_radii(client:&Path)->Result<(BTreeMap<u32,f64>,String),String
     let mut parsed=read_resources(client)?;
     let (md5,rows)=parsed.remove(TYPES).ok_or("Types resource missing")?;
     Ok((rows.into_iter().map(|r|(r.id,r.details.and_then(|d|d.radius).unwrap_or(0.0))).collect(),md5))
+}
+pub(super) fn dock_locator_rows(client:&Path)->Result<(Vec<String>,Vec<(String,String)>),String>{
+    let mut parsed=read_resources(client)?;
+    let(type_md5,rows)=parsed.remove(TYPES).ok_or("Types resource missing")?;
+    let selected=rows.iter().filter_map(|r|{
+        if !r.parent.is_some_and(|g|[15,1657,1404,1406].contains(&g)){return None;}
+        r.details.as_ref()?.graphic.filter(|&id|id!=0).map(|g|(r.id,g))
+    }).collect::<Vec<_>>();
+    let wanted=selected.iter().map(|r|r.1).collect::<BTreeSet<_>>();
+    let graphics=super::semantic_dogma::graphic_locations(client,&wanted)?;
+    let mut lines=Vec::new();
+    for(t,g) in selected{
+        let Some(lid)=graphics.ids.get(&g)else{continue;};
+        let Some(loc)=graphics.locations.get(lid)else{continue;};
+        for d in &loc.locators{
+            if lines.len()>=100_000{return Err("Dock locator output limit".into());}
+            let [px,py,pz]=d.position;let [dx,dy,dz]=d.direction;
+            lines.push(format!("{t}\t{g}\t{lid}\t{}\t{}\t{px}\t{py}\t{pz}\t{dx}\t{dy}\t{dz}\t{}",d.category,d.name,loc.hull));
+        }
+    }
+    let mut pins=graphics.pins;pins.push(("types".into(),type_md5));Ok((lines,pins))
 }
 fn output(path:&Path,header:&str,rows:&[Row])->Result<(),String>{
     fresh(path)?;
@@ -416,12 +437,12 @@ mod tests{
         raw
     }
     #[test]fn type_runtime_format(){
-        let row=Row{id:990001,parent:Some(9999),name_id:1,details:Some(TypeFields{published:Some(true),volume:Some(0.5),capacity:None,mass:None,radius:Some(4.0),portion:None,base_price:None,meta:None})};
+        let row=Row{id:990001,parent:Some(9999),name_id:1,details:Some(TypeFields{published:Some(true),volume:Some(0.5),capacity:None,mass:None,radius:Some(4.0),portion:None,base_price:None,meta:None,graphic:None})};
         let dogma=super::super::semantic_dogma::TypeDogmaRow{attributes:BTreeMap::from([(1,2.5)]),effects:vec![3,4],default:4};
         assert_eq!(type_line(&row,6,Some(&dogma),"Synthetic\tShip").unwrap(),"type\t990001\t9999\t6\t1\t1\t0.5\t0\t0\t4\t4\t3,4\t1=2.5\tSynthetic Ship");
     }
     #[test]fn skill_runtime_format(){
-        let row=Row{id:990001,parent:Some(9999),name_id:1,details:Some(TypeFields{published:Some(true),volume:Some(0.5),capacity:None,mass:None,radius:None,portion:None,base_price:None,meta:None})};
+        let row=Row{id:990001,parent:Some(9999),name_id:1,details:Some(TypeFields{published:Some(true),volume:Some(0.5),capacity:None,mass:None,radius:None,portion:None,base_price:None,meta:None,graphic:None})};
         let req=BTreeMap::from([(990002,3)]);
         assert_eq!(skill_line(&row,[2.0,180.0,181.0],&req,"Synthetic Skill").unwrap(),"skill\t990001\t9999\t2\t180\t181\t0.5\t990002=3\tSynthetic Skill");
         assert_eq!(skill_name(990001,1,&BTreeMap::from([(1,"One\tTwo\nThree".into())])),"One Two Three");

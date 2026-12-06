@@ -564,13 +564,21 @@ pub(super) fn run_universe(root:&Path,client:&Path,id:&str)->R<()>{
     files.push(("systems.tsv",w.finish()?));files.push(("system-effects.tsv",effects.finish()?));
     let mut w=Tsv::new(&dir,"celestials.tsv","#kind\tid\ttype_id\tradius\tx\ty\tz\tsystem\tdest\tdest_system")?;
     write_celestials(&sc,&info,&radii,&mut w)?;files.push(("celestials.tsv",w.finish()?));
+    let (locator_rows,locator_pins)=super::semantic_taxonomy::dock_locator_rows(client)?;
+    let mut w=Tsv::new(&dir,"dock-locators.tsv","#station_type_id\tgraphic_id\tgraphic_location_id\tcategory\tname\tpx\tpy\tpz\tdx\tdy\tdz\thull")?;
+    for row in locator_rows{w.line(&row,true)?;}
+    files.push(("dock-locators.tsv",w.finish()?));
     let mut receipt=OpenOptions::new().write(true).create_new(true).open(stage.join("COMPLETE")).map_err(|e|e.to_string())?;
     writeln!(receipt,"runtime-universe-preview-1\nbuild\t3720952").map_err(|e|e.to_string())?;
     for src in [&regions,&constellations,&systems,&content,&owning]{for (res,md5) in &src.pins{writeln!(receipt,"input\t{res}\t{md5}").map_err(|e|e.to_string())?;}}
     writeln!(receipt,"input\tres:/staticdata/types.fsdbinary\t{type_md5}\ninput\tres:/localizationfsd/localization_fsd_en-us.pickle\t{loc_md5}").map_err(|e|e.to_string())?;
+    for (stem,md5) in locator_pins{
+        if stem=="types"{if md5!=type_md5{return Err("Type resource pin changed between universe readers".into());}continue;}
+        writeln!(receipt,"input\tres:/staticdata/{stem}.fsdbinary\t{md5}").map_err(|e|e.to_string())?;
+    }
     for (file,count) in files{let rel=format!("universe/{file}");writeln!(receipt,"file\t{rel}\t{count}\t{}",digest(&stage,&rel)?).map_err(|e|e.to_string())?;println!("{rel}: {count} rows");}
     receipt.sync_all().map_err(|e|e.to_string())?;drop(receipt);fresh(&final_dir)?;fs::rename(&stage,&final_dir).map_err(|e|e.to_string())?;
-    println!("Six runtime-format universe files staged in out/{label}. Dock locators and full bundle publication remain separate.");Ok(())
+    println!("Seven runtime-format universe files staged in out/{label}. Full bundle publication remains separate.");Ok(())
 }
 pub(super) fn run_belts(root:&Path,client:&Path,id:&str)->R<()>{
     if id.len()!=32||!id.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err("Invalid belts stage ID".into());}
