@@ -45,9 +45,11 @@ public static class SpaceOfflinePortraitTransport {
         Task<T> task=Task.Factory.StartNew(work);
         Stopwatch sw=Stopwatch.StartNew();
         while(!task.IsCompleted) {
-            if(closed || sw.ElapsedMilliseconds>=ms) throw new IOException("Portrait worker deadline or shutdown");
+            if(closed) throw new OperationCanceledException("Portrait shutdown requested");
+            if(sw.ElapsedMilliseconds>=ms) throw new TimeoutException("Portrait worker deadline");
             Thread.Sleep(25);
         }
+        if(closed) throw new OperationCanceledException("Portrait shutdown requested");
         return task.GetAwaiter().GetResult();
     }
     static byte[] Header(NetworkStream stream) {
@@ -71,6 +73,12 @@ public static class SpaceOfflinePortraitTransport {
         byte[] b=Encoding.ASCII.GetBytes("HTTP/1.1 "+status+"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         try { s.Write(b,0,b.Length); } catch(IOException) {}
     }
+    // Only fixed stage names and numeric codes: no local paths, request data or credentials.
+    static void Report(string stage,Exception e) {
+        SocketException socket=e as SocketException;
+        string code=socket!=null ? " socket="+socket.SocketErrorCode : "";
+        Console.Error.WriteLine("Portrait transport failed: stage="+stage+" type="+e.GetType().Name+" hresult=0x"+e.HResult.ToString("X8")+code);
+    }
     public static int Run(string binary,string folder,string bundle,string world) {
         closed=false;
         Thread stop=new Thread(delegate() {
@@ -79,7 +87,9 @@ public static class SpaceOfflinePortraitTransport {
         stop.IsBackground=true; stop.Start();
         Process worker=null; TcpListener listener=null;
         Stream input=null,output=null;
+        string stage="worker-start";
         try {
+            if(closed) return 0;
             ProcessStartInfo info=new ProcessStartInfo(binary);
             info.Arguments="portrait-roster-worker "+Quote(folder)+" "+Quote(bundle)+" "+Quote(world);
             info.UseShellExecute=false; info.CreateNoWindow=true;
@@ -88,20 +98,25 @@ public static class SpaceOfflinePortraitTransport {
             // Flush the text writer BEFORE obtaining the raw pipe. On .NET
             // Framework this may have already emitted a UTF-8 preamble.
             // The Rust roster handshake permits it once, not on any request.
+            stage="worker-pipe";
             byte[] preamble=worker.StandardInput.Encoding.GetPreamble();
             if(preamble.Length!=0 && !(preamble.Length==3 && preamble[0]==0xef && preamble[1]==0xbb && preamble[2]==0xbf))
                 throw new InvalidDataException("Unsupported worker stdin encoding preamble");
             worker.StandardInput.Flush();
             input=worker.StandardInput.BaseStream; output=worker.StandardOutput.BaseStream;
+            stage="worker-handshake";
             byte[] ready=Bounded(delegate {
                 Send(input,Encoding.ASCII.GetBytes("SO-PORTRAIT-2"));
                 return Frame(output,128);
             },165000);
             if(Encoding.ASCII.GetString(ready)!="READY portrait-worker-2") throw new InvalidDataException("Worker readiness mismatch");
             if(closed) return 0;
+            stage="exclusive-listener";
             listener=new TcpListener(IPAddress.Loopback,8091);
             listener.ExclusiveAddressUse=true; listener.Start(8);
+            stage="readiness-publication";
             Console.WriteLine("READY 8091"); Console.Out.Flush();
+            stage="http-listener";
             while(!closed&&!worker.HasExited) {
                 if(!listener.Pending()) { Thread.Sleep(100); continue; }
                 using(TcpClient client=listener.AcceptTcpClient()) {
@@ -117,9 +132,10 @@ public static class SpaceOfflinePortraitTransport {
                         try {
                             response=Bounded(delegate { Send(input,request); return Frame(output,MaxReply); },8000);
                         } catch(Exception e) {
-                            Console.Error.WriteLine("Portrait worker exchange failed: "+e.GetType().Name);
+                            if(closed) return 0;
+                            Report("worker-exchange",e);
                             Error(stream,"503 Service Unavailable");
-                            return closed?0:1; // Never reuse a possibly desynchronized pipe.
+                            return 1; // Never reuse a possibly desynchronized pipe.
                         }
                         try { stream.Write(response,0,response.Length); stream.Flush(); }
                         catch(IOException) { /* Remote HTTP client went away. */ }
@@ -129,8 +145,9 @@ public static class SpaceOfflinePortraitTransport {
             if(!closed && worker.HasExited) { Console.Error.WriteLine("Portrait worker exited"); return 1; }
             return 0;
         } catch(Exception e) {
-            Console.Error.WriteLine("Portrait transport failed: "+e.GetType().Name);
-            return closed?0:1;
+            if(closed && (e is OperationCanceledException || e is IOException || e is SocketException)) return 0;
+            Report(stage,e);
+            return 1;
         } finally {
             if(listener!=null) listener.Stop();
             if(worker!=null) {
