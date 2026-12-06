@@ -736,6 +736,117 @@ pub(super) fn moon_beacon_rows(client:&Path)->R<(Vec<String>,Vec<(String,String)
     if rows.is_empty(){return Err("No moon beacons in full universe".into());}
     Ok((rows.into_values().collect(),content.pins))
 }
+// Dungeon resource projection follows content_dungeons.py's R4 rule.
+// Counts are integers: strictly more than 1% of a type's total, not >=.
+fn security_band(security:f64)->usize{if security>=0.45{0}else if security>0.0{1}else{2}}
+fn type_band(counts:[u64;3])->R<Option<usize>>{
+    let total=counts.into_iter().try_fold(0u64,|sum,n|sum.checked_add(n).ok_or_else(bad))?;
+    Ok(counts.iter().position(|&n|u128::from(n)*100>u128::from(total)))
+}
+fn ore_site_band(types:&[u32],bands:&BTreeMap<u32,usize>)->&'static str{
+    if types.is_empty(){return "";}
+    let mut highest=0;
+    for t in types{
+        let Some(&band)=bands.get(t)else{return "special";};
+        highest=highest.max(band);
+    }
+    ["high","low","null"][highest]
+}
+pub(super) fn run_dungeon_resources(root:&Path,client:&Path,id:&str)->R<()>{
+    if id.len()!=32||!id.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err("Invalid dungeon resource stage ID".into());}
+    super::client_verify::verify_manifest(root,client)?;super::client_maintenance::closed_ports()?;
+    let mut pins=BTreeMap::new();
+    let mut record=|source:&Source|->R<()>{
+        for(res,md5) in &source.pins{
+            if let Some(old)=pins.insert(res.clone(),md5.clone()){if old!=*md5{return Err("Dungeon resource source changed".into());}}
+        }Ok(())
+    };
+    // Keep one decoded mapping of systems and belt bands, then release
+    // the large classic files before opening the asteroid count tables.
+    let belt_bands={
+        let systems=Source::open(client,"systems",true)?;record(&systems)?;
+        let mut bands=BTreeMap::new();
+        for(sid,v) in systems.view().entries()?{
+            if v.field("securityStatus")?.is_some(){bands.insert(sid,security_band(v.real("securityStatus")?));}
+        }
+        drop(systems);
+        let content=Source::open(client,"solarsystemcontent",false)?;record(&content)?;
+        let mut belts=BTreeMap::new();
+        for(sid,system) in content.view().entries()?{
+            let Some(&band)=bands.get(&sid)else{continue;};
+            for(_,planet) in system.children("planets")?{
+                for(bid,_) in planet.children("asteroidBelts")?{
+                    if belts.insert(bid,band).is_some(){return Err("Duplicate belt in dungeon resource source".into());}
+                }
+            }
+        }
+        belts
+    };
+    let bands={
+        let counts=Source::open(client,"asteroidcountbytypeidbeltid",false)?;record(&counts)?;
+        let mut per:BTreeMap<u32,[u64;3]>=BTreeMap::new();
+        for(bid,types) in counts.view().entries()?{
+            let Some(&band)=belt_bands.get(&bid)else{continue;};
+            for(tid,n) in types.entries()?{
+                let n=n.scalar()?.parse::<u64>().map_err(|_|bad())?;
+                let value=&mut per.entry(tid).or_default()[band];
+                *value=value.checked_add(n).ok_or_else(bad)?;
+            }
+        }
+        let mut result=BTreeMap::new();
+        for(tid,counts) in per{if let Some(b)=type_band(counts)?{result.insert(tid,b);}}
+        result
+    };
+    drop(belt_bands);
+    if bands.is_empty(){return Err("No verified belt ore bands".into());}
+    unlinked(root)?;let out=root.join("out");
+    match fs::create_dir(&out){Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{},Err(e)=>return Err(e.to_string())}
+    unlinked(&out)?;
+    let label=format!("semantic-dungeon-resources-{id}");let stage=out.join(format!("{label}.pending"));let final_dir=out.join(&label);
+    fresh(&stage)?;fresh(&final_dir)?;fs::create_dir(&stage).map_err(|e|e.to_string())?;
+    let dir=stage.join("dungeons");fs::create_dir(&dir).map_err(|e|e.to_string())?;
+    let mut resources=BTreeMap::new();let mut bytes=0usize;
+    for(rank,(kind,stem)) in [("ore","oretypesbydungeonid"),("gas","gastypesbydungeonid"),("ice","icetypesbydungeonid")].into_iter().enumerate(){
+        let source=Source::open(client,stem,false)?;record(&source)?;
+        for(did,v) in source.view().entries()?{
+            let types=v.list()?.into_iter().map(|t|t.scalar()?.parse::<u32>().map_err(|_|bad())).collect::<R<Vec<_>>>()?;
+            let band=if rank==0{ore_site_band(&types,&bands)}else{""};
+            let ids=types.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+            let row=format!("{did}\t{kind}\t{ids}\t{band}");
+            bytes=bytes.checked_add(row.len()+1).ok_or_else(bad)?;
+            if bytes>64*1024*1024||resources.len()>=2_000_000{return Err("Dungeon resource output limit".into());}
+            resources.insert((did,rank),row);
+        }
+    }
+    if resources.is_empty(){return Err("No dungeon resources in selected client".into());}
+    let mut w=Tsv::new(&dir,"resources.tsv","#dungeon_id\tkind\ttype_ids\tore_band")?;
+    for row in resources.into_values(){w.line(&row,true)?;}
+    let resource_count=w.finish()?;
+    let mut w=Tsv::new(&dir,"room-rocks.tsv","#dungeon_id\troom_id\ttype_id\tcount")?;
+    {
+        let source=Source::open(client,"asteroidcountbytypeidroomiddungeonid",false)?;record(&source)?;
+        for(did,rooms) in source.view().entries()?{
+            for(rid,types) in rooms.entries()?{
+                for(tid,count) in types.entries()?{
+                    let n=count.scalar()?.parse::<u64>().map_err(|_|bad())?;
+                    w.line(&format!("{did}\t{rid}\t{tid}\t{n}"),true)?;
+                }
+            }
+        }
+    }
+    let rock_count=w.finish()?;
+    if rock_count==0{return Err("No dungeon room rocks in selected client".into());}
+    let mut receipt=OpenOptions::new().write(true).create_new(true).open(stage.join("COMPLETE")).map_err(|e|e.to_string())?;
+    writeln!(receipt,"runtime-dungeon-resources-preview-1\nbuild\t3720952").map_err(|e|e.to_string())?;
+    for(rel,count) in [("dungeons/resources.tsv",resource_count),("dungeons/room-rocks.tsv",rock_count)]{
+        writeln!(receipt,"file\t{rel}\t{count}\t{}",digest(&stage,rel)?).map_err(|e|e.to_string())?;
+        println!("{rel}: {count} rows");
+    }
+    for(res,md5) in pins{writeln!(receipt,"input\t{res}\t{md5}").map_err(|e|e.to_string())?;}
+    receipt.sync_all().map_err(|e|e.to_string())?;drop(receipt);
+    fresh(&final_dir)?;fs::rename(&stage,&final_dir).map_err(|e|e.to_string())?;
+    println!("Dungeon resource and room rock tables staged in out/{label}; geometry and NPC spawning remain separate.");Ok(())
+}
 pub(super) fn run_belts(root:&Path,client:&Path,id:&str)->R<()>{
     if id.len()!=32||!id.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err("Invalid belts stage ID".into());}
     super::client_verify::verify_manifest(root,client)?;super::client_maintenance::closed_ports()?;
@@ -780,6 +891,19 @@ pub(super) fn run_belts(root:&Path,client:&Path,id:&str)->R<()>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn dungeon_ore_band_threshold_and_special(){
+        assert_eq!([security_band(0.45),security_band(0.449),security_band(0.0)],[0,1,2]);
+        assert_eq!(type_band([1,2,97]).unwrap(),Some(1));
+        assert_eq!(type_band([2,0,98]).unwrap(),Some(0));
+        assert_eq!(type_band([0,0,0]).unwrap(),None);
+        assert!(type_band([u64::MAX,1,0]).is_err());
+        let bands=BTreeMap::from([(11,0),(22,1),(33,2)]);
+        assert_eq!(ore_site_band(&[],&bands),"");
+        assert_eq!(ore_site_band(&[11,22],&bands),"low");
+        assert_eq!(ore_site_band(&[33,11],&bands),"null");
+        assert_eq!(ore_site_band(&[33,99],&bands),"special");
+    }
+
     #[test]fn embedded_ordered_schema_is_data_only(){
         let p=b"ccollections\nOrderedDict\n(tRS'type'\nS'int'\nsS'min'\nI0\nsS'size'\nI4\ns.";
         let mut raw=(p.len() as u32).to_le_bytes().to_vec();raw.extend_from_slice(p);raw.extend_from_slice(&123u32.to_le_bytes());
