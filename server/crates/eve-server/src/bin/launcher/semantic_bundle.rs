@@ -14,7 +14,7 @@ const SECTIONS:[(&str,&str,&[&str]);11]=[
     ("catalogue","runtime-catalogue-preview-1",&["types/market.tsv","types/marketgroups.tsv","types/typelists.tsv","types/materials.tsv","types/materials-random.tsv","types/compress.tsv","agents/agents.tsv","agents/schools.tsv","agents/races.tsv","agents/bloodlines.tsv","agents/epic-arcs.tsv","agents/missions.tsv","agents/mission-messages.tsv"]),
     ("dungeon-resources","runtime-dungeon-resources-preview-1",&["dungeons/resources.tsv","dungeons/room-rocks.tsv"]),
     ("dungeon-geometry","runtime-dungeon-geometry-preview-1",&["dungeons/dungeons.tsv","dungeons/rooms.tsv","dungeons/objects.tsv","dungeons/gates.tsv","dungeons/spawns.tsv","dungeons/archetypes.tsv","dungeons/agents-in-space.tsv"]),
-    ("npc-stations","runtime-npc-stations-preview-1",&["npc/corporations.tsv","npc/components.tsv","npc/reactive-spawn.tsv","npc/bounty.tsv","stations/operations.tsv","stations/stations.tsv"])
+    ("npc-stations","runtime-npc-stations-preview-1",&["npc/corporations.tsv","npc/components.tsv","npc/reactive-spawn.tsv","npc/bounty.tsv","npc/factions.tsv","npc/types.tsv","stations/operations.tsv","stations/stations.tsv"])
 ];
 fn hex(s:&str,n:usize)->bool{s.len()==n&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
 fn source_name(s:&str)->Result<String,String>{
@@ -156,12 +156,12 @@ mod tests{
         let required=BTreeSet::from(["types/a.tsv".to_owned(),"types/b.tsv".to_owned()]);
         let writers=BTreeSet::from(["types/a.tsv".to_owned(),"types/c.tsv".to_owned()]);
         assert_eq!(coverage(&required,&writers),(1,vec!["types/b.tsv".to_owned()],vec!["types/c.tsv".to_owned()]));
-        assert_eq!(writer_inventory().len(),53);
+        assert_eq!(writer_inventory().len(),55);
     }
     #[test]fn source_normalization_and_inventory(){
         assert_eq!(source_name("groups").unwrap(),"res:/staticdata/groups.fsdbinary");
         assert!(source_name("../x").is_err());assert!(source_name("res:/a/../b").is_err());
         let files=SECTIONS.iter().flat_map(|(_,_,f)|f.iter()).copied().collect::<BTreeSet<_>>();
-        assert_eq!(files.len(),53);
+        assert_eq!(files.len(),55);
     }
 }

@@ -209,7 +209,7 @@ def main():
                 stage=ROOT/"out"/f"semantic-npc-stations-{id}"
                 ctx=content.Ctx(SimpleNamespace(systems_list=None,client=str(client),resfiles=str(client.parent/"ResFiles")),str(stage))
                 ctx._client=local
-                selected={"npc/corporations.tsv","npc/components.tsv","npc/reactive-spawn.tsv","npc/bounty.tsv"}
+                selected={"npc/corporations.tsv","npc/components.tsv","npc/reactive-spawn.tsv","npc/bounty.tsv","npc/factions.tsv","npc/types.tsv"}
                 expected=[(rel,header,records) for rel,header,records,_ in npc.section(ctx) if rel in selected]
                 ops=fsd.rows(local,"stationoperations")
                 expected.append(("stations/operations.tsv",econ.OPERATIONS_HEADER,econ.operation_rows(ops)))
@@ -218,6 +218,8 @@ def main():
                 for rel,header,records in expected:
                     cols={"npc/corporations.tsv":{6,7},"npc/reactive-spawn.tsv":{7,8},"npc/bounty.tsv":{1},"stations/operations.tsv":{4,5},"stations/stations.tsv":{6,7}}.get(rel,set())
                     def eq(a,b):
+                        if rel=="npc/factions.tsv":
+                            return len(a)==len(b)==20 and a[:8]==b[:8] and content.decode_list(a[8],float)==content.decode_list(b[8],float) and a[9:]==b[9:]
                         if rel=="npc/bounty.tsv":
                             return len(a)==len(b)==3 and a[0]==b[0] and float(a[1])==float(b[1]) and content.decode_map(a[2])==content.decode_map(b[2])
                         return len(a)==len(b) and all(float(x)==float(y) if i in cols and x and y else x==y for i,(x,y) in enumerate(zip(a,b)))

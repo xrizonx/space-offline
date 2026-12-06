@@ -1065,8 +1065,149 @@ fn bounty_rows(client:&Path,read:impl Fn(&str)->Result<Vec<u8>,String>,multiplie
         }
     }Ok(rows)
 }
+// Pure rules ported from the existing content_npc.py R1/R2 projection.
+#[derive(Default)]
+struct NpcType{group:u32,faction:Option<u32>,graphic:Option<u32>,wreck:Option<u32>,price:f64,published:bool,meta:Option<u32>,mid:u32,name:String,attrs:BTreeMap<u32,f64>,effects:Vec<u32>}
+struct NpcFaction{corp:Option<u32>,militia:Option<u32>,system:i32,races:String,mid:u32,name:String}
+struct NpcMember<'a>{id:u32,t:&'a NpcType,faction:u32,src:&'static str,context:&'a str,key:&'static str,cls:&'a str,needs:Vec<&'static str>}
+#[derive(Default)]
+struct NpcProfile{groups:Vec<u32>,wrecks:BTreeMap<String,u32>,damage:Vec<f64>,ammo:BTreeMap<u32,u32>,tank:String,tags:Vec<u32>,base:String,elite:String,commander:String,stems:Vec<String>,officers:Vec<String>,sof:String,missile:BTreeMap<u32,u32>}
+const NPC_DAMAGE:[u32;4]=[114,116,117,118];
+fn npc_key(s:&str)->String{s.split(' ').next().unwrap_or("").replace('\'',"").to_lowercase()}
+fn npc_prefix(s:&str)->&str{s.rsplit_once(' ').map(|(p,_)|p).unwrap_or("")}
+fn npc_group(s:&str)->Option<(&str,&'static str,&str)>{
+    for context in ["Asteroid","Deadspace","Mission","Ghost Sites","Roaming","Incursion","Insurgency"]{
+        let Some(rest)=s.strip_prefix(context).and_then(|s|s.strip_prefix(' '))else{continue;};
+        for(token,key) in [("Angel Cartel","angel"),("Blood Raiders","blood"),("Blood Raider","blood"),("Guristas","guristas"),("Sansha's Nation","sanshas"),("Sanshas Nation","sanshas"),("Sansha's","sanshas"),("Sanshas","sanshas"),("Serpentis","serpentis"),("Rogue Drones","rogue"),("Rogue Drone","rogue"),("Mordu's Legion","mordus"),("Mordus Legion","mordus"),("Mordu's","mordus"),("Mordus","mordus")]{
+            if let Some(cls)=rest.strip_prefix(token).and_then(|s|s.strip_prefix(' ')){if !cls.is_empty(){return Some((context,key,cls));}}
+        }
+    }None
+}
+fn npc_size(cls:&str)->Option<u32>{match cls.split(' ').next_back()?.to_ascii_lowercase().as_str(){"frigate"|"destroyer"=>Some(1),"cruiser"|"battlecruiser"=>Some(2),"battleship"=>Some(3),_=>None}}
+fn npc_attr(t:&NpcType,id:u32)->f64{t.attrs.get(&id).copied().unwrap_or(0.0)}
+fn npc_needs(t:&NpcType)->Vec<&'static str>{
+    let mut out=Vec::new();
+    for (name,ids) in [
+        ("TURRET",&[10,6995][..]),("MISSILE",&[569][..]),("SCRAM",&[563,6745,6744,5928,39,3713][..]),
+        ("WEB",&[575,6743,3714][..]),("EWAR",&[1879,6754,1878,6755,6695,6757,3710,1752,4656,6846,6747,6746][..]),
+        ("NEUT",&[6691,6756,6882,6187][..]),("SELF_REP",&[2192,2193,2194,876,5371,6990,2195,2196,2197,878,5370,6884][..]),
+        ("REMOTE_REP",&[6741,6742,3852,3855,6165,6687,4686,4689][..])]{
+        if t.effects.iter().any(|e|ids.contains(e))||(name=="MISSILE"&&npc_attr(t,507)>0.0){out.push(name);}
+    }out
+}
+fn npc_role(needs:&[&str])->&'static str{if needs.contains(&"REMOTE_REP"){"LOGISTIC"}else if needs.contains(&"SCRAM")||needs.contains(&"WEB"){"TACKLER"}else if needs.contains(&"EWAR")||needs.contains(&"NEUT"){"EWAR"}else{"DPS"}}
+fn npc_mode<T:Ord>(values:impl IntoIterator<Item=T>)->Option<T>{let mut c=BTreeMap::new();for v in values{*c.entry(v).or_insert(0usize)+=1;}let mut best=None;let mut count=0;for(v,n)in c{if n>count{count=n;best=Some(v);}}best}
+fn npc_median(xs:&[f64])->f64{let mut x=xs.to_vec();x.sort_by(f64::total_cmp);x.get(x.len()/2).copied().unwrap_or(0.0)}
+fn npc_prefixes(members:&[&NpcMember<'_>],key:&str)->(String,String){
+    let mut bounty=BTreeMap::<String,Vec<f64>>::new();let mut seen=Vec::new();
+    for n in members{let p=npc_prefix(&n.t.name);if !p.is_empty(){if !bounty.contains_key(p){seen.push(p.to_owned());}bounty.entry(p.into()).or_default().push(npc_attr(n.t,481));}}
+    let base=seen.iter().filter(|p|npc_key(p)==key).min_by_key(|p|p.chars().count()).cloned().or_else(||bounty.iter().min_by(|(a,x),(b,y)|x.iter().copied().min_by(f64::total_cmp).unwrap_or(0.0).total_cmp(&y.iter().copied().min_by(f64::total_cmp).unwrap_or(0.0)).then(a.cmp(b))).map(|(p,_)|p.clone()));
+    let Some(base)=base else{return (String::new(),String::new());};
+    let floor=npc_median(&bounty[&base]);
+    let elite=bounty.iter().filter(|(p,x)|*p!=&base&&npc_median(x)>floor).max_by(|(a,x),(b,y)|x.len().cmp(&y.len()).then_with(||npc_median(y).total_cmp(&npc_median(x))).then(a.cmp(b))).map(|(p,_)|p.clone()).unwrap_or_default();(base,elite)
+}
+fn npc_deadspace(members:impl Iterator<Item=String>)->String{
+    let mut counts=BTreeMap::<String,(usize,usize)>::new();
+    for name in members{let mut words=name.split(' ').collect::<Vec<_>>();words.pop();let first=words.first().copied();for w in words.into_iter().collect::<BTreeSet<_>>(){counts.entry(w.into()).or_default().0+=1;}if let Some(w)=first{counts.entry(w.into()).or_default().1+=1;}}
+    let mut best=String::new();let mut score=(0,0);for(w,n)in counts{if n>score{best=w;score=n;}}best
+}
+fn npc_join<T:ToString>(values:impl IntoIterator<Item=T>)->String{values.into_iter().map(|v|v.to_string()).collect::<Vec<_>>().join(",")}
+fn npc_map<K:ToString,V:ToString>(m:&BTreeMap<K,V>)->String{m.iter().map(|(k,v)|format!("{}={}",k.to_string(),v.to_string())).collect::<Vec<_>>().join(";")}
+fn npc_profile(members:&[&NpcMember<'_>],types:&BTreeMap<u32,NpcType>,groups:&BTreeMap<u32,(u32,String)>,graphics:&BTreeMap<u32,String>,tags:&[(f64,u32,String)],charges:&[(u32,u32,u32,[f64;4],f64)])->NpcProfile{
+    let mut p=NpcProfile::default();if members.is_empty(){return p;}
+    let key=members[0].key;
+    let frigs=members.iter().copied().filter(|n|n.context=="Asteroid"&&n.cls.eq_ignore_ascii_case("frigate")).collect::<Vec<_>>();
+    (p.base,p.elite)=npc_prefixes(&frigs,key);
+    let commanders=members.iter().filter(|n|n.context=="Asteroid"&&n.cls.eq_ignore_ascii_case("commander frigate")).map(|n|npc_prefix(&n.t.name)).filter(|s|!s.is_empty()).collect::<Vec<_>>();
+    p.commander=npc_mode(commanders.iter().copied().filter(|s|s.split(' ').any(|w|npc_key(w)==key))).or_else(||npc_mode(commanders)).unwrap_or("").to_owned();
+    p.stems=["frigate","destroyer","cruiser","battlecruiser","battleship"].iter().map(|cls|npc_deadspace(members.iter().filter(|n|n.context=="Deadspace"&&n.cls.eq_ignore_ascii_case(cls)).map(|n|n.t.name.clone()))).collect();
+    if p.stems.iter().all(String::is_empty){p.stems.clear();}
+    for n in members{if n.context=="Asteroid"&&n.cls.starts_with("Officer")&&!n.t.name.is_empty(){let first=n.t.name.split(' ').next().unwrap_or("").to_owned();if !p.officers.contains(&first){p.officers.push(first);}}}
+    p.groups=members.iter().map(|n|n.t.group).collect::<BTreeSet<_>>().into_iter().collect();
+    for cls in members.iter().map(|n|n.cls).collect::<BTreeSet<_>>(){if let Some(w)=npc_mode(members.iter().filter(|n|n.cls==cls).filter_map(|n|n.t.wreck)){p.wrecks.insert(cls.into(),w);}}
+    let mut damage=[0.0;4];let mut count=0usize;let mut shield=0;let mut armor=0;
+    let mut ammo=BTreeMap::<u32,Vec<u32>>::new();let mut missile=BTreeMap::<u32,Vec<u32>>::new();
+    for n in members{
+        if n.t.effects.iter().any(|e|[2192,2193,2194,876,5371,6990].contains(e)){shield+=1;}
+        if n.t.effects.iter().any(|e|[2195,2196,2197,878,5370,6884].contains(e)){armor+=1;}
+        let v=NPC_DAMAGE.map(|a|npc_attr(n.t,a));
+        if n.needs.contains(&"TURRET"){let mult=npc_attr(n.t,64);let mult=if mult==0.0{1.0}else{mult};let w=v.map(|x|x*mult);let sum=w.iter().sum::<f64>();if sum>0.0{for i in 0..4{damage[i]+=w[i]/sum;}count+=1;}}
+        if n.context!="Asteroid"{continue;}
+        let Some(size)=npc_size(n.cls)else{continue;};
+        if n.needs.contains(&"TURRET"){
+            let norm=v.iter().map(|x|x*x).sum::<f64>().sqrt();let mut best=None;
+            if norm!=0.0{for &(_,group,sz,cv,nc) in charges{if sz!=size||nc==0.0{continue;}let cos=v.iter().zip(cv).map(|(x,y)|x*y).sum::<f64>()/(norm*nc);if best.is_none_or(|(old,_)|cos>old){best=Some((cos,group));}}}
+            if let Some((_,g))=best{ammo.entry(size).or_default().push(g);}
+        }
+        if n.needs.contains(&"MISSILE"){let m=npc_attr(n.t,507);if m>0.0{if let Some(t)=types.get(&(m as u32)){if groups.get(&t.group).is_some_and(|g|g.0==8){missile.entry(size).or_default().push(t.group);}}}}
+    }
+    if count>0{p.damage=damage.iter().map(|x|((x/count as f64)*10000.0).round_ties_even()/10000.0).collect();}
+    p.tank=if shield>armor{"shield"}else if armor>0{"armor"}else{""}.into();
+    p.ammo=ammo.into_iter().filter_map(|(s,v)|npc_mode(v).map(|g|(s,g))).collect();
+    p.missile=missile.into_iter().filter_map(|(s,v)|npc_mode(v).map(|g|(s,g))).collect();
+    if !p.base.is_empty(){let a=format!("{} ",p.base);let b=format!("{} ",p.base.replace("'s",""));p.tags=tags.iter().filter(|(_,_,name)|name.starts_with(&a)||name.starts_with(&b)).map(|(_,id,_)|*id).collect();}
+    p.sof=npc_mode(members.iter().filter_map(|n|n.t.graphic.and_then(|id|graphics.get(&id))).filter(|s|!s.is_empty()).cloned()).unwrap_or_default();p
+}
+fn npc_optional(d:&[u8],r:usize,p:u32,bit:u32,off:usize)->Result<Option<u32>,String>{if p&bit!=0{Ok(Some(u32_at(d,r+off)?))}else{Ok(None)}}
+fn npc_profile_rows(client:&Path,read:impl Fn(&str)->Result<Vec<u8>,String>,corp_factions:&BTreeMap<u32,Option<u32>>,component_owners:&BTreeMap<u32,u32>,component_ids:&BTreeSet<u32>)->Result<(Vec<String>,Vec<String>,String),String>{
+    let mut mids=BTreeSet::new();let mut groups=BTreeMap::new();let mut factions=BTreeMap::new();let mut types=BTreeMap::new();let mut graphics=BTreeMap::new();
+    walk("groups",&read("groups")?,32,Some(8),|d,id,r,_|{let mid=u32_at(d,r+12)?;mids.insert(mid);groups.insert(id,(u32_at(d,r+4)?,mid));Ok(())})?;
+    walk("factions",&read("factions")?,80,None,|d,id,r,a|{let p=u32_at(d,r+72)?;let mid=u32_at(d,r+48)?;mids.insert(mid);factions.insert(id,NpcFaction{corp:npc_optional(d,r,p,1,32)?,militia:npc_optional(d,r,p,0x10,44)?,system:i32_at(d,r+64)?,races:id_list(d,r+24,&a)?,mid,name:String::new()});Ok(())})?;
+    let(group_names,_,_)=super::semantic_localization::selected_messages(client,&mids)?;
+    let groups=groups.into_iter().map(|(id,(cat,mid))|(id,(cat,group_names.get(&mid).map(|s|clean(s)).unwrap_or_default()))).collect::<BTreeMap<_,_>>();
+    walk("types",&read("types")?,152,Some(128),|d,id,r,_|{
+        let group=u32_at(d,r+84)?;let cat=groups.get(&group);
+        if !cat.is_some_and(|(c,n)|*c==11||*c==8||n=="Criminal Tags")&&!component_ids.contains(&id){return Ok(());}
+        let p=u32_at(d,r+148)?;let mid=u32_at(d,r+132)?;
+        if !cat.is_some_and(|g|g.0==8){mids.insert(mid);}
+        types.insert(id,NpcType{group,faction:npc_optional(d,r,p,0x20,72)?,graphic:npc_optional(d,r,p,0x40,80)?,wreck:npc_optional(d,r,p,0x1000000,140)?,price:if p&1!=0{finite(f64::from_bits(u64_at(d,r+8)?))?}else{0.0},published:p&0x8000!=0&&bool_at(d,r+145)?,meta:npc_optional(d,r,p,0x1000,100)?,mid,..NpcType::default()});Ok(())
+    })?;
+    let(names,md5,_)=super::semantic_localization::selected_messages(client,&mids)?;
+    for f in factions.values_mut(){f.name=names.get(&f.mid).map(|s|clean(s)).unwrap_or_default();}
+    for t in types.values_mut(){if !groups.get(&t.group).is_some_and(|g|g.0==8){t.name=names.get(&t.mid).map(|s|clean(s)).unwrap_or_default();}}
+    let wanted=types.values().filter_map(|t|t.graphic).collect::<BTreeSet<_>>();
+    walk("graphicids",&read("graphicids")?,160,None,|d,id,r,a|{if wanted.contains(&id)&&u32_at(d,r+156)?&0x200!=0{graphics.insert(id,optional_text(d,r+64,&a)?);}Ok(())})?;
+    let attrs=[9,265,263,247,481,64,114,116,117,118,128,507];let mut count=0usize;
+    walk("typedogma",&read("typedogma")?,24,None,|d,id,r,a|{
+        let Some(t)=types.get_mut(&id)else{return Ok(());};if !groups.get(&t.group).is_some_and(|g|g.0==8||g.0==11){return Ok(());}
+        let(p,n)=array(d,r+8,16,&a,MAX_ARRAY)?;
+        for i in 0..n{let at=p+i*16;let key=u32_at(d,at+8)?;if attrs.contains(&key){let v=finite(f64::from_bits(u64_at(d,at)?))?;if t.attrs.insert(key,v).is_some(){return Err("Duplicate NPC profile attribute".into());}}}
+        let(p,n)=array(d,r+16,8,&a,MAX_ARRAY)?;count=count.checked_add(n).ok_or("NPC effect count overflow")?;if count>2_000_000{return Err("NPC effect budget exceeded".into());}
+        for i in 0..n{t.effects.push(u32_at(d,p+i*8)?);}t.effects.sort_unstable();Ok(())
+    })?;
+    let mut keys=BTreeMap::new();for(&id,f)in &factions{keys.entry(npc_key(&f.name)).or_insert(id);}
+    let mut owners=BTreeMap::new();for(&id,&owner)in component_owners{if !corp_factions.contains_key(&owner){continue;}if let Some(t)=types.get(&id){if let Some(rest)=t.name.strip_prefix("Zarzakh "){if let Some((word,suffix))=rest.split_once(' '){if suffix.ends_with("Roaming Spawner")&&suffix.len()>"Roaming Spawner".len(){owners.entry(npc_key(word)).or_insert(owner);}}}}}
+    let mut charges=Vec::new();let mut tags=Vec::new();let mut members=Vec::new();
+    for(&id,t)in &types{
+        let Some((cat,name))=groups.get(&t.group)else{continue;};
+        if name=="Criminal Tags"&&t.price>0.0{tags.push((t.price,id,t.name.clone()));}
+        if *cat==8&&t.published&&t.meta.is_none_or(|x|x==1)&&t.attrs.contains_key(&128){let v=NPC_DAMAGE.map(|a|npc_attr(t,a));charges.push((id,t.group,npc_attr(t,128) as u32,v,v.iter().map(|x|x*x).sum::<f64>().sqrt()));}
+        if *cat!=11{continue;}
+        let Some((context,key,cls))=npc_group(name)else{continue;};
+        let direct=t.faction.and_then(|id|if factions.contains_key(&id){Some(id)}else{corp_factions.get(&id).copied().flatten().filter(|f|factions.contains_key(f))});
+        let (fid,src)=if let Some(fid)=direct{(fid,"type")}else if let Some(&fid)=keys.get(key){(fid,"group")}else{continue;};
+        members.push(NpcMember{id,t,faction:fid,src,context,key,cls,needs:npc_needs(t)});
+    }
+    tags.sort_by(|a,b|a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut by=BTreeMap::<&str,Vec<&NpcMember<'_>>>::new();for n in &members{by.entry(n.key).or_default().push(n);}
+    let mut profiles=BTreeMap::new();for(key,&fid)in &keys{if let Some(m)=by.get(key.as_str()){profiles.insert(fid,npc_profile(m,&types,&groups,&graphics,&tags,&charges));}}
+    let mut fac_rows=Vec::new();let empty=NpcProfile::default();
+    for(&id,f)in &factions{
+        let Some(corp)=f.corp else{continue;};let profile=profiles.get(&id);let p=profile.unwrap_or(&empty);let owner=profile.map(|_|owners.get(&npc_key(&f.name)).copied().unwrap_or(corp));
+        fac_rows.push([id.to_string(),corp.to_string(),f.militia.map(|v|v.to_string()).unwrap_or_default(),f.system.to_string(),f.races.clone(),owner.map(|v|v.to_string()).unwrap_or_default(),npc_join(&p.groups),npc_map(&p.wrecks),npc_join(&p.damage),npc_map(&p.ammo),p.tank.clone(),npc_join(&p.tags),p.base.clone(),p.elite.clone(),p.commander.clone(),p.stems.join(","),p.officers.join(","),p.sof.clone(),f.name.clone(),npc_map(&p.missile)].join("\t"));
+    }
+    let mut aliases=BTreeMap::new();let mut type_rows=Vec::new();
+    for n in &members{
+        let key=(n.t.group,[481,9,265,263,247].map(|id|n.t.attrs.get(&id).map(|v|if *v==0.0{0}else{v.to_bits()})),n.t.effects.clone());
+        let alias=if let Some(&first)=aliases.get(&key){u32::to_string(&first)}else{aliases.insert(key,n.id);String::new()};
+        let p=keys.get(n.key).and_then(|f|profiles.get(f));
+        let tier=if n.cls.starts_with("Officer"){"officer"}else if n.cls.starts_with("Commander"){"commander"}else if n.context=="Deadspace"{"deadspace"}else if p.is_some_and(|p|!p.elite.is_empty()&&npc_prefix(&n.t.name)==p.elite){"elite"}else{"base"};
+        type_rows.push([n.id.to_string(),n.t.group.to_string(),n.faction.to_string(),n.src.into(),n.context.into(),n.cls.into(),tier.into(),alias,n.needs.join(","),npc_role(&n.needs).into()].join("\t"));
+    }
+    if fac_rows.is_empty()||type_rows.is_empty(){return Err("Missing NPC faction or combat rows".into());}Ok((fac_rows,type_rows,md5))
+}
 pub(super) fn npc_station_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String)>),String>{
-    let stems=["npccorporations","spacecomponentsbytype","stationoperations","groups","types","typedogma"];
+    let stems=["npccorporations","spacecomponentsbytype","stationoperations","groups","types","typedogma","factions","graphicids"];
     let pins=pins_for(client,&stems)?;
     let resources=client.parent().ok_or("Missing NPC resource parent")?.join("ResFiles");unlinked(&resources)?;
     let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing NPC source")?);
@@ -1074,17 +1215,17 @@ pub(super) fn npc_station_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,St
     let mut mids=BTreeSet::new();
     walk("npccorporations",&raw,224,None,|d,_,r,_|{mids.insert(u32_at(d,r+188)?);Ok(())})?;
     let(names,loc_md5,_)=super::semantic_localization::selected_messages(client,&mids)?;
-    let mut corps=BTreeMap::new();
+    let mut corps=BTreeMap::new();let mut corp_factions=BTreeMap::new();
     walk("npccorporations",&raw,224,None,|d,id,r,a|{
         let p=u32_at(d,r+220)?;
         let name=names.get(&u32_at(d,r+188)?).map(|s|clean(s)).unwrap_or_default();
         let fields=[id.to_string(),signed_optional(d,r,p,0x100,160)?,signed_optional(d,r,p,0x40000,208)?,signed_optional(d,r,p,0x20000,204)?,
             signed_optional(d,r,p,0x200,164)?,signed_optional(d,r,p,0x40,156)?,f32_at(d,r+212)?.to_string(),finite(f64::from_bits(u64_at(d,r+96)?))?.to_string(),
             signed_optional(d,r,p,0x2000,176)?,clean(raw_text(d,r+112,&a)?),clean(raw_text(d,r+64,&a)?),opt_list(d,r,p,0x1000,88,&a)?,clean(raw_text(d,r+128,&a)?),name];
-        corps.insert(id,fields.join("\t"));Ok(())
+        corp_factions.insert(id,npc_optional(d,r,p,0x100,160)?);corps.insert(id,fields.join("\t"));Ok(())
     })?;
     drop(raw);
-    let mut components=BTreeMap::new();let mut spawns=BTreeMap::new();let mut counts=BTreeMap::new();let mut budget=0usize;let mut multipliers=BTreeMap::new();
+    let mut components=BTreeMap::new();let mut spawns=BTreeMap::new();let mut counts=BTreeMap::new();let mut budget=0usize;let mut multipliers=BTreeMap::new();let mut component_owners=BTreeMap::new();
     let total=walk("spacecomponentsbytype",&read("spacecomponentsbytype")?,1824,None,|d,id,r,a|{
         let mut rows=Vec::new();
         for name in component_names(d,r)?{
@@ -1097,7 +1238,7 @@ pub(super) fn npc_station_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,St
             if !m.is_empty(){multipliers.insert(id,m);}
         }
         if u32_at(d,r+1816)?&0x40!=0{
-            let base=r+696;let p=u32_at(d,base+140)?;let fields=npc_spawn_fields(d,base,true)?;
+            let base=r+696;let p=u32_at(d,base+140)?;let fields=npc_spawn_fields(d,base,true)?;if let Some(owner)=npc_optional(d,base,p,0x10,108)?{component_owners.insert(id,owner);}
             let mut rows=Vec::new();
             dungeon_row_push(&mut rows,format!("{id}\ttype\t\t{}\t{}\t{}",fields.join("\t"),f32_at(d,base+64)?,f32_at(d,base+72)?),&mut budget)?;
             for(scope,bit,off) in [("dungeon",0x40,32),("faction",0x80,48)]{
@@ -1113,6 +1254,8 @@ pub(super) fn npc_station_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,St
     })?;
     if total>100&&counts.iter().any(|(name,n)|*n==total&&*name!="destinyServerBallClass"){return Err("Unexpected universal NPC component: pinned presence layout mismatch".into());}
     let bounty=bounty_rows(client,&read,multipliers)?;
+    let(factions,npc_types,profile_md5)=npc_profile_rows(client,&read,&corp_factions,&component_owners,&components.keys().copied().collect())?;
+    if profile_md5!=loc_md5{return Err("Localization changed during NPC staging".into());}
     let mut ops=BTreeMap::new();let mut services=BTreeMap::new();
     walk("stationoperations",&read("stationoperations")?,88,None,|d,id,r,a|{
         let p=u32_at(d,r+80)?;
@@ -1124,6 +1267,8 @@ pub(super) fn npc_station_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,St
     let(stations,station_pins)=super::semantic_classic::station_economy_rows(client,&services)?;
     let mut sources=stems.iter().map(|s|((*s).to_owned(),pins[*s].md5.clone())).collect::<Vec<_>>();sources.push(("en-us".into(),loc_md5));sources.extend(station_pins);
     Ok((vec![
+        ("npc/factions.tsv","#faction_id\tcorporation_id\tmilitia_corporation_id\tsystem_id\tmember_races\towner_corp_id\tgroups\twrecks\tdamage_profile\tammo_groups\ttank\ttags\tbase_prefix\telite_prefix\tcommander_prefix\tdeadspace_stems\tofficers\tsof_faction\tname\tmissile_groups",factions),
+        ("npc/types.tsv","#type_id\tgroup_id\tfaction_id\tfaction_src\tcontext\tclass\ttier\talias_of\tneeds\trole",npc_types),
         ("npc/bounty.tsv","#type_id\tbounty\tmultipliers",bounty),
         ("stations/stations.tsv","#station_id\tsystem_id\tregion_id\towner_id\toperation_id\tservices\treproc_eff\treproc_take",stations),
         ("npc/corporations.tsv","#corp_id\tfaction_id\tstation_id\tsystem_id\tfriend_id\tenemy_id\ttax_rate\tmin_security\tmain_activity_id\tsize\textent\tlp_offer_tables\tticker\tname",corps.into_values().collect()),
@@ -1368,6 +1513,21 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
 }
 #[cfg(test)]
 mod tests{
+    #[test]fn npc_classification_legacy_rules(){
+        assert_eq!(npc_group("Ghost Sites Sansha's Nation Cruiser"),Some(("Ghost Sites","sanshas","Cruiser")));
+        assert_eq!(npc_group("Asteroid Blood Raiders Commander Frigate"),Some(("Asteroid","blood","Commander Frigate")));
+        assert!(npc_group("Mission Unknown Frigate").is_none());
+        let t=NpcType{effects:vec![10,6741,575],attrs:BTreeMap::from([(507,1.0)]),..NpcType::default()};
+        assert_eq!(npc_needs(&t),vec!["TURRET","MISSILE","WEB","REMOTE_REP"]);
+        assert_eq!(npc_role(&npc_needs(&t)),"LOGISTIC");
+        assert_eq!(npc_mode([3,2,3,2]),Some(2));
+        assert_eq!(npc_deadspace(["Corelum Chief A".to_owned(),"Corelum Chief B".to_owned()].into_iter()),"Corelum");
+        let a=NpcType{name:"Guristas A".into(),attrs:BTreeMap::from([(481,10.0)]),..NpcType::default()};
+        let b=NpcType{name:"Dire A".into(),attrs:BTreeMap::from([(481,20.0)]),..NpcType::default()};
+        let n=NpcMember{id:1,t:&a,faction:1,src:"group",context:"Asteroid",key:"guristas",cls:"Frigate",needs:vec![]};
+        let m=NpcMember{id:2,t:&b,faction:1,src:"group",context:"Asteroid",key:"guristas",cls:"Frigate",needs:vec![]};
+        assert_eq!(npc_prefixes(&[&n,&m],"guristas"),("Guristas".into(),"Dire".into()));
+    }
     #[test]fn bounty_multiplier_width_and_bounds(){
         let mut d=vec![0u8;256];p64(&mut d,0,40);p64(&mut d,8,1);p64(&mut d,32,1);
         p64(&mut d,40,64);p64(&mut d,56,1);p32(&mut d,64,7);p32(&mut d,68,0);

@@ -566,7 +566,7 @@ New-Button $setup 'nativeCoverage' 'Audit missing native content writers' { Try-
     $c=Selected-Client
     Queue-Run @((Job 'Compare native writers with verified runtime manifest' @('native-content-coverage',$root,$c) 'mutation'))
 } }
-New-Button $setup 'runtimeNpcStations' 'Generate NPC corporations, components & station operations' { Try-UI {
+New-Button $setup 'runtimeNpcStations' 'Generate NPC content & station operations' { Try-UI {
     $c=Selected-Client
     Queue-Run @((Job 'Native NPC and station operation tables' @('semantic-npc-stations',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
 } }
@@ -588,7 +588,7 @@ New-Button $setup 'runtimeExtensions' 'Generate wallet, deployables, moon & SKIN
 } }
 New-Button $setup 'runtimeBuiltins' 'Build and verify native core content stage' { Try-UI {
     $c=Selected-Client
-    if ([Windows.Forms.MessageBox]::Show('Generate all four built-in runtime sections, verify their receipts and consolidate fifty-three files including selected registered sections? Existing out/content will not be replaced. Remaining registered sections are not yet supported.','Native built-in content stage','YesNo','Information') -eq 'Yes') {
+    if ([Windows.Forms.MessageBox]::Show('Generate all four built-in runtime sections, verify their receipts and consolidate fifty-five files including selected registered sections? Existing out/content will not be replaced. Remaining registered sections are not yet supported.','Native built-in content stage','YesNo','Information') -eq 'Yes') {
         Queue-Run @((Job 'Assemble verified native built-in content stage' @('semantic-builtins',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
     }
 } }

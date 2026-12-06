@@ -252,3 +252,6 @@ The native cFSD reader now prevalidates every fixed record partition and follows
 
 ### L7.27 existing NPC and station completion
 The existing NPC/stations action now also stages `npc/bounty.tsv` (Dogma attribute 481 and owner multipliers) and `stations/stations.tsv` (read-only client mapObjects.db, classic system regions and station-operation services). The station source uses a bounded rowid SQLite reader, named column validation and local database MD5 receipt revalidation; it is not an independently known stock hash. Sidecars and unsupported layouts refuse. No Python is needed for those writers. The independent parity section checks all six files, including numeric bounty maps. The consolidated inventory is now 53 runtime writers. Real client verification for these two new outputs is pending.
+
+### L7.28 existing NPC profile writers
+The existing NPC/station action stages all six legacy NPC files plus both station files. Native rules port group grammar, faction fallback, capabilities, roles, aliases, prefix tiers, wrecks, damage, ammunition votes, tank, tags, SOF and owner mapping. Independent parity covers all eight. Consolidated inventory is 55 files; no active publication or new controls. Real client qualification remains required.
