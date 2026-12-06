@@ -1239,7 +1239,14 @@ $form.PerformLayout()
 Select-Page 0
 try {
     if ($smoke) {
-        if ($script:pages.Count -ne 6 -or $script:navButtons.Count -ne 6 -or $script:buttons.Count -ne 68) { throw 'Desktop control inventory mismatch' }
+        if ($script:pages.Count -ne 6 -or $script:navButtons.Count -ne 6 -or $script:buttons.Count -ne 70) {
+            throw "Desktop control inventory mismatch: pages=$($script:pages.Count), navigation=$($script:navButtons.Count), buttons=$($script:buttons.Count); expected 6/6/70"
+        }
+        $buttonNames = @($script:buttons | ForEach-Object { $_.Name })
+        if (@($buttonNames | Sort-Object -Unique).Count -ne $buttonNames.Count) { throw 'Duplicate desktop button name' }
+        foreach ($required in @('nativeCoverage','runtimeDungeonResources','runtimeBuiltins','runtimeCatalogue')) {
+            if ($buttonNames -notcontains $required) { throw "Missing desktop control: $required" }
+        }
         if ($loginButton.Enabled -or $closeClient.Enabled -or -not $passwordBox.UseSystemPasswordChar) { throw 'Desktop client controls unsafe at startup' }
         if ($botStart.Enabled -or $botStop.Enabled -or $dashboard.Enabled -or $modeBox.SelectedIndex -ne 0) { throw 'Unsafe initial admin state' }
         if (@($adminButtons + $botActionButtons + @($restartGroup) | Where-Object Enabled).Count -ne 0) { throw 'Admin actions enabled before ownership' }
