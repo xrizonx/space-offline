@@ -367,9 +367,14 @@ def desktop_portrait_transport_fixture(binary):
                 if response.status != 200 or response.read() != jpg:
                     raise ValueError("Fragmented portrait request failed")
                 response.close()
-            proc.stdin.close()
-            if proc.wait(timeout=15) != 0:
-                raise ValueError("Desktop portrait shutdown failed")
+            # Closing the owned control pipe while an HTTP header is incomplete
+            # must not report a transport failure or wait for the header deadline.
+            with socket.create_connection(("127.0.0.1", 8091), timeout=6) as partial:
+                partial.sendall(b"GET /Character/3020089_128.jpg HTTP/1.1\r\n")
+                time.sleep(0.15)
+                proc.stdin.close()
+                if proc.wait(timeout=15) != 0:
+                    raise ValueError("Desktop portrait shutdown failed")
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -383,6 +388,8 @@ def desktop_portrait_transport_fixture(binary):
                 detail = trace.read().decode("utf-8", errors="replace")
                 if detail:
                     print("Portrait transport diagnostic:", detail, file=sys.stderr)
+        if "Portrait transport failed:" in detail:
+            raise ValueError("Cooperative portrait shutdown reported a transport failure")
         with socket.socket() as probe:
             probe.settimeout(1)
             if probe.connect_ex(("127.0.0.1",8091)) == 0:
