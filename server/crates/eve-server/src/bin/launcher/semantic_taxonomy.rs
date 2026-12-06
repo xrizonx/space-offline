@@ -24,7 +24,7 @@ impl Kind{
     fn layout(self)->(usize,usize,usize){match self{Self::Group=>(32,8,12),Self::Category=>(40,16,20),Self::Type=>(152,128,132)}}
 }
 #[derive(Debug,PartialEq)]
-struct TypeFields{published:Option<bool>,volume:Option<f64>,capacity:Option<f64>,mass:Option<f64>,radius:Option<f64>,portion:Option<i64>}
+struct TypeFields{published:Option<bool>,volume:Option<f64>,capacity:Option<f64>,mass:Option<f64>,radius:Option<f64>,portion:Option<i64>,base_price:Option<f64>,meta:Option<u32>}
 #[derive(Debug,PartialEq)]
 struct Row{id:u32,parent:Option<u32>,name_id:u32,details:Option<TypeFields>}
 fn optional_float(data:&[u8],row:usize,off:usize,pres:u32,bit:u32)->Result<Option<f64>,String>{
@@ -43,7 +43,7 @@ fn type_fields(data:&[u8],row:usize)->Result<TypeFields,String>{
     let portion=if pres&0x4000!=0{
         Some(i64::from_le_bytes(data.get(row+40..row+48).ok_or("Truncated type portion")?.try_into().unwrap()))
     }else{None};
-    Ok(TypeFields{published,volume:optional_float(data,row,56,pres,0x800000)?,capacity:optional_float(data,row,16,pres,0x2)?,mass:optional_float(data,row,32,pres,0x800)?,radius:optional_float(data,row,48,pres,0x80000)?,portion})
+    Ok(TypeFields{published,volume:optional_float(data,row,56,pres,0x800000)?,capacity:optional_float(data,row,16,pres,0x2)?,mass:optional_float(data,row,32,pres,0x800)?,radius:optional_float(data,row,48,pres,0x80000)?,portion,base_price:optional_float(data,row,8,pres,1)?,meta:if pres&0x2000!=0{Some(u32_at(data,row+104)?)}else{None}})
 }
 fn parse(raw:&[u8],kind:Kind)->Result<Vec<Row>,String>{
     if raw.len() as u64>CAP||raw.len()<56{return Err("cFSD size outside bound".into());}
@@ -311,6 +311,62 @@ pub(super) fn run_types(root:&Path,client:&Path,id:&str)->Result<(),String>{
     receipt.sync_all().map_err(|e|e.to_string())?;drop(receipt);fresh(&final_dir)?;fs::rename(&stage,&final_dir).map_err(|e|e.to_string())?;
     println!("Native runtime-format type data: {count} records in out/{name}; parity required before runtime publication.");Ok(())
 }
+const PI_PINS:[u32;7]=[1026,1027,1028,1029,1030,1036,1063];
+const PI_ATTRS:[u32;27]=[11,15,48,49,709,1631,1632,1633,1634,1635,1636,1638,1639,1640,1641,1642,1643,1644,1645,1683,1684,1685,1687,1689,1690,1691,1780];
+pub(super) fn run_planets(root:&Path,client:&Path,id:&str)->Result<(),String>{
+    if id.len()!=32||!id.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err("Invalid PI stage ID".into());}
+    super::client_verify::verify_manifest(root,client)?;super::client_maintenance::closed_ports()?;
+    let mut parsed=read_resources(client)?;
+    let (group_md5,groups)=parsed.remove(GROUPS).ok_or("Groups resource missing")?;
+    let (type_md5,types)=parsed.remove(TYPES).ok_or("Types resource missing")?;
+    let categories=groups.iter().filter_map(|r|r.parent.map(|c|(r.id,c))).collect::<BTreeMap<_,_>>();
+    let all_types=types.iter().map(|r|r.id).collect::<BTreeSet<_>>();
+    let mut pins=Vec::new();let mut items=Vec::new();let mut wanted=BTreeSet::from([4318]);
+    for row in &types{
+        let group=row.parent.ok_or("Missing PI type group")?;
+        let cat=*categories.get(&group).ok_or("Unknown PI group")?;
+        if PI_PINS.contains(&group){pins.push(row);wanted.insert(row.id);}
+        if group==1027||[42,43].contains(&cat){items.push((row,cat));wanted.insert(row.id);}
+    }
+    if pins.is_empty()||items.is_empty(){return Err("PI type selection empty".into());}
+    let mids=items.iter().map(|(r,_)|r.name_id).collect::<BTreeSet<_>>();
+    let(names,loc_md5,_)=super::semantic_localization::selected_messages(client,&mids)?;
+    let attrs=super::semantic_dogma::selected_attrs(client,&wanted,&PI_ATTRS)?;
+    let (schematics,distribution,extra)=super::semantic_dogma::pi_rows(client,&all_types)?;
+    unlinked(root)?;let out=root.join("out");
+    match fs::create_dir(&out){Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{},Err(e)=>return Err(e.to_string())}
+    unlinked(&out)?;
+    let label=format!("semantic-planets-{id}");let stage=out.join(format!("{label}.pending"));let final_dir=out.join(&label);
+    fresh(&stage)?;fresh(&final_dir)?;fs::create_dir(&stage).map_err(|e|e.to_string())?;
+    let dir=stage.join("planets");fs::create_dir(&dir).map_err(|e|e.to_string())?;
+    let mut w=std::io::BufWriter::new(OpenOptions::new().write(true).create_new(true).open(dir.join("pi-statics.tsv")).map_err(|e|e.to_string())?);
+    writeln!(w,"# eve-offline PI statics, native Rust preview from the player's own\n# client install. CCP's data: never commit this file.").map_err(|e|e.to_string())?;
+    let mut n=0usize;
+    let mut line=|s:&str|->Result<(),String>{if s.len()>1024*1024||n>=100_000{return Err("PI output limit".into());}writeln!(w,"{s}").map_err(|e|e.to_string())?;n+=1;Ok(())};
+    for r in pins{
+        let d=r.details.as_ref().ok_or("Missing PI pin fields")?;
+        let values=PI_ATTRS.iter().filter(|&&a|a!=1780).map(|&a|format!("{a}={}",attrs.value(r.id,a,0.0))).collect::<Vec<_>>().join(";");
+        line(&format!("pintype\t{}\t{}\t{}\t{}\t{}\t{values}",r.id,r.parent.ok_or("Missing PI group")?,d.capacity.unwrap_or(0.0),d.base_price.unwrap_or(0.0),d.meta.unwrap_or(0)))?;
+    }
+    for s in schematics.iter().chain(&distribution){line(s)?;}
+    for (r,cat) in &items{
+        let d=r.details.as_ref().ok_or("Missing PI item fields")?;
+        line(&format!("itemtype\t{}\t{}\t{cat}\t{}\t{}\t{}",r.id,r.parent.ok_or("Missing PI group")?,d.volume.unwrap_or(0.0),d.capacity.unwrap_or(0.0),skill_name(r.id,r.name_id,&names)))?;
+    }
+    for(r,_) in items{line(&format!("taxmult\t{}\t{}",r.id,attrs.value(r.id,1640,1.0)))?;}
+    if let Some(r)=types.iter().find(|r|r.id==4318){
+        let d=r.details.as_ref().ok_or("Missing customs office fields")?;
+        line(&format!("customsoffice\t4318\t{}\t{}\t{}",d.capacity.unwrap_or(0.0),d.radius.unwrap_or(0.0),attrs.value(4318,1780,0.0)))?;
+    }
+    w.flush().and_then(|_|w.get_ref().sync_all()).map_err(|e|e.to_string())?;drop(w);
+    let mut receipt=OpenOptions::new().write(true).create_new(true).open(stage.join("COMPLETE")).map_err(|e|e.to_string())?;
+    writeln!(receipt,"runtime-planets-preview-1\nbuild\t3720952\nfile\tplanets/pi-statics.tsv\t{n}\t{}",super::bundle_verify::digest(&stage,"planets/pi-statics.tsv")?).map_err(|e|e.to_string())?;
+    for(stem,md5) in attrs.pins.iter().chain(&extra).chain([("groups".to_owned(),group_md5),("types".to_owned(),type_md5),("en-us".to_owned(),loc_md5)].iter()){
+        writeln!(receipt,"input\t{stem}\t{md5}").map_err(|e|e.to_string())?;
+    }
+    receipt.sync_all().map_err(|e|e.to_string())?;drop(receipt);fresh(&final_dir)?;fs::rename(&stage,&final_dir).map_err(|e|e.to_string())?;
+    println!("Native PI runtime section: {n} rows in out/{label}. Parity required before publication.");Ok(())
+}
 fn write_names(stage:&Path,categories:&[Row],groups:&[Row],types:&[Row],names:&BTreeMap<u32,String>)->Result<(usize,usize),String>{
     let path=stage.join("names.tsv");fresh(&path)?;
     let mut out=std::io::BufWriter::new(OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|e.to_string())?);
@@ -360,12 +416,12 @@ mod tests{
         raw
     }
     #[test]fn type_runtime_format(){
-        let row=Row{id:990001,parent:Some(9999),name_id:1,details:Some(TypeFields{published:Some(true),volume:Some(0.5),capacity:None,mass:None,radius:Some(4.0),portion:None})};
+        let row=Row{id:990001,parent:Some(9999),name_id:1,details:Some(TypeFields{published:Some(true),volume:Some(0.5),capacity:None,mass:None,radius:Some(4.0),portion:None,base_price:None,meta:None})};
         let dogma=super::super::semantic_dogma::TypeDogmaRow{attributes:BTreeMap::from([(1,2.5)]),effects:vec![3,4],default:4};
         assert_eq!(type_line(&row,6,Some(&dogma),"Synthetic\tShip").unwrap(),"type\t990001\t9999\t6\t1\t1\t0.5\t0\t0\t4\t4\t3,4\t1=2.5\tSynthetic Ship");
     }
     #[test]fn skill_runtime_format(){
-        let row=Row{id:990001,parent:Some(9999),name_id:1,details:Some(TypeFields{published:Some(true),volume:Some(0.5),capacity:None,mass:None,radius:None,portion:None})};
+        let row=Row{id:990001,parent:Some(9999),name_id:1,details:Some(TypeFields{published:Some(true),volume:Some(0.5),capacity:None,mass:None,radius:None,portion:None,base_price:None,meta:None})};
         let req=BTreeMap::from([(990002,3)]);
         assert_eq!(skill_line(&row,[2.0,180.0,181.0],&req,"Synthetic Skill").unwrap(),"skill\t990001\t9999\t2\t180\t181\t0.5\t990002=3\tSynthetic Skill");
         assert_eq!(skill_name(990001,1,&BTreeMap::from([(1,"One\tTwo\nThree".into())])),"One Two Three");

@@ -418,6 +418,12 @@ fn run() -> Result<(), String> {
         if cmd == "semantic-skills" {
             return semantic_taxonomy::run_skills(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
         }
+        if cmd == "semantic-belts" {
+            return semantic_classic::run_belts(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
+        }
+        if cmd == "semantic-planets" {
+            return semantic_taxonomy::run_planets(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
+        }
         if cmd == "semantic-universe" {
             return semantic_classic::run_universe(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
         }

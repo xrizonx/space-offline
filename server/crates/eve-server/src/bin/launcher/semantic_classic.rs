@@ -340,7 +340,7 @@ impl<'a> View<'a>{
             if let Shape::Vector(n,double,aliases)=&s.shape{
                 if *n!=3{return Err(bad());}let width=if *double{8}else{4};let mut out=[0.0;3];
                 for (i,key) in ["x","y","z"].iter().enumerate(){
-                    let j=if aliases.is_empty(){i}else{aliases.iter().find(|(k,_)|k==key).ok_or_else(bad)?.1};
+                    let j=if aliases.is_empty(){i}else{aliases.iter().find(|(k,_)|k.as_str()==*key).ok_or_else(bad)?.1};
                     out[i]=float(span(d,j*width,width)?,*double)?;
                 }return Ok(out)
             }
@@ -571,6 +571,47 @@ pub(super) fn run_universe(root:&Path,client:&Path,id:&str)->R<()>{
     for (file,count) in files{let rel=format!("universe/{file}");writeln!(receipt,"file\t{rel}\t{count}\t{}",digest(&stage,&rel)?).map_err(|e|e.to_string())?;println!("{rel}: {count} rows");}
     receipt.sync_all().map_err(|e|e.to_string())?;drop(receipt);fresh(&final_dir)?;fs::rename(&stage,&final_dir).map_err(|e|e.to_string())?;
     println!("Six runtime-format universe files staged in out/{label}. Dock locators and full bundle publication remain separate.");Ok(())
+}
+pub(super) fn run_belts(root:&Path,client:&Path,id:&str)->R<()>{
+    if id.len()!=32||!id.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err("Invalid belts stage ID".into());}
+    super::client_verify::verify_manifest(root,client)?;super::client_maintenance::closed_ports()?;
+    let counts=Source::open(client,"asteroidcountbytypeidbeltid",false)?;
+    let content=Source::open(client,"solarsystemcontent",false)?;
+    let by_belt=counts.view().entries()?.into_iter().enumerate().map(|(i,(key,v))|(key,(i,v))).collect::<BTreeMap<_,_>>();
+    let mut rows=Vec::new();let mut types=BTreeSet::new();
+    for(sid,system) in content.view().entries()?{
+        for(_,planet) in system.children("planets")?{
+            for(bid,_) in planet.children("asteroidBelts")?{
+                if let Some((ordinal,counts))=by_belt.get(&bid){
+                    for(tid,count) in counts.entries()?{
+                        let count=count.scalar()?.parse::<u32>().map_err(|_|bad())?;
+                        if rows.len()>=2_000_000{return Err("Asteroid belt row budget exceeded".into());}
+                        rows.push((sid,bid,*ordinal,tid,count));types.insert(tid);
+                    }
+                }
+            }
+        }
+    }
+    rows.sort_unstable_by_key(|r|(r.0,r.1,r.3));
+    let attrs=super::semantic_dogma::selected_attrs(client,&types,&[1980,1981,2727])?;
+    if [1980,1981,2727].iter().any(|id|!attrs.defaults.contains_key(id)){return Err("Missing ore radius attribute default".into());}
+    unlinked(root)?;let out=root.join("out");
+    match fs::create_dir(&out){Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{},Err(e)=>return Err(e.to_string())}
+    unlinked(&out)?;
+    let label=format!("semantic-belts-{id}");let stage=out.join(format!("{label}.pending"));let final_dir=out.join(&label);
+    fresh(&stage)?;fresh(&final_dir)?;fs::create_dir(&stage).map_err(|e|e.to_string())?;
+    let dir=stage.join("belts");fs::create_dir(&dir).map_err(|e|e.to_string())?;
+    let mut w=Tsv::new(&dir,"rocks.tsv","#belt_id\tordinal\ttype_id\tcount\tsystem\tgrowth\tunit_size\tmax_radius")?;
+    for(sid,bid,ordinal,tid,count) in rows{
+        w.line(&format!("{bid}\t{ordinal}\t{tid}\t{count}\t{sid}\t{}\t{}\t{}",attrs.value(tid,1980,0.0),attrs.value(tid,1981,0.0),attrs.value(tid,2727,0.0)),true)?;
+    }
+    let n=w.finish()?;
+    let mut receipt=OpenOptions::new().write(true).create_new(true).open(stage.join("COMPLETE")).map_err(|e|e.to_string())?;
+    writeln!(receipt,"runtime-belts-preview-1\nbuild\t3720952\nfile\tbelts/rocks.tsv\t{n}\t{}",digest(&stage,"belts/rocks.tsv")?).map_err(|e|e.to_string())?;
+    for src in [&counts,&content]{for(res,md5) in &src.pins{writeln!(receipt,"input\t{res}\t{md5}").map_err(|e|e.to_string())?;}}
+    for(stem,md5) in attrs.pins{writeln!(receipt,"input\tres:/staticdata/{stem}.fsdbinary\t{md5}").map_err(|e|e.to_string())?;}
+    receipt.sync_all().map_err(|e|e.to_string())?;drop(receipt);fresh(&final_dir)?;fs::rename(&stage,&final_dir).map_err(|e|e.to_string())?;
+    println!("Native asteroid belt runtime section: {n} rows in out/{label}. Parity required before publication.");Ok(())
 }
 #[cfg(test)]
 mod tests{

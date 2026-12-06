@@ -144,7 +144,8 @@ fn field(d:&[u8],row:usize,pres:u32,f:&Field,a:&Range<usize>)->Result<String,Str
     }
 }
 struct Pin{rel:String,md5:String,size:u64}
-fn pins(client:&Path)->Result<BTreeMap<String,Pin>,String>{
+fn pins(client:&Path)->Result<BTreeMap<String,Pin>,String>{pins_for(client,&STEMS)}
+fn pins_for(client:&Path,stems:&[&str])->Result<BTreeMap<String,Pin>,String>{
     let mut reader=BufReader::with_capacity(65536,File::open(rel_path(client,"resfileindex.txt")?).map_err(|e|e.to_string())?);
     let mut found=BTreeMap::new();let mut line=String::new();let mut count=0;
     loop{
@@ -154,13 +155,13 @@ fn pins(client:&Path)->Result<BTreeMap<String,Pin>,String>{
         if n>65536||count>5_000_000{return Err("Resource index exceeds limit".into());}
         let cols:Vec<_>=line.trim().split(',').collect();
         let Some(stem)=cols.first().and_then(|s|s.strip_prefix("res:/staticdata/")).and_then(|s|s.strip_suffix(".fsdbinary"))else{continue;};
-        if !STEMS.contains(&stem){continue;}
+        if !stems.contains(&stem){continue;}
         if cols.len()!=5||cols[2].len()!=32||!cols[2].bytes().all(|b|b.is_ascii_hexdigit()){return Err("Invalid dogma resource pin".into());}
         let size=cols[3].parse::<u64>().map_err(|_|"Invalid dogma resource size")?;
         if size==0||size>CAP{return Err("Dogma resource exceeds limit".into());}
         if found.insert(stem.to_owned(),Pin{rel:cols[1].into(),md5:cols[2].to_ascii_lowercase(),size}).is_some(){return Err("Duplicate dogma resource".into());}
     }
-    if found.len()!=STEMS.len(){return Err("Required dogma resource absent".into());}
+    if found.len()!=stems.len(){return Err("Required dogma resource absent".into());}
     Ok(found)
 }
 fn load(resources:&Path,pin:&Pin)->Result<Vec<u8>,String>{
@@ -401,6 +402,81 @@ pub(super) fn type_inputs(client:&Path,wanted:&BTreeSet<u32>)->Result<TypeDogma,
     let sources=["dogmaattributes","typedogma","dogmaeffects"].iter().map(|s|Ok(((*s).to_owned(),pins.get(*s).ok_or("Missing type source")?.md5.clone()))).collect::<Result<Vec<_>,String>>()?;
     Ok(TypeDogma{rows,attribute_lines:attributes.into_values().collect(),meta_lines:metas.into_values().collect(),
         effect_lines:definitions.into_values().flatten().collect(),pins:sources})
+}
+pub(super) struct SelectedAttrs{
+    pub(super) defaults:BTreeMap<u32,f64>,
+    pub(super) rows:BTreeMap<u32,BTreeMap<u32,f64>>,
+    pub(super) pins:Vec<(String,String)>,
+}
+impl SelectedAttrs{
+    pub(super) fn value(&self,id:u32,attr:u32,fallback:f64)->f64{
+        self.rows.get(&id).and_then(|v|v.get(&attr)).or_else(||self.defaults.get(&attr)).copied().unwrap_or(fallback)
+    }
+}
+pub(super) fn selected_attrs(client:&Path,wanted:&BTreeSet<u32>,attrs:&[u32])->Result<SelectedAttrs,String>{
+    let sources=["dogmaattributes","typedogma"];
+    let pins=pins_for(client,&sources)?;
+    let resources=client.parent().ok_or("Missing client resource parent")?.join("ResFiles");unlinked(&resources)?;
+    let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing attribute resource pin")?);
+    let mut defaults=BTreeMap::new();
+    walk(&read("dogmaattributes")?,ATTRS.stride,ATTRS.repeat,|d,id,row,_|{
+        if attrs.contains(&id){defaults.insert(id,finite(f64::from(f32::from_bits(u32_at(d,row+40)?)))?);}Ok(())
+    })?;
+    let mut rows=BTreeMap::new();let mut total=0usize;
+    walk(&read("typedogma")?,24,None,|d,id,row,a|{
+        if !wanted.contains(&id){return Ok(());}
+        let (p,n)=array(d,row+8,16,&a,MAX_ARRAY)?;
+        let mut found=BTreeMap::new();
+        for i in 0..n{
+            let at=p+i*16;let key=u32_at(d,at+8)?;
+            if attrs.contains(&key){
+                if found.insert(key,finite(f64::from_bits(u64_at(d,at)?))?).is_some(){return Err("Duplicate selected attribute".into());}
+                total=total.checked_add(1).ok_or("Selected attribute overflow")?;
+                if total>2_000_000{return Err("Selected attribute budget exceeded".into());}
+            }
+        }
+        rows.insert(id,found);Ok(())
+    })?;
+    Ok(SelectedAttrs{defaults,rows,pins:sources.iter().map(|s|((*s).to_owned(),pins[*s].md5.clone())).collect()})
+}
+// Decode nested cFSD dictionary entries, validating each bucket, count,
+// key and payload span. Used by planetary production and distribution.
+fn nested<T>(d:&[u8],slot:usize,expected:usize,stride:usize,a:&Range<usize>,mut decode:impl FnMut(usize)->Result<T,String>)->Result<BTreeMap<u32,T>,String>{
+    if expected>MAX_ARRAY{return Err("Nested dictionary count exceeds limit".into());}
+    let (p,n)=array(d,slot,8,a,MAX_ARRAY)?;let mut out=BTreeMap::new();
+    for b in 0..n{
+        let (start,count)=array(d,p+b*8,stride,a,MAX_ARRAY)?;
+        if count>expected.saturating_sub(out.len()){return Err("Nested dictionary count mismatch".into());}
+        let mut previous=None;
+        for i in 0..count{
+            let pos=start+i*stride;let id=u32_at(d,pos)?;
+            if id as usize%n!=b||previous.is_some_and(|p|p>=id)||out.insert(id,decode(pos)?).is_some(){return Err("Nested dictionary key invariant".into());}
+            previous=Some(id);
+        }
+    }
+    if out.len()!=expected{return Err("Nested dictionary total mismatch".into());}Ok(out)
+}
+pub(super) fn pi_rows(client:&Path,all_types:&BTreeSet<u32>)->Result<(Vec<String>,Vec<String>,Vec<(String,String)>),String>{
+    let sources=["schematics","globaltypes"];
+    let pins=pins_for(client,&sources)?;
+    let resources=client.parent().ok_or("Missing client resource parent")?.join("ResFiles");unlinked(&resources)?;
+    let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing PI resource pin")?);
+    let mut schematics=BTreeMap::new();let mut resources_rows=BTreeMap::new();
+    walk(&read("schematics")?,40,None,|d,id,row,a|{
+        let(p,n)=array(d,row+8,4,&a,MAX_ARRAY)?;
+        let mut pins=Vec::new();for i in 0..n{let t=u32_at(d,p+i*4)?;reference(all_types,t)?;pins.push(t.to_string());}
+        let types=nested(d,row+16,index(d,row+24)?,12,&a,|pos|Ok((u32_at(d,pos+4)?,bool_at(d,pos+8)?)))?;
+        let mut ins=Vec::new();let mut outs=Vec::new();
+        for (t,(q,input)) in types{reference(all_types,t)?;if input{ins.push(format!("{t}={q}"));}else{outs.push(format!("{t}={q}"));}}
+        schematics.insert(id,format!("schematic\t{id}\t{}\t{}\t{}\t{}",u32_at(d,row+32)?,pins.join(","),ins.join(";"),outs.join(";")));Ok(())
+    })?;
+    walk(&read("globaltypes")?,24,None,|d,id,row,a|{
+        reference(all_types,id)?;
+        let types=nested(d,row+8,index(d,row+16)?,16,&a,|pos|finite(f64::from_bits(u64_at(d,pos+8)?)))?;
+        let mut dist=Vec::new();for(t,v) in types{reference(all_types,t)?;dist.push(format!("{t}={v}"));}
+        resources_rows.insert(id,format!("resource\t{id}\t{}",dist.join(";")));Ok(())
+    })?;
+    Ok((schematics.into_values().collect(),resources_rows.into_values().collect(),sources.iter().map(|s|((*s).to_owned(),pins[*s].md5.clone())).collect()))
 }
 const SKILL_STATS:[u32;3]=[275,180,181];
 pub(super) struct SkillInputs{

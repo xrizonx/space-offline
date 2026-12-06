@@ -220,3 +220,5 @@ Classic FSD preview also reads the optimized YAML sidecars of regions, constella
 ### L7.19 universe runtime preview
 
 **Generate runtime-format universe data** projects six runtime files from pinned classic resources, English names and type radii. It writes to `out/semantic-universe-<id>` only, including structured celestial system comments and resolved gate destinations, and records source/schema pins and output hashes. Independent parity: `qualify_native.py --section universe`. The dock-locators file still requires its separate cFSD graphic reader. No active content is replaced; parity on the real pinned installation remains mandatory.
+
+**Generate runtime-format asteroid belts** and **Generate runtime-format planetary industry** generate `belts/rocks.tsv` and `planets/pi-statics.tsv` in separate stages with source pins and output hashes. The PI reader decodes the nested cFSD dictionaries rather than guessing recipes. Compare on your stopped pinned client with `qualify_native.py --section belts` and `--section planets`. No existing runtime bundle is changed.
