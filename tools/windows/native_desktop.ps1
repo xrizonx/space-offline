@@ -554,6 +554,12 @@ New-Button $setup 'conversionCheck' 'Check native launcher migration readiness' 
     $c=Selected-Client
     Queue-Run @((Job 'Verify prepared installation and full existing runtime bundle' @('native-conversion-check',$root,$c) 'mutation'))
 } }
+New-Button $setup 'runtimeBuiltins' 'Build and verify native core content stage' { Try-UI {
+    $c=Selected-Client
+    if ([Windows.Forms.MessageBox]::Show('Generate all four built-in runtime sections, verify their receipts and consolidate eleven files? Existing out/content will not be replaced. Additional registered sections are not yet supported.','Native built-in content stage','YesNo','Information') -eq 'Yes') {
+        Queue-Run @((Job 'Assemble verified native built-in content stage' @('semantic-builtins',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
+    }
+} }
 New-Button $setup 'runtimeBelts' 'Generate runtime-format asteroid belts' { Try-UI {
     $c=Selected-Client
     Queue-Run @((Job 'Native asteroid belt runtime section' @('semantic-belts',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
@@ -1209,7 +1215,7 @@ $form.PerformLayout()
 Select-Page 0
 try {
     if ($smoke) {
-        if ($script:pages.Count -ne 6 -or $script:navButtons.Count -ne 6 -or $script:buttons.Count -ne 63) { throw 'Desktop control inventory mismatch' }
+        if ($script:pages.Count -ne 6 -or $script:navButtons.Count -ne 6 -or $script:buttons.Count -ne 64) { throw 'Desktop control inventory mismatch' }
         if ($loginButton.Enabled -or $closeClient.Enabled -or -not $passwordBox.UseSystemPasswordChar) { throw 'Desktop client controls unsafe at startup' }
         if ($botStart.Enabled -or $botStop.Enabled -or $dashboard.Enabled -or $modeBox.SelectedIndex -ne 0) { throw 'Unsafe initial admin state' }
         if (@($adminButtons + $botActionButtons + @($restartGroup) | Where-Object Enabled).Count -ne 0) { throw 'Admin actions enabled before ownership' }

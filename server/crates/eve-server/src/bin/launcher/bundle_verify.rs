@@ -54,7 +54,7 @@ fn extractor(root: &Path) -> Result<String,String> {
     for rel in paths { h.reader(open(root,&rel)?).map_err(|e|e.to_string())?; }
     Ok(h.finish())
 }
-fn file_rows(root: &Path, rel: &str) -> Result<(u64,String),String> {
+pub(super) fn file_rows(root: &Path, rel: &str) -> Result<(u64,String),String> {
     let mut reader=BufReader::with_capacity(65536,open(root,rel)?);
     let mut buf=Vec::new();
     let mut hash=Sha256::new();
