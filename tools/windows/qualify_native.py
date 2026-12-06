@@ -157,6 +157,29 @@ def main():
                 native(binary,"semantic-dogma",client,id)
                 stage=ROOT/"out"/f"semantic-dogma-{id}"
                 d=dogma.Dogma(local)
+                # Compare every emitted definition and modifier table, not only
+                # per-type values. Preserve exact field ordering from schemas.
+                def field_value(v):
+                    if v is None:
+                        return ""
+                    if isinstance(v,bool):
+                        return str(int(v))
+                    return escape(v) if isinstance(v,str) else str(v)
+                for stem,filename in (("dogmaattributecategories","attribute_categories.tsv"),
+                                      ("dogmaunits","units.tsv"),
+                                      ("dogmaattributes","attributes.tsv"),
+                                      ("dogmaeffects","effects.tsv")):
+                    names=[name for name,off,kind,bit in dogma.SCHEMAS[stem]["fields"] if kind!="list"]
+                    floats={i+1 for i,(name,off,kind,bit) in enumerate(
+                        field for field in dogma.SCHEMAS[stem]["fields"] if field[2]!="list") if kind in ("f32","f64")}
+                    def equal(a,b):
+                        return len(a)==len(b) and all(float(x)==float(y) if i in floats and x and y else x==y for i,(x,y) in enumerate(zip(a,b)))
+                    expected=((str(key),*(field_value(row[name]) for name in names)) for key,row in d.table(stem).rows())
+                    compare(rows(stage/filename,"#key"+"\t"+"\t".join(names)),expected,stem,equal)
+                mod_fields=[name for name,off,kind,bit in dogma.SCHEMAS["dogmaeffects"]["element"]["modifierInfo"]["fields"]]
+                expected=((str(key),str(i),*(field_value(m[name]) for name in mod_fields))
+                    for key,row in d.table("dogmaeffects").rows() for i,m in enumerate(row.get("modifierInfo") or []))
+                compare(rows(stage/"modifiers.tsv","#effect_id\tordinal\tdomain\tfunc\treferenced_effect_id\tgroup_id\tmodified_attribute_id\tmodifying_attribute_id\toperation\tskill_type_id"),expected,"Dogma modifiers")
                 compare(rows(stage/"type_attributes.tsv","#type_id\tattribute_id\tvalue"),typedogma_rows(d,"attrs"),"Type attributes",numbers)
                 compare(rows(stage/"type_effects.tsv","#type_id\teffect_id\tis_default\tordinal"),typedogma_rows(d,"effects"),"Type effects")
                 compare(rows(stage/"required_skills.tsv","#type_id\tskill_type_id\tlevel"),skill_rows(d),"Required skills")

@@ -16,54 +16,78 @@ fn u64_at(d:&[u8],o:usize)->Result<u64,String>{Ok(u64::from_le_bytes(slice(d,o,8
 fn index(d:&[u8],o:usize)->Result<usize,String>{usize::try_from(u64_at(d,o)?).map_err(|_|"Dogma offset outside platform bounds".into())}
 fn finite(v:f64)->Result<f64,String>{if v.is_finite(){Ok(v)}else{Err("Non-finite dogma value".into())}}
 fn bool_at(d:&[u8],o:usize)->Result<bool,String>{match slice(d,o,1)?[0]{0=>Ok(false),1=>Ok(true),_=>Err("Invalid dogma boolean".into())}}
-fn walk(raw:&[u8],stride:usize,repeat:Option<usize>,mut visit:impl FnMut(&[u8],u32,usize,Range<usize>)->Result<(),String>)->Result<usize,String>{
-    if raw.len()<56||raw.len() as u64>CAP||stride<4{return Err("Invalid dogma container size".into());}
-    let d=&raw[32..];
-    if index(raw,24)?!=d.len(){return Err("Dogma payload size mismatch".into());}
-    let header=index(d,0)?;let rows=index(d,8)?;let buckets=index(d,16)?;
-    if !(24..=4096).contains(&header)||rows==0||rows>MAX_ROWS||buckets==0||buckets>(1<<22){return Err("Unsupported dogma header/count".into());}
-    let first=header.checked_add(buckets.checked_mul(8).ok_or("Dogma bucket table overflow")?).and_then(|n|n.checked_add(8)).ok_or("Dogma bucket table overflow")?;
-    if first>d.len()||index(d,header)?!=first{return Err("Invalid dogma first bucket".into());}
-    let mut total=0usize;
-    for b in 0..buckets{
-        let start=index(d,header+b*8)?;
-        let end=if b+1==buckets{d.len()}else{index(d,header+(b+1)*8)?.checked_sub(8).ok_or("Invalid next bucket")?};
-        if start<first||start>end||end>d.len(){return Err("Invalid dogma bucket order".into());}
-        let n=index(d,start-8)?;
-        if n>rows-total{return Err("Dogma bucket count exceeds total".into());}
-        let fixed=start.checked_add(n.checked_mul(stride).ok_or("Dogma fixed record overflow")?).ok_or("Dogma fixed record overflow")?;
-        if fixed>end{return Err("Dogma records exceed bucket".into());}
-        let mut previous=None;
-        for i in 0..n{
-            let row=start+i*stride;let id=u32_at(d,row)?;
-            if id as usize%buckets!=b||previous.is_some_and(|p|p>=id){return Err("Dogma key invariant mismatch".into());}
-            if let Some(off)=repeat{if u32_at(d,row+off)?!=id{return Err("Dogma repeated ID mismatch".into());}}
-            previous=Some(id);
-            visit(d,id,row,fixed..end)?;
-        }
-        total+=n;
+// Pointer addresses are resource-payload relative. The source reader does
+// not require ownership by the referencing row's bucket. Validate the
+// complete fixed/variable partition before following any pointer, then
+// permit sharing across verified arenas without opening fixed records.
+struct Arena<'a>{ranges:&'a[Range<usize>]}
+impl Arena<'_>{
+    fn containing(&self,p:usize)->Option<&Range<usize>>{
+        let count_at=p.checked_sub(8)?;
+        let i=self.ranges.partition_point(|r|r.start<=count_at).checked_sub(1)?;
+        let r=&self.ranges[i];
+        (count_at>=r.start&&p<=r.end).then_some(r)
     }
-    if total!=rows{return Err("Dogma row count mismatch".into());}
-    Ok(total)
 }
-// Payload pointers are into the containing bucket's variable arena;
-// zero represents an absent/empty array, never an arbitrary memory address.
-fn array(d:&[u8],slot:usize,stride:usize,arena:&Range<usize>,cap:usize)->Result<(usize,usize),String>{
+fn walk(stem:&str,raw:&[u8],stride:usize,repeat:Option<usize>,mut visit:impl FnMut(&[u8],u32,usize,Arena<'_>)->Result<(),String>)->Result<usize,String>{
+    let result=(||->Result<usize,String>{
+        if raw.len()<56||raw.len() as u64>CAP||stride<4{return Err("Invalid dogma container size".into());}
+        if repeat.is_some_and(|off|off.checked_add(4).is_none_or(|end|end>stride)){return Err("Repeated ID outside record stride".into());}
+        let d=&raw[32..];
+        if index(raw,24)?!=d.len(){return Err("Dogma payload size mismatch".into());}
+        let header=index(d,0)?;let rows=index(d,8)?;let buckets=index(d,16)?;
+        if !(24..=4096).contains(&header)||rows==0||rows>MAX_ROWS||buckets==0||buckets>(1<<22){return Err("Unsupported dogma header/count".into());}
+        let first=header.checked_add(buckets.checked_mul(8).ok_or("Dogma bucket table overflow")?).and_then(|n|n.checked_add(8)).ok_or("Dogma bucket table overflow")?;
+        if first>d.len()||index(d,header)?!=first{return Err("Invalid dogma first bucket".into());}
+        let mut total=0usize;let mut ranges=Vec::new();
+        // First pass: validate all bucket counts, record strides and keys.
+        for b in 0..buckets{
+            let start=index(d,header+b*8)?;
+            let end=if b+1==buckets{d.len()}else{index(d,header+(b+1)*8)?.checked_sub(8).ok_or("Invalid next bucket")?};
+            if start<first||start>end||end>d.len(){return Err("Invalid dogma bucket order".into());}
+            let n=index(d,start-8)?;
+            if n>rows-total{return Err("Dogma bucket count exceeds total".into());}
+            let fixed=start.checked_add(n.checked_mul(stride).ok_or("Dogma fixed record overflow")?).ok_or("Dogma fixed record overflow")?;
+            if fixed>end{return Err("Dogma records exceed bucket".into());}
+            if end-fixed>=8{ranges.push(fixed..end);}
+            let mut previous=None;
+            for i in 0..n{
+                let row=start+i*stride;let id=u32_at(d,row)?;
+                if id as usize%buckets!=b||previous.is_some_and(|p|p>=id){return Err("Dogma key invariant mismatch".into());}
+                if let Some(off)=repeat{if u32_at(d,row+off)?!=id{return Err("Dogma repeated ID mismatch".into());}}
+                previous=Some(id);
+            }
+            total+=n;
+        }
+        if total!=rows{return Err("Dogma row count mismatch".into());}
+        // Second pass: no pointer is read until every partition is known.
+        for b in 0..buckets{
+            let start=index(d,header+b*8)?;let n=index(d,start-8)?;
+            for i in 0..n{
+                let row=start+i*stride;let id=u32_at(d,row)?;
+                visit(d,id,row,Arena{ranges:&ranges}).map_err(|e|format!("bucket={b} key={id} record={row}: {e}"))?;
+            }
+        }
+        Ok(total)
+    })();
+    result.map_err(|e|format!("{stem}: {e}"))
+}
+fn array(d:&[u8],slot:usize,stride:usize,arena:&Arena<'_>,cap:usize)->Result<(usize,usize),String>{
     let p=index(d,slot)?;
     if p==0{return Ok((0,0));}
-    if p<arena.start.saturating_add(8)||p>arena.end{return Err("Dogma pointer outside bucket arena".into());}
+    let r=arena.containing(p).ok_or_else(||format!("Dogma pointer outside verified resource arenas (slot={slot}, target={p}, element_width={stride}, payload={})",d.len()))?;
     let n=index(d,p-8)?;
-    if n>cap{return Err("Dogma array count exceeds limit".into());}
+    if n>cap{return Err(format!("Dogma array count exceeds limit (slot={slot}, target={p}, count={n}, limit={cap})"));}
     let end=p.checked_add(n.checked_mul(stride).ok_or("Dogma array overflow")?).ok_or("Dogma array overflow")?;
-    if end>arena.end{return Err("Dogma array exceeds arena".into());}
+    if end>r.end||end>d.len(){return Err(format!("Dogma array exceeds arena (slot={slot}, target={p}, count={n}, element_width={stride}, arena_end={})",r.end));}
     Ok((p,n))
 }
-fn raw_text<'a>(d:&'a[u8],slot:usize,arena:&Range<usize>)->Result<&'a str,String>{
+fn raw_text<'a>(d:&'a[u8],slot:usize,arena:&Arena<'_>)->Result<&'a str,String>{
     let (p,n)=array(d,slot,1,arena,65536)?;
     if p==0{return Err("Required dogma text pointer absent".into());}
     std::str::from_utf8(slice(d,p,n)?).map_err(|_|"Invalid dogma text encoding".into())
 }
-fn text(d:&[u8],slot:usize,arena:&Range<usize>)->Result<String,String>{
+fn text(d:&[u8],slot:usize,arena:&Arena<'_>)->Result<String,String>{
     let s=raw_text(d,slot,arena)?;
     // Explicit preview TSV escape convention. Runtime bundle text policy
     // differs; no automatic publication into runtime content.
@@ -133,13 +157,13 @@ const EFFECTS: Spec = Spec {stride:112,presence:108,repeat:Some(64),fields:&[
     Field {name:"rangeChance",at:107,kind:Scalar::Bool,bit:0},
 ]};
 
-fn field(d:&[u8],row:usize,pres:u32,f:&Field,a:&Range<usize>)->Result<String,String>{
+fn field(d:&[u8],row:usize,pres:u32,f:&Field,a:&Arena<'_>)->Result<String,String>{
     if f.bit!=0&&pres&f.bit==0{return Ok(String::new());}
     let o=row+f.at;
     match f.kind{
         Scalar::Text=>text(d,o,a),
         Scalar::U32=>Ok(u32_at(d,o)?.to_string()),
-        Scalar::F32=>{let v=f32::from_bits(u32_at(d,o)?);finite(f64::from(v))?;Ok(v.to_string())},
+        Scalar::F32=>{let v=f32::from_bits(u32_at(d,o)?);Ok(finite(f64::from(v))?.to_string())},
         Scalar::Bool=>Ok(u8::from(bool_at(d,o)?).to_string()),
     }
 }
@@ -187,16 +211,16 @@ impl Table{
         self.writer.flush().and_then(|_|self.writer.get_ref().sync_all()).map_err(|e|e.to_string())?;Ok(self.rows)
     }
 }
-fn keys(raw:&[u8],stride:usize,repeat:usize)->Result<BTreeSet<u32>,String>{
-    let mut keys=BTreeSet::new();walk(raw,stride,Some(repeat),|_,id,_,_|{keys.insert(id);Ok(())})?;Ok(keys)
+fn keys(stem:&str,raw:&[u8],stride:usize,repeat:usize)->Result<BTreeSet<u32>,String>{
+    let mut keys=BTreeSet::new();walk(stem,raw,stride,Some(repeat),|_,id,_,_|{keys.insert(id);Ok(())})?;Ok(keys)
 }
-fn definitions(raw:&[u8],spec:&Spec,out:&mut Table,mut validate:impl FnMut(&[u8],u32,usize,u32,&Range<usize>)->Result<(),String>)->Result<BTreeSet<u32>,String>{
+fn definitions(stem:&str,raw:&[u8],spec:&Spec,out:&mut Table,mut validate:impl FnMut(&[u8],u32,usize,u32,&Arena<'_>)->Result<(),String>)->Result<BTreeSet<u32>,String>{
     let mut keys=BTreeSet::new();
-    walk(raw,spec.stride,spec.repeat,|d,id,row,a|{
+    walk(stem,raw,spec.stride,spec.repeat,|d,id,row,a|{
         let pres=u32_at(d,row+spec.presence)?;
         validate(d,id,row,pres,&a)?;
         let mut s=id.to_string();
-        for f in spec.fields{s.push('\t');s.push_str(&field(d,row,pres,f,&a)?);}
+        for f in spec.fields{s.push('\t');s.push_str(&field(d,row,pres,f,&a).map_err(|e|format!("field={}: {e}",f.name))?);}
         out.line(&s)?;keys.insert(id);Ok(())
     })?;
     Ok(keys)
@@ -219,7 +243,7 @@ fn skill_map(values:&BTreeMap<u32,f64>)->Result<BTreeMap<u32,u32>,String>{
         if out.insert(id as u32,level as u32).is_some(){return Err("Duplicate dogma skill requirement".into());}
     }Ok(out)
 }
-fn skill_dict(d:&[u8],row:usize,a:&Range<usize>)->Result<BTreeMap<u32,u32>,String>{
+fn skill_dict(d:&[u8],row:usize,a:&Arena<'_>)->Result<BTreeMap<u32,u32>,String>{
     let (buckets,n)=array(d,row+8,8,a,MAX_ARRAY)?;
     let expected=index(d,row+16)?;
     if expected>MAX_ARRAY{return Err("Skill dictionary count exceeds limit".into());}
@@ -239,17 +263,17 @@ fn skill_dict(d:&[u8],row:usize,a:&Range<usize>)->Result<BTreeMap<u32,u32>,Strin
 }
 fn extract(resources:&Path,pins:&BTreeMap<String,Pin>,stage:&Path)->Result<Vec<(&'static str,&'static str,usize)>,String>{
     let read=|s:&str|load(resources,pins.get(s).ok_or("Missing dogma pin")?);
-    let groups=keys(&read("groups")?,32,8)?;
-    let types=keys(&read("types")?,152,128)?;
+    let groups=keys("groups",&read("groups")?,32,8)?;
+    let types=keys("types",&read("types")?,152,128)?;
     let mut records=Vec::new();
     let mut t=Table::new(stage,"attribute_categories.tsv",&header(&ATTR_CATS))?;
-    let cats=definitions(&read("dogmaattributecategories")?,&ATTR_CATS,&mut t,|_,_,_,_,_|Ok(()))?;
+    let cats=definitions("dogmaattributecategories",&read("dogmaattributecategories")?,&ATTR_CATS,&mut t,|_,_,_,_,_|Ok(()))?;
     records.push(("attribute_categories.tsv","dogmaattributecategories",t.finish()?));
     let mut t=Table::new(stage,"units.tsv",&header(&UNITS))?;
-    let units=definitions(&read("dogmaunits")?,&UNITS,&mut t,|_,_,_,_,_|Ok(()))?;
+    let units=definitions("dogmaunits",&read("dogmaunits")?,&UNITS,&mut t,|_,_,_,_,_|Ok(()))?;
     records.push(("units.tsv","dogmaunits",t.finish()?));
     let mut t=Table::new(stage,"attributes.tsv",&header(&ATTRS))?;
-    let attrs=definitions(&read("dogmaattributes")?,&ATTRS,&mut t,|d,_,row,pres,_|{
+    let attrs=definitions("dogmaattributes",&read("dogmaattributes")?,&ATTRS,&mut t,|d,_,row,pres,_|{
         optional_ref(d,row,pres,0x1,28,&cats,false)?;
         optional_ref(d,row,pres,0x400,68,&units,false)
     })?;
@@ -257,12 +281,12 @@ fn extract(resources:&Path,pins:&BTreeMap<String,Pin>,stage:&Path)->Result<Vec<(
     let mut t=Table::new(stage,"effects.tsv",&header(&EFFECTS))?;
     let mut mods=Table::new(stage,"modifiers.tsv","#effect_id\tordinal\tdomain\tfunc\treferenced_effect_id\tgroup_id\tmodified_attribute_id\tmodifying_attribute_id\toperation\tskill_type_id")?;
     let mut effect_links=BTreeSet::new();
-    let effects=definitions(&read("dogmaeffects")?,&EFFECTS,&mut t,|d,id,row,pres,a|{
+    let effects=definitions("dogmaeffects",&read("dogmaeffects")?,&EFFECTS,&mut t,|d,id,row,pres,a|{
         for (bit,off) in [(0x2,44),(0x10,56),(0x20,68),(0x40,72),(0x400,80),(0x800,84),(0x1000,88),(0x2000,92),(0x8000,96)]{
             optional_ref(d,row,pres,bit,off,&attrs,true)?;
         }
         if pres&0x200!=0{
-            let (p,n)=array(d,row+24,48,a,MAX_ARRAY)?;
+            let (p,n)=array(d,row+24,48,a,MAX_ARRAY).map_err(|e|format!("modifierInfo: {e}"))?;
             for i in 0..n{
                 let base=p+i*48;let mask=u32_at(d,base+40)?;
                 optional_ref(d,base,mask,2,20,&groups,false)?;
@@ -272,7 +296,7 @@ fn extract(resources:&Path,pins:&BTreeMap<String,Pin>,stage:&Path)->Result<Vec<(
                 if mask&1!=0{effect_links.insert(u32_at(d,base+16)?);}
                 let op=if mask&16!=0{(u32_at(d,base+32)? as i32).to_string()}else{String::new()};
                 mods.line(&format!("{id}\t{i}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-                    text(d,base,a)?,text(d,base+8,a)?,
+                    text(d,base,a).map_err(|e|format!("modifierInfo[{i}].domain: {e}"))?,text(d,base+8,a).map_err(|e|format!("modifierInfo[{i}].func: {e}"))?,
                     opt_u32(d,base,mask,1,16)?,opt_u32(d,base,mask,2,20)?,
                     opt_u32(d,base,mask,4,24)?,opt_u32(d,base,mask,8,28)?,op,opt_u32(d,base,mask,32,36)?))?;
             }
@@ -284,9 +308,9 @@ fn extract(resources:&Path,pins:&BTreeMap<String,Pin>,stage:&Path)->Result<Vec<(
     let mut av=Table::new(stage,"type_attributes.tsv","#type_id\tattribute_id\tvalue")?;
     let mut ev=Table::new(stage,"type_effects.tsv","#type_id\teffect_id\tis_default\tordinal")?;
     let mut req=BTreeMap::new();
-    walk(&read("typedogma")?,24,None,|d,id,row,a|{
+    walk("typedogma",&read("typedogma")?,24,None,|d,id,row,a|{
         reference(&types,id)?;
-        let (p,n)=array(d,row+8,16,&a,MAX_ARRAY)?;
+        let (p,n)=array(d,row+8,16,&a,MAX_ARRAY).map_err(|e|format!("attribute/list slot +8: {e}"))?;
         let mut seen=BTreeSet::new();let mut skills=BTreeMap::new();
         for i in 0..n{
             let at=p+i*16;let v=finite(f64::from_bits(u64_at(d,at)?))?;let key=u32_at(d,at+8)?;
@@ -298,7 +322,7 @@ fn extract(resources:&Path,pins:&BTreeMap<String,Pin>,stage:&Path)->Result<Vec<(
         let required=skill_map(&skills)?;
         for key in required.keys(){reference(&types,*key)?;}
         if !required.is_empty(){req.insert(id,required);}
-        let (p,n)=array(d,row+16,8,&a,MAX_ARRAY)?;
+        let (p,n)=array(d,row+16,8,&a,MAX_ARRAY).map_err(|e|format!("effect/list slot +16: {e}"))?;
         for i in 0..n{
             let at=p+i*8;let key=u32_at(d,at)?;reference(&effects,key)?;
             ev.line(&format!("{id}\t{key}\t{}\t{i}",u8::from(bool_at(d,at+4)?)))?;
@@ -307,7 +331,7 @@ fn extract(resources:&Path,pins:&BTreeMap<String,Pin>,stage:&Path)->Result<Vec<(
     records.push(("type_attributes.tsv","typedogma",av.finish()?));
     records.push(("type_effects.tsv","typedogma",ev.finish()?));
     let mut sk=Table::new(stage,"required_skills.tsv","#type_id\tskill_type_id\tlevel")?;
-    walk(&read("requiredskillsfortypes")?,24,None,|d,id,row,a|{
+    walk("requiredskillsfortypes",&read("requiredskillsfortypes")?,24,None,|d,id,row,a|{
         reference(&types,id)?;
         let actual=skill_dict(d,row,&a)?;
         let expected=req.get(&id);
@@ -341,7 +365,7 @@ pub(super) fn type_inputs(client:&Path,wanted:&BTreeSet<u32>)->Result<TypeDogma,
     let resources=client.parent().ok_or("Missing client resource parent")?.join("ResFiles");unlinked(&resources)?;
     let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing type resource pin")?);
     let mut attributes=BTreeMap::new();let mut metas=BTreeMap::new();
-    walk(&read("dogmaattributes")?,ATTRS.stride,ATTRS.repeat,|d,id,row,a|{
+    walk("dogmaattributes",&read("dogmaattributes")?,ATTRS.stride,ATTRS.repeat,|d,id,row,a|{
         let pres=u32_at(d,row+76)?;
         let value=finite(f64::from(f32::from_bits(u32_at(d,row+40)?)))?;
         attributes.insert(id,format!("attribute\t{id}\t{value}\t{}",clean(raw_text(d,row+16,&a)?)));
@@ -351,10 +375,10 @@ pub(super) fn type_inputs(client:&Path,wanted:&BTreeSet<u32>)->Result<TypeDogma,
         Ok(())
     })?;
     let mut rows=BTreeMap::new();let mut used=BTreeSet::new();let mut total=0usize;
-    walk(&read("typedogma")?,24,None,|d,id,row,a|{
+    walk("typedogma",&read("typedogma")?,24,None,|d,id,row,a|{
         if !wanted.contains(&id){return Ok(());}
         let mut attrs=BTreeMap::new();let mut effects=Vec::new();let mut default=0;
-        let (p,n)=array(d,row+8,16,&a,MAX_ARRAY)?;
+        let (p,n)=array(d,row+8,16,&a,MAX_ARRAY).map_err(|e|format!("attribute/list slot +8: {e}"))?;
         total=total.checked_add(n).ok_or("Type attribute count overflow")?;
         if total>2_000_000{return Err("Runtime type dogma attribute budget exceeded".into());}
         for i in 0..n{
@@ -362,7 +386,7 @@ pub(super) fn type_inputs(client:&Path,wanted:&BTreeSet<u32>)->Result<TypeDogma,
             if !attributes.contains_key(&attr){return Err("Unknown runtime type attribute".into());}
             if attrs.insert(attr,finite(f64::from_bits(u64_at(d,at)?))?).is_some(){return Err("Duplicate runtime type attribute".into());}
         }
-        let (p,n)=array(d,row+16,8,&a,MAX_ARRAY)?;
+        let (p,n)=array(d,row+16,8,&a,MAX_ARRAY).map_err(|e|format!("effect/list slot +16: {e}"))?;
         total=total.checked_add(n).ok_or("Type effect count overflow")?;
         if total>2_000_000{return Err("Runtime type dogma count budget exceeded".into());}
         for i in 0..n{
@@ -373,7 +397,7 @@ pub(super) fn type_inputs(client:&Path,wanted:&BTreeSet<u32>)->Result<TypeDogma,
         rows.insert(id,TypeDogmaRow{attributes:attrs,effects,default});Ok(())
     })?;
     let mut definitions=BTreeMap::<u32,Vec<String>>::new();let mut modifier_count=0usize;
-    walk(&read("dogmaeffects")?,EFFECTS.stride,EFFECTS.repeat,|d,id,row,a|{
+    walk("dogmaeffects",&read("dogmaeffects")?,EFFECTS.stride,EFFECTS.repeat,|d,id,row,a|{
         if !used.contains(&id){return Ok(());}
         let pres=u32_at(d,row+108)?;
         let val=|bit,off|number_or_zero(d,row,pres,bit,off);
@@ -419,13 +443,13 @@ pub(super) fn selected_attrs(client:&Path,wanted:&BTreeSet<u32>,attrs:&[u32])->R
     let resources=client.parent().ok_or("Missing client resource parent")?.join("ResFiles");unlinked(&resources)?;
     let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing attribute resource pin")?);
     let mut defaults=BTreeMap::new();
-    walk(&read("dogmaattributes")?,ATTRS.stride,ATTRS.repeat,|d,id,row,_|{
+    walk("dogmaattributes",&read("dogmaattributes")?,ATTRS.stride,ATTRS.repeat,|d,id,row,_|{
         if attrs.contains(&id){defaults.insert(id,finite(f64::from(f32::from_bits(u32_at(d,row+40)?)))?);}Ok(())
     })?;
     let mut rows=BTreeMap::new();let mut total=0usize;
-    walk(&read("typedogma")?,24,None,|d,id,row,a|{
+    walk("typedogma",&read("typedogma")?,24,None,|d,id,row,a|{
         if !wanted.contains(&id){return Ok(());}
-        let (p,n)=array(d,row+8,16,&a,MAX_ARRAY)?;
+        let (p,n)=array(d,row+8,16,&a,MAX_ARRAY).map_err(|e|format!("attribute/list slot +8: {e}"))?;
         let mut found=BTreeMap::new();
         for i in 0..n{
             let at=p+i*16;let key=u32_at(d,at+8)?;
@@ -441,7 +465,7 @@ pub(super) fn selected_attrs(client:&Path,wanted:&BTreeSet<u32>,attrs:&[u32])->R
 }
 // Decode nested cFSD dictionary entries, validating each bucket, count,
 // key and payload span. Used by planetary production and distribution.
-fn nested<T>(d:&[u8],slot:usize,expected:usize,stride:usize,a:&Range<usize>,mut decode:impl FnMut(usize)->Result<T,String>)->Result<BTreeMap<u32,T>,String>{
+fn nested<T>(d:&[u8],slot:usize,expected:usize,stride:usize,a:&Arena<'_>,mut decode:impl FnMut(usize)->Result<T,String>)->Result<BTreeMap<u32,T>,String>{
     if expected>MAX_ARRAY{return Err("Nested dictionary count exceeds limit".into());}
     let (p,n)=array(d,slot,8,a,MAX_ARRAY)?;let mut out=BTreeMap::new();
     for b in 0..n{
@@ -462,7 +486,7 @@ pub(super) fn pi_rows(client:&Path,all_types:&BTreeSet<u32>)->Result<(Vec<String
     let resources=client.parent().ok_or("Missing client resource parent")?.join("ResFiles");unlinked(&resources)?;
     let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing PI resource pin")?);
     let mut schematics=BTreeMap::new();let mut resources_rows=BTreeMap::new();
-    walk(&read("schematics")?,40,None,|d,id,row,a|{
+    walk("schematics",&read("schematics")?,40,None,|d,id,row,a|{
         let(p,n)=array(d,row+8,4,&a,MAX_ARRAY)?;
         let mut pins=Vec::new();for i in 0..n{let t=u32_at(d,p+i*4)?;reference(all_types,t)?;pins.push(t.to_string());}
         let types=nested(d,row+16,index(d,row+24)?,12,&a,|pos|Ok((u32_at(d,pos+4)?,bool_at(d,pos+8)?)))?;
@@ -470,7 +494,7 @@ pub(super) fn pi_rows(client:&Path,all_types:&BTreeSet<u32>)->Result<(Vec<String
         for (t,(q,input)) in types{reference(all_types,t)?;if input{ins.push(format!("{t}={q}"));}else{outs.push(format!("{t}={q}"));}}
         schematics.insert(id,format!("schematic\t{id}\t{}\t{}\t{}\t{}",u32_at(d,row+32)?,pins.join(","),ins.join(";"),outs.join(";")));Ok(())
     })?;
-    walk(&read("globaltypes")?,24,None,|d,id,row,a|{
+    walk("globaltypes",&read("globaltypes")?,24,None,|d,id,row,a|{
         reference(all_types,id)?;
         let types=nested(d,row+8,index(d,row+16)?,16,&a,|pos|finite(f64::from_bits(u64_at(d,pos+8)?)))?;
         let mut dist=Vec::new();for(t,v) in types{reference(all_types,t)?;dist.push(format!("{t}={v}"));}
@@ -490,7 +514,7 @@ pub(super) struct GraphicLocations{
     pub(super) locations:BTreeMap<u32,Location>,
     pub(super) pins:Vec<(String,String)>
 }
-fn optional_text(d:&[u8],slot:usize,a:&Range<usize>)->Result<String,String>{
+fn optional_text(d:&[u8],slot:usize,a:&Arena<'_>)->Result<String,String>{
     if index(d,slot)?==0{Ok(String::new())}else{Ok(clean(raw_text(d,slot,a)?))}
 }
 fn vec3(d:&[u8],at:usize)->Result<[f64;3],String>{
@@ -502,12 +526,12 @@ pub(super) fn graphic_locations(client:&Path,wanted:&BTreeSet<u32>)->Result<Grap
     let resources=client.parent().ok_or("Missing client resource parent")?.join("ResFiles");unlinked(&resources)?;
     let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing graphics resource pin")?);
     let mut ids=BTreeMap::new();
-    walk(&read("graphicids")?,160,None,|d,id,row,_|{
+    walk("graphicids",&read("graphicids")?,160,None,|d,id,row,_|{
         if wanted.contains(&id)&&u32_at(d,row+156)?&0x80!=0{ids.insert(id,u32_at(d,row+148)?);}Ok(())
     })?;
     let selected=ids.values().copied().collect::<BTreeSet<_>>();
     let mut locations=BTreeMap::new();let mut total=0usize;
-    walk(&read("graphiclocations")?,40,None,|d,id,row,a|{
+    walk("graphiclocations",&read("graphiclocations")?,40,None,|d,id,row,a|{
         if !selected.contains(&id){return Ok(());}
         let hull=optional_text(d,row+16,&a)?;let pres=u32_at(d,row+32)?;
         let mut locators=Vec::new();
@@ -527,7 +551,7 @@ pub(super) fn wallet_rows(client:&Path)->Result<(Vec<String>,String),String>{
     let resources=client.parent().ok_or("Missing resource parent")?.join("ResFiles");unlinked(&resources)?;
     let pin=&pins["accountingentrytypes"];let raw=load(&resources,pin)?;
     let mut names=BTreeMap::new();
-    walk(&raw,40,None,|d,id,row,_|{
+    walk("accountingentrytypes",&raw,40,None,|d,id,row,_|{
         let name=u32_at(d,row+32)?;
         if name!=0{names.insert(id,name);}Ok(())
     })?;
@@ -579,7 +603,7 @@ pub(super) fn deploy_rows(client:&Path,groups:&BTreeMap<u32,u32>)->Result<Deploy
     let resources=client.parent().ok_or("Missing resource parent")?.join("ResFiles");unlinked(&resources)?;
     let pin=&pins["spacecomponentsbytype"];
     let mut units=BTreeMap::<u32,(u32,String)>::new();let mut moon=None;
-    walk(&load(&resources,pin)?,1824,None,|d,id,row,_|{
+    walk("spacecomponentsbytype",&load(&resources,pin)?,1824,None,|d,id,row,_|{
         if let Some(&group)=groups.get(&id){
             if [1246,1250,1249].contains(&group){
                 if let Some(line)=unit_projection(d,row,group)?{
@@ -602,13 +626,13 @@ pub(super) fn deploy_rows(client:&Path,groups:&BTreeMap<u32,u32>)->Result<Deploy
 // Runtime catalogue and starter-agent projections. All offsets from the
 // verified record-relative layouts in findings/pyd-schemas.tsv.
 pub(super) type RuntimeRows=Vec<(&'static str,&'static str,Vec<String>)>;
-fn id_list(d:&[u8],slot:usize,a:&Range<usize>)->Result<String,String>{
+fn id_list(d:&[u8],slot:usize,a:&Arena<'_>)->Result<String,String>{
     let(p,n)=array(d,slot,4,a,MAX_ARRAY)?;
     let mut out=Vec::with_capacity(n);
     for i in 0..n{out.push(u32_at(d,p+i*4)?.to_string());}
     Ok(out.join(","))
 }
-fn opt_list(d:&[u8],row:usize,mask:u32,bit:u32,off:usize,a:&Range<usize>)->Result<String,String>{
+fn opt_list(d:&[u8],row:usize,mask:u32,bit:u32,off:usize,a:&Arena<'_>)->Result<String,String>{
     if mask&bit==0{Ok(String::new())}else{id_list(d,row+off,a)}
 }
 fn lookup_id(m:&BTreeMap<u32,u32>,id:u32)->String{m.get(&id).map(u32::to_string).unwrap_or_default()}
@@ -621,9 +645,9 @@ pub(super) fn catalogue_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,Stri
     let resources=client.parent().ok_or("Missing resource parent")?.join("ResFiles");unlinked(&resources)?;
     let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing catalogue source")?);
     let mut categories=BTreeMap::new();
-    walk(&read("groups")?,32,Some(8),|d,id,row,_|{categories.insert(id,u32_at(d,row+4)?);Ok(())})?;
+    walk("groups",&read("groups")?,32,Some(8),|d,id,row,_|{categories.insert(id,u32_at(d,row+4)?);Ok(())})?;
     let mut market=BTreeMap::new();
-    walk(&read("types")?,152,None,|d,id,row,_|{
+    walk("types",&read("types")?,152,None,|d,id,row,_|{
         let pres=u32_at(d,row+148)?;let group=u32_at(d,row+84)?;
         let base=if pres&1!=0{finite(f64::from_bits(u64_at(d,row+8)?))?}else{0.0};
         let portion=if pres&0x4000!=0{let n=u64_at(d,row+40)? as i64;if n==0{1}else{n}}else{1};
@@ -636,19 +660,19 @@ pub(super) fn catalogue_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,Stri
     })?;
     let types=market.keys().copied().collect::<BTreeSet<_>>();
     let mut groups=BTreeMap::new();let mut mids=BTreeSet::new();
-    walk(&read("marketgroups")?,28,None,|d,id,row,_|{
+    walk("marketgroups",&read("marketgroups")?,28,None,|d,id,row,_|{
         let p=u32_at(d,row+24)?;let mid=u32_at(d,row+12)?;mids.insert(mid);
         groups.insert(id,(format!("{id}\t{}\t{}\t{}",signed_optional(d,row,p,4,16)?,u8::from(bool_at(d,row+20)?),signed_optional(d,row,p,2,8)?),mid));Ok(())
     })?;
     let(names,loc_md5,_)=super::semantic_localization::selected_messages(client,&mids)?;
     let mut lists=BTreeMap::new();
-    walk(&read("typelist")?,88,None,|d,id,row,a|{
+    walk("typelist",&read("typelist")?,88,None,|d,id,row,a|{
         let mut fields=vec![id.to_string()];
         for off in [56,48,40,32,24,16]{fields.push(id_list(d,row+off,&a)?);}
         lists.insert(id,fields.join("\t"));Ok(())
     })?;
     let mut plain=BTreeMap::new();let mut random=BTreeMap::new();let mut count=0usize;
-    walk(&read("typematerials")?,32,None,|d,id,row,a|{
+    walk("typematerials",&read("typematerials")?,32,None,|d,id,row,a|{
         reference(&types,id)?;
         let(p,n)=array(d,row+8,8,&a,MAX_ARRAY)?;
         let mut rows=Vec::new();
@@ -666,7 +690,7 @@ pub(super) fn catalogue_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,Stri
         if count>2_000_000{return Err("Material row budget".into());}Ok(())
     })?;
     let mut compressed=BTreeMap::new();
-    walk(&read("compressibletypes")?,8,None,|d,id,row,_|{
+    walk("compressibletypes",&read("compressibletypes")?,8,None,|d,id,row,_|{
         let t=u32_at(d,row+4)?;reference(&types,id)?;reference(&types,t)?;compressed.insert(id,format!("{id}\t{t}"));Ok(())
     })?;
     // Existing verified 3720952 counts (tools/content_types.py).
@@ -687,11 +711,11 @@ pub(super) fn agent_rows(client:&Path,stations:&BTreeMap<u32,u32>)->Result<(Runt
     let resources=client.parent().ok_or("Missing resource parent")?.join("ResFiles");unlinked(&resources)?;
     let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing agent source")?);
     let mut corps=BTreeMap::new();
-    walk(&read("npccorporations")?,224,None,|d,id,row,_|{
+    walk("npccorporations",&read("npccorporations")?,224,None,|d,id,row,_|{
         if u32_at(d,row+220)?&0x100!=0{corps.insert(id,u32_at(d,row+160)?);}Ok(())
     })?;
     let mut agents=BTreeMap::new();
-    walk(&read("npccharacters")?,136,None,|d,id,row,a|{
+    walk("npccharacters",&read("npccharacters")?,136,None,|d,id,row,a|{
         let p=u32_at(d,row+128)?;if p&1==0{return Ok(());}
         let corp=u32_at(d,row+80)?;let station=if p&0x100!=0{Some(u32_at(d,row+112)?)}else{None};
         let sys=station.and_then(|v|stations.get(&v)).map(u32::to_string).unwrap_or_default();
@@ -701,16 +725,16 @@ pub(super) fn agent_rows(client:&Path,stations:&BTreeMap<u32,u32>)->Result<(Runt
     let mut schoolmap=BTreeMap::new();
     // schoolmap keys are row indices. Preserve the last row by key.
     let mut map_rows=BTreeMap::new();
-    walk(&read("schoolmap")?,12,None,|d,id,row,_|{map_rows.insert(id,(u32_at(d,row+4)?,u32_at(d,row+8)?));Ok(())})?;
+    walk("schoolmap",&read("schoolmap")?,12,None,|d,id,row,_|{map_rows.insert(id,(u32_at(d,row+4)?,u32_at(d,row+8)?));Ok(())})?;
     for(sid,sys) in map_rows.into_values(){schoolmap.insert(sid,sys);}
     let mut schools=BTreeMap::new();
-    walk(&read("schools")?,64,None,|d,id,row,a|{
+    walk("schools",&read("schools")?,64,None,|d,id,row,a|{
         let p=u32_at(d,row+60)?;
         let starter=if p&0x10!=0{u8::from(bool_at(d,row+56)?)}else{0};
         schools.insert(id,format!("{id}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{starter}",u32_at(d,row+32)?,u32_at(d,row+48)?,u32_at(d,row+24)?,lookup_id(&schoolmap,id),opt_list(d,row,p,0x20,16,&a)?,opt_list(d,row,p,1,8,&a)?,u32_at(d,row+44)?));Ok(())
     })?;
     let mut races=BTreeMap::new();
-    walk(&read("races")?,48,None,|d,id,row,a|{
+    walk("races",&read("races")?,48,None,|d,id,row,a|{
         let p=u32_at(d,row+40)?;
         let skills=if p&8!=0{
             nested(d,row+8,index(d,row+16)?,8,&a,|pos|i32_at(d,pos+4))?.into_iter().map(|(t,l)|format!("{t}={l}")).collect::<Vec<_>>().join(";")
@@ -718,11 +742,11 @@ pub(super) fn agent_rows(client:&Path,stations:&BTreeMap<u32,u32>)->Result<(Runt
         races.insert(id,format!("{id}\t{}\t{skills}\t{}",signed_optional(d,row,p,4,36)?,u32_at(d,row+32)?));Ok(())
     })?;
     let mut bloodlines=BTreeMap::new();
-    walk(&read("bloodlines")?,48,None,|d,id,row,_|{
+    walk("bloodlines",&read("bloodlines")?,48,None,|d,id,row,_|{
         bloodlines.insert(id,format!("{id}\t{}\t{}\t{}",u32_at(d,row+36)?,u32_at(d,row+8)?,u32_at(d,row+28)?));Ok(())
     })?;
     let mut arcs=BTreeMap::new();
-    walk(&read("epicarcs")?,56,None,|d,id,row,a|{
+    walk("epicarcs",&read("epicarcs")?,56,None,|d,id,row,a|{
         let p=u32_at(d,row+48)?;
         let faction=signed_optional(d,row,p,2,40)?;
         let restart=i32_at(d,row+32)?;let mid=u32_at(d,row+36)?;
@@ -746,7 +770,7 @@ pub(super) fn agent_rows(client:&Path,stations:&BTreeMap<u32,u32>)->Result<(Runt
 }
 // Mission text slots have string keys, unlike the integer-key skill maps.
 // Validate the full bucket vector and all referenced key strings.
-fn bucket_spans(d:&[u8],slot:usize,stride:usize,a:&Range<usize>)->Result<(Vec<(usize,usize,usize)>,usize),String>{
+fn bucket_spans(d:&[u8],slot:usize,stride:usize,a:&Arena<'_>)->Result<(Vec<(usize,usize,usize)>,usize),String>{
     let expected=index(d,slot+8)?;
     if expected>MAX_ARRAY{return Err("Mission dictionary count limit".into());}
     let(p,n)=array(d,slot,8,a,MAX_ARRAY)?;
@@ -767,7 +791,7 @@ fn bucket_spans(d:&[u8],slot:usize,stride:usize,a:&Range<usize>)->Result<(Vec<(u
     }
     Ok((spans,packed))
 }
-fn mission_messages(d:&[u8],slot:usize,a:&Range<usize>)->Result<BTreeMap<String,u32>,String>{
+fn mission_messages(d:&[u8],slot:usize,a:&Arena<'_>)->Result<BTreeMap<String,u32>,String>{
     let(spans,_)=bucket_spans(d,slot,16,a)?;let mut out=BTreeMap::new();
     for(_,start,n) in spans{for i in 0..n{
         let p=start+i*16;let key=raw_text(d,p,a)?;
@@ -779,7 +803,7 @@ fn mission_messages(d:&[u8],slot:usize,a:&Range<usize>)->Result<BTreeMap<String,
 // The legacy reader documents both f32 and f64 value layouts. Compare
 // physically plausible integer and numeric-string-key candidates. Refuse
 // ambiguous values rather than silently selecting a different standing.
-fn mission_standings(d:&[u8],slot:usize,a:&Range<usize>)->Result<String,String>{
+fn mission_standings(d:&[u8],slot:usize,a:&Arena<'_>)->Result<String,String>{
     let(_,buckets)=array(d,slot,8,a,MAX_ARRAY)?;
     let mut candidates=Vec::new();
     for (string,double,stride,off) in [(false,false,8,4),(false,true,16,8),(true,false,16,8),(true,true,16,8)]{
@@ -822,13 +846,13 @@ fn mission_chain(title:&str)->(String,String,String){
 // Pinned dungeon layout: findings/pyd-schemas.tsv (3720952 uses the
 // reference layout). The legacy decoder establishes integer room keys;
 // objects and entities also carry repeated IDs. Do not infer unknown layouts.
-fn tag_list(d:&[u8],slot:usize,a:&Range<usize>)->Result<String,String>{
+fn tag_list(d:&[u8],slot:usize,a:&Arena<'_>)->Result<String,String>{
     let(p,n)=array(d,slot,8,a,MAX_ARRAY)?;
     let mut tags=Vec::with_capacity(n);
     for i in 0..n{tags.push(clean(raw_text(d,p+i*8,a)?));}
     Ok(tags.join(","))
 }
-fn dungeon_dict(d:&[u8],slot:usize,stride:usize,a:&Range<usize>)->Result<BTreeMap<u32,usize>,String>{
+fn dungeon_dict(d:&[u8],slot:usize,stride:usize,a:&Arena<'_>)->Result<BTreeMap<u32,usize>,String>{
     // The records are eight-byte aligned; integer key at +0, struct at +8.
     // Reject overlapping bucket arrays before exposing borrowed record offsets.
     bucket_spans(d,slot,stride,a)?;
@@ -960,7 +984,7 @@ fn npc_spawn_fields(d:&[u8],base:usize,root:bool)->Result<[String;4],String>{
 }
 // Numeric dictionary keys can be stored as integer keys or numeric strings.
 // Compare plausible packed candidates, refusing ambiguous semantic results.
-fn numeric_dict<T:PartialEq>(d:&[u8],slot:usize,int_stride:usize,int_off:usize,str_stride:usize,str_off:usize,a:&Range<usize>,mut value:impl FnMut(usize)->Result<T,String>)->Result<BTreeMap<i32,T>,String>{
+fn numeric_dict<T:PartialEq>(d:&[u8],slot:usize,int_stride:usize,int_off:usize,str_stride:usize,str_off:usize,a:&Arena<'_>,mut value:impl FnMut(usize)->Result<T,String>)->Result<BTreeMap<i32,T>,String>{
     let(_,nb)=array(d,slot,8,a,MAX_ARRAY)?;
     let mut candidates=Vec::new();
     for (string,stride,off) in [(false,int_stride,int_off),(true,str_stride,str_off)]{
@@ -990,10 +1014,10 @@ pub(super) fn npc_station_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,St
     let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing NPC source")?);
     let raw=read("npccorporations")?;
     let mut mids=BTreeSet::new();
-    walk(&raw,224,None,|d,_,r,_|{mids.insert(u32_at(d,r+188)?);Ok(())})?;
+    walk("npccorporations",&raw,224,None,|d,_,r,_|{mids.insert(u32_at(d,r+188)?);Ok(())})?;
     let(names,loc_md5,_)=super::semantic_localization::selected_messages(client,&mids)?;
     let mut corps=BTreeMap::new();
-    walk(&raw,224,None,|d,id,r,a|{
+    walk("npccorporations",&raw,224,None,|d,id,r,a|{
         let p=u32_at(d,r+220)?;
         let name=names.get(&u32_at(d,r+188)?).map(|s|clean(s)).unwrap_or_default();
         let fields=[id.to_string(),signed_optional(d,r,p,0x100,160)?,signed_optional(d,r,p,0x40000,208)?,signed_optional(d,r,p,0x20000,204)?,
@@ -1003,7 +1027,7 @@ pub(super) fn npc_station_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,St
     })?;
     drop(raw);
     let mut components=BTreeMap::new();let mut spawns=BTreeMap::new();let mut counts=BTreeMap::new();let mut budget=0usize;
-    let total=walk(&read("spacecomponentsbytype")?,1824,None,|d,id,r,a|{
+    let total=walk("spacecomponentsbytype",&read("spacecomponentsbytype")?,1824,None,|d,id,r,a|{
         let mut rows=Vec::new();
         for name in component_names(d,r)?{
             *counts.entry(name).or_insert(0usize)+=1;
@@ -1027,7 +1051,7 @@ pub(super) fn npc_station_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,St
     })?;
     if total>100&&counts.iter().any(|(name,n)|*n==total&&*name!="destinyServerBallClass"){return Err("Unexpected universal NPC component: pinned presence layout mismatch".into());}
     let mut ops=BTreeMap::new();
-    walk(&read("stationoperations")?,88,None,|d,id,r,a|{
+    walk("stationoperations",&read("stationoperations")?,88,None,|d,id,r,a|{
         let p=u32_at(d,r+80)?;
         let types=if p&2!=0{numeric_dict(d,r+32,8,4,16,8,&a,|pos|i32_at(d,pos))?.into_iter().map(|(k,v)|format!("{k}={v}")).collect::<Vec<_>>().join(";")}else{String::new()};
         let fields=[id.to_string(),i32_at(d,r+48)?.to_string(),id_list(d,r+24,&a)?,types,finite(f64::from_bits(u64_at(d,r+8)?))?.to_string(),finite(f64::from_bits(u64_at(d,r+16)?))?.to_string()];
@@ -1049,7 +1073,7 @@ pub(super) fn dungeon_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String
     let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing dungeon source")?);
     let mut budget=0usize;
     let mut dungeon=BTreeMap::new();
-    walk(&read("dungeons")?,120,Some(76),|d,id,row,a|{
+    walk("dungeons",&read("dungeons")?,120,Some(76),|d,id,row,a|{
         let p=u32_at(d,row+112)?;
         let tags=if p&4!=0{tag_list(d,row+32,&a)?}else{String::new()};
         let mut tables:[Vec<String>;5]=std::array::from_fn(|_|Vec::new());
@@ -1097,14 +1121,14 @@ pub(super) fn dungeon_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String
     for rows in dungeon.into_values(){for(dst,src) in tables.iter_mut().zip(rows){dst.extend(src);}}
     if tables[0].is_empty()||tables[1].is_empty()||tables[2].is_empty(){return Err("Missing dungeon geometry".into());}
     let mut archetypes=BTreeMap::new();
-    walk(&read("archetypes")?,40,None,|d,id,row,a|{
+    walk("archetypes",&read("archetypes")?,40,None,|d,id,row,a|{
         let p=u32_at(d,row+32)?;
         let tags=if p&1!=0{tag_list(d,row+8,&a)?}else{String::new()};
         let location=if p&4!=0{clean(raw_text(d,row+16,&a)?)}else{String::new()};
         archetypes.insert(id,format!("{id}\t{}\t{tags}\t{location}",signed_optional(d,row,p,8,28)?));Ok(())
     })?;
     let mut agents=BTreeMap::new();
-    walk(&read("agentsinspace")?,20,None,|d,id,row,_|{
+    walk("agentsinspace",&read("agentsinspace")?,20,None,|d,id,row,_|{
         agents.insert(id,format!("{id}\t{}\t{}\t{}\t{}",i32_at(d,row+4)?,i32_at(d,row+8)?,i32_at(d,row+12)?,i32_at(d,row+16)?));Ok(())
     })?;
     let [dungeons,rooms,objects,gates,spawns]=tables;
@@ -1124,21 +1148,21 @@ pub(super) fn mission_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String
     let resources=client.parent().ok_or("Missing resource parent")?.join("ResFiles");unlinked(&resources)?;
     let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing mission source")?);
     let mut dungeon=BTreeMap::new();
-    walk(&read("dungeons")?,120,None,|d,id,row,_|{
+    walk("dungeons",&read("dungeons")?,120,None,|d,id,row,_|{
         let p=u32_at(d,row+112)?;
         dungeon.insert(id,(signed_optional(d,row,p,0x10,72)?,signed_optional(d,row,p,0x80,92)?));Ok(())
     })?;
     let mut volumes=BTreeMap::new();
-    walk(&read("types")?,152,None,|d,id,row,_|{
+    walk("types",&read("types")?,152,None,|d,id,row,_|{
         if u32_at(d,row+148)?&0x800000!=0{volumes.insert(id,finite(f64::from_bits(u64_at(d,row+56)?))?);}Ok(())
     })?;
     let raw=read("missions")?;let mut mids=BTreeSet::new();
-    walk(&raw,224,None,|d,_,row,_|{mids.insert(u32_at(d,row+196)?);Ok(())})?;
+    walk("missions",&raw,224,None,|d,_,row,_|{mids.insert(u32_at(d,row+196)?);Ok(())})?;
     let(names,loc_md5,_)=super::semantic_localization::selected_messages(client,&mids)?;
     let mut canonical=BTreeMap::new();
     for(&id,name) in &names{let s=clean(name);if !s.is_empty(){canonical.entry(s).and_modify(|v:&mut u32|*v=(*v).min(id)).or_insert(id);}}
     let mut missions=BTreeMap::new();let mut messages=BTreeMap::new();let mut message_count=0usize;
-    walk(&raw,224,None,|d,id,row,a|{
+    walk("missions",&raw,224,None,|d,id,row,a|{
         let p=u32_at(d,row+216)?;
         let mut template=raw_text(d,row+48,&a)?;
         template=template.strip_prefix("agent.missionTemplatizedContent_").unwrap_or(template);
@@ -1213,7 +1237,7 @@ pub(super) fn skill_inputs(client:&Path,wanted:&BTreeSet<u32>,all_types:&BTreeSe
     unlinked(&resources)?;
     let read=|stem:&str|load(&resources,pins.get(stem).ok_or("Missing skill resource pin")?);
     let mut defaults=[0.0;3];
-    walk(&read("dogmaattributes")?,ATTRS.stride,ATTRS.repeat,|d,id,row,_|{
+    walk("dogmaattributes",&read("dogmaattributes")?,ATTRS.stride,ATTRS.repeat,|d,id,row,_|{
         if let Some(i)=SKILL_STATS.iter().position(|&x|x==id){
             defaults[i]=finite(f64::from(f32::from_bits(u32_at(d,row+40)?)))?;
         }
@@ -1221,10 +1245,10 @@ pub(super) fn skill_inputs(client:&Path,wanted:&BTreeSet<u32>,all_types:&BTreeSe
     })?;
     let mut values=BTreeMap::new();
     let mut required_from_attributes=BTreeMap::new();
-    walk(&read("typedogma")?,24,None,|d,id,row,a|{
+    walk("typedogma",&read("typedogma")?,24,None,|d,id,row,a|{
         if !wanted.contains(&id){return Ok(());}
         let mut stats=[None;3];let mut skill_values=BTreeMap::new();let mut seen=BTreeSet::new();
-        let (p,n)=array(d,row+8,16,&a,MAX_ARRAY)?;
+        let (p,n)=array(d,row+8,16,&a,MAX_ARRAY).map_err(|e|format!("attribute/list slot +8: {e}"))?;
         for i in 0..n{
             let at=p+i*16;let key=u32_at(d,at+8)?;
             if !seen.insert(key){return Err("Duplicate skill attribute".into());}
@@ -1236,7 +1260,7 @@ pub(super) fn skill_inputs(client:&Path,wanted:&BTreeSet<u32>,all_types:&BTreeSe
         values.insert(id,stats);Ok(())
     })?;
     let mut required=BTreeMap::new();
-    walk(&read("requiredskillsfortypes")?,24,None,|d,id,row,a|{
+    walk("requiredskillsfortypes",&read("requiredskillsfortypes")?,24,None,|d,id,row,a|{
         if !wanted.contains(&id){return Ok(());}
         let map=skill_dict(d,row,&a)?;
         for key in map.keys(){reference(all_types,*key)?;}
@@ -1290,7 +1314,7 @@ mod tests{
         let mut d=vec![0u8;256];
         p64(&mut d,0,40);p64(&mut d,8,1);p64(&mut d,32,1);
         p64(&mut d,40,64);p64(&mut d,56,1);p32(&mut d,64,7);p32(&mut d,68,23);
-        assert_eq!(numeric_dict(&d,0,8,4,16,8,&(24..256),|pos|i32_at(&d,pos)).unwrap(),BTreeMap::from([(7,23)]));
+        assert_eq!(numeric_dict(&d,0,8,4,16,8,&Arena{ranges:&[24..256]},|pos|i32_at(&d,pos)).unwrap(),BTreeMap::from([(7,23)]));
         let mut row=vec![0;144];p32(&mut row,140,0x104);p32(&mut row,120,12);p32(&mut row,84,34);
         assert_eq!(npc_spawn_fields(&row,0,true).unwrap(),["12","34","",""].map(str::to_owned));
     }
@@ -1321,36 +1345,65 @@ mod tests{
         // 56, integer key and 96-byte room value at 64 and 72.
         p64(&mut d,0,40);p64(&mut d,8,1);p64(&mut d,32,1);
         p64(&mut d,40,64);p64(&mut d,56,1);p32(&mut d,64,7);
-        let arena=24..256;
+        let arena=Arena{ranges:&[24..256]};
         assert_eq!(dungeon_dict(&d,0,104,&arena).unwrap(),BTreeMap::from([(7,72)]));
         p64(&mut d,8,2);
         assert!(dungeon_dict(&d,0,104,&arena).is_err());
         p64(&mut d,8,1);p64(&mut d,40,240);
         assert!(dungeon_dict(&d,0,104,&arena).is_err());
     }
+    #[test]fn shared_payload_pointers_and_corrupt_regions(){
+        // Two buckets: fixed records [48,72), [104,128);
+        // verified arenas [72,96), [128,152). The first row references
+        // a string in the second arena, and vice versa.
+        let mut raw=vec![0u8;32+152];p64(&mut raw,24,152);
+        let d=&mut raw[32..];
+        p64(d,0,24);p64(d,8,2);p64(d,16,2);
+        p64(d,24,48);p64(d,32,104);p64(d,40,1);p64(d,96,1);
+        p32(d,48,2);p32(d,104,3);p64(d,56,136);p64(d,112,80);
+        p64(d,72,4);d[80..84].copy_from_slice(b"left");
+        p64(d,128,5);d[136..141].copy_from_slice(b"right");
+        let mut got=Vec::new();
+        walk("shared",&raw,24,None,|d,id,row,a|{got.push((id,raw_text(d,row+8,&a)?.to_owned()));Ok(())}).unwrap();
+        assert_eq!(got,vec![(2,"right".to_owned()),(3,"left".to_owned())]);
+        for bad in [24,48,104,152,153,u64::MAX]{
+            p64(&mut raw[32..],56,bad);
+            if bad==152{p64(&mut raw[32..],144,1);}
+            let e=walk("shared",&raw,24,None,|d,_,row,a|{raw_text(d,row+8,&a)?;Ok(())}).unwrap_err();
+            assert!(e.contains("shared: bucket=0 key=2")&&e.contains("slot=56"),"{e}");
+        }
+        p64(&mut raw[32..],56,136);p64(&mut raw[32..],128,17);
+        assert!(walk("shared",&raw,24,None,|d,_,row,a|{raw_text(d,row+8,&a)?;Ok(())}).is_err());
+    }
+    #[test]fn empty_vector_at_arena_end(){
+        let mut d=vec![0u8;32];p64(&mut d,0,32);
+        assert_eq!(array(&d,0,16,&Arena{ranges:&[24..32]},MAX_ARRAY).unwrap(),(32,0));
+        p64(&mut d,24,1);
+        assert!(array(&d,0,16,&Arena{ranges:&[24..32]},MAX_ARRAY).is_err());
+    }
     #[test]fn array_and_strings_stay_in_arena(){
         let mut raw=table(24,40);let d=&mut raw[32..];
         p64(d,48,72);p64(d,64,1);p64(d,72,3.5f64.to_bits());p32(d,80,7);
-        walk(&raw,24,None,|d,id,row,a|{
+        walk("fixture",&raw,24,None,|d,id,row,a|{
             assert_eq!(id,101);assert_eq!(array(d,row+8,16,&a,MAX_ARRAY)?,(72,1));
             assert_eq!(finite(f64::from_bits(u64_at(d,72)?))?,3.5);Ok(())
         }).unwrap();
         p64(&mut raw[32..],48,40);
-        assert!(walk(&raw,24,None,|d,_,row,a|{array(d,row+8,16,&a,MAX_ARRAY)?;Ok(())}).is_err());
+        assert!(walk("fixture",&raw,24,None,|d,_,row,a|{array(d,row+8,16,&a,MAX_ARRAY)?;Ok(())}).is_err());
         p64(&mut raw[32..],48,72);p64(&mut raw[32..],64,u64::MAX);
-        assert!(walk(&raw,24,None,|d,_,row,a|{array(d,row+8,16,&a,MAX_ARRAY)?;Ok(())}).is_err());
+        assert!(walk("fixture",&raw,24,None,|d,_,row,a|{array(d,row+8,16,&a,MAX_ARRAY)?;Ok(())}).is_err());
         assert!(finite(f64::NAN).is_err());
     }
     #[test]fn dictionary_count_and_crosscheck(){
         let mut raw=table(24,48);let d=&mut raw[32..];
         p64(d,48,72);p64(d,56,1);p64(d,64,1);p64(d,72,88);p64(d,80,1);p32(d,88,123);p32(d,92,4);
-        walk(&raw,24,None,|d,_,row,a|{
+        walk("fixture",&raw,24,None,|d,_,row,a|{
             let got=skill_dict(d,row,&a)?;
             assert_eq!(got,skill_map(&BTreeMap::from([(182,123.0),(277,4.0)]))?);
             Ok(())
         }).unwrap();
         p64(&mut raw[32..],56,2);
-        assert!(walk(&raw,24,None,|d,_,row,a|{skill_dict(d,row,&a)?;Ok(())}).is_err());
+        assert!(walk("fixture",&raw,24,None,|d,_,row,a|{skill_dict(d,row,&a)?;Ok(())}).is_err());
     }
     #[test]fn schema_field_inventory(){
         assert_eq!(ATTR_CATS.fields.len(),2);
@@ -1360,12 +1413,12 @@ mod tests{
     }
     #[test]fn scalar_layout_and_presence(){
         let mut raw=table(80,16);let d=&mut raw[32..];p32(d,64,101);p64(d,56,128);p64(d,120,4);d[128..132].copy_from_slice(b"name");
-        walk(&raw,80,Some(24),|d,id,row,a|{
+        walk("fixture",&raw,80,Some(24),|d,id,row,a|{
             assert_eq!(id,101);assert_eq!(text(d,row+16,&a)?,"name");
             let f=ATTRS.fields.iter().find(|f|f.name=="categoryID").unwrap();
             assert_eq!(field(d,row,0,f,&a)?,"");Ok(())
         }).unwrap();
         p32(&mut raw[32..],64,102);
-        assert!(walk(&raw,80,Some(24),|_,_,_,_|Ok(())).is_err());
+        assert!(walk("fixture",&raw,80,Some(24),|_,_,_,_|Ok(())).is_err());
     }
 }
