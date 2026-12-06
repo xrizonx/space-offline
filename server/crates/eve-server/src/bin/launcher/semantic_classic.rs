@@ -580,6 +580,25 @@ pub(super) fn run_universe(root:&Path,client:&Path,id:&str)->R<()>{
     receipt.sync_all().map_err(|e|e.to_string())?;drop(receipt);fresh(&final_dir)?;fs::rename(&stage,&final_dir).map_err(|e|e.to_string())?;
     println!("Seven runtime-format universe files staged in out/{label}. Full bundle publication remains separate.");Ok(())
 }
+pub(super) fn moon_beacon_rows(client:&Path)->R<(Vec<String>,Vec<(String,String)>)>{
+    let content=Source::open(client,"solarsystemcontent",false)?;
+    let mut rows=BTreeMap::new();
+    for (sid,system) in content.view().entries()?{
+        for (_,planet) in system.children("planets")?{
+            for(mid,moon) in planet.children("moons")?{
+                let Some(beacon)=moon.field("miningBeacon")? else{continue;};
+                let[x,y,z]=beacon.field("position")?.ok_or("Missing moon beacon position")?.xyz()?;
+                let[mx,my,mz]=moon.position()?;
+                let delta=(x-mx).hypot(y-my).hypot(z-mz);
+                if delta>4_250_000.0+moon.optional_real("radius")?{return Err("Moon beacon position frame mismatch".into());}
+                if rows.insert(mid,format!("{mid}\t{sid}\t{x}\t{y}\t{z}\t{}",beacon.optional_id("itemID")?)).is_some(){return Err("Duplicate moon beacon".into());}
+                if rows.len()>1_000_000{return Err("Moon beacon row limit".into());}
+            }
+        }
+    }
+    if rows.is_empty(){return Err("No moon beacons in full universe".into());}
+    Ok((rows.into_values().collect(),content.pins))
+}
 pub(super) fn run_belts(root:&Path,client:&Path,id:&str)->R<()>{
     if id.len()!=32||!id.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err("Invalid belts stage ID".into());}
     super::client_verify::verify_manifest(root,client)?;super::client_maintenance::closed_ports()?;

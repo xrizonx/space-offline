@@ -20,7 +20,7 @@ $tip = New-Object Windows.Forms.ToolTip
 $tip.AutoPopDelay = 10000
 $nl=[Environment]::NewLine
 $form = New-Object Windows.Forms.Form
-$form.Text = 'SPACE OFFLINE // IN RUST WE TRUST | L7.19 preview'
+$form.Text = 'SPACE OFFLINE // IN RUST WE TRUST | L7.20 preview'
 $form.Size = New-Object Drawing.Size(1320,870)
 $form.MinimumSize = New-Object Drawing.Size(1030,700)
 $form.AutoScaleMode = 'Dpi'
@@ -59,7 +59,7 @@ $word.AutoSize = $true
 $word.Location = New-Object Drawing.Point(82,3)
 $header.Controls.Add($word)
 $tagline = New-Object Windows.Forms.Label
-$tagline.Text = '///  IN RUST WE TRUST    |    L7.19  /  WINDOWS PREVIEW'
+$tagline.Text = '///  IN RUST WE TRUST    |    L7.20  /  WINDOWS PREVIEW'
 $tagline.ForeColor = $amber
 $tagline.AutoSize = $true
 $tagline.Location = New-Object Drawing.Point(85,43)
@@ -553,6 +553,10 @@ New-Button $setup 'semanticPipeline' 'Run native semantic previews (all)' { Try-
 New-Button $setup 'conversionCheck' 'Check native launcher migration readiness' { Try-UI {
     $c=Selected-Client
     Queue-Run @((Job 'Verify prepared installation and full existing runtime bundle' @('native-conversion-check',$root,$c) 'mutation'))
+} }
+New-Button $setup 'runtimeExtensions' 'Generate wallet, deployables & moon mining' { Try-UI {
+    $c=Selected-Client
+    Queue-Run @((Job 'Native registered sections preview' @('semantic-extensions',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
 } }
 New-Button $setup 'runtimeBuiltins' 'Build and verify native core content stage' { Try-UI {
     $c=Selected-Client
@@ -1215,7 +1219,7 @@ $form.PerformLayout()
 Select-Page 0
 try {
     if ($smoke) {
-        if ($script:pages.Count -ne 6 -or $script:navButtons.Count -ne 6 -or $script:buttons.Count -ne 64) { throw 'Desktop control inventory mismatch' }
+        if ($script:pages.Count -ne 6 -or $script:navButtons.Count -ne 6 -or $script:buttons.Count -ne 65) { throw 'Desktop control inventory mismatch' }
         if ($loginButton.Enabled -or $closeClient.Enabled -or -not $passwordBox.UseSystemPasswordChar) { throw 'Desktop client controls unsafe at startup' }
         if ($botStart.Enabled -or $botStop.Enabled -or $dashboard.Enabled -or $modeBox.SelectedIndex -ne 0) { throw 'Unsafe initial admin state' }
         if (@($adminButtons + $botActionButtons + @($restartGroup) | Where-Object Enabled).Count -ne 0) { throw 'Admin actions enabled before ownership' }

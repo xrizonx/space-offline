@@ -145,6 +145,32 @@ pub(super) fn dock_locator_rows(client:&Path)->Result<(Vec<String>,Vec<(String,S
     }
     let mut pins=graphics.pins;pins.push(("types".into(),type_md5));Ok((lines,pins))
 }
+pub(super) struct DeployTypes{
+    pub(super) groups:BTreeMap<u32,u32>,
+    pub(super) injectors:Vec<String>,
+    pub(super) pins:Vec<(String,String)>,
+}
+pub(super) fn deploy_types(client:&Path)->Result<DeployTypes,String>{
+    let mut parsed=read_resources(client)?;
+    let(type_md5,types)=parsed.remove(TYPES).ok_or("Types missing")?;
+    let(group_md5,groups)=parsed.remove(GROUPS).ok_or("Groups missing")?;
+    let cats=groups.iter().filter_map(|r|r.parent.map(|c|(r.id,c))).collect::<BTreeMap<_,_>>();
+    let selected=types.iter().filter(|r|[40519,40520,45635].contains(&r.id)).collect::<Vec<_>>();
+    if selected.len()!=3{return Err("Missing skill injector or extractor type".into());}
+    let mids=selected.iter().map(|r|r.name_id).collect::<BTreeSet<_>>();
+    let(names,loc_md5,_)=super::semantic_localization::selected_messages(client,&mids)?;
+    let mut injectors=Vec::new();
+    for id in [40519,40520,45635]{
+        let row=selected.iter().find(|r|r.id==id).ok_or("Missing injector")?;
+        let group=row.parent.ok_or("Missing injector group")?;
+        let cat=cats.get(&group).ok_or("Unknown injector category")?;
+        let volume=row.details.as_ref().and_then(|d|d.volume).unwrap_or(0.0);
+        let name=names.get(&row.name_id).map(|s|s.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        injectors.push(format!("{id}\t{group}\t{cat}\t0\t{volume}\t{name}"));
+    }
+    Ok(DeployTypes{groups:types.iter().filter_map(|r|r.parent.map(|g|(r.id,g))).collect(),injectors,
+        pins:vec![("types".into(),type_md5),("groups".into(),group_md5),("en-us".into(),loc_md5)]})
+}
 fn output(path:&Path,header:&str,rows:&[Row])->Result<(),String>{
     fresh(path)?;
     let mut file=std::io::BufWriter::new(OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|e.to_string())?);

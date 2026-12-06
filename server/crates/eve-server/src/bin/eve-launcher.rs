@@ -46,6 +46,8 @@ mod semantic_localization;
 mod semantic_classic;
 #[path = "launcher/semantic_bundle.rs"]
 mod semantic_bundle;
+#[path = "launcher/semantic_extensions.rs"]
+mod semantic_extensions;
 #[path = "launcher/semantic_yaml.rs"]
 mod semantic_yaml;
 #[path = "launcher/desktop.rs"]
@@ -419,6 +421,9 @@ fn run() -> Result<(), String> {
         }
         if cmd == "semantic-skills" {
             return semantic_taxonomy::run_skills(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
+        }
+        if cmd == "semantic-extensions" {
+            return semantic_extensions::run(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);
         }
         if cmd == "semantic-builtins" {
             return semantic_bundle::run(Path::new(root),Path::new(client),confirm.to_str().ok_or("Invalid stage ID")?);

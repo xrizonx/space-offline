@@ -521,6 +521,84 @@ pub(super) fn graphic_locations(client:&Path,wanted:&BTreeSet<u32>)->Result<Grap
     })?;
     Ok(GraphicLocations{ids,locations,pins:sources.iter().map(|s|((*s).to_owned(),pins[*s].md5.clone())).collect()})
 }
+// Selected registered sections; layouts pinned in findings/pyd-schemas.tsv.
+pub(super) fn wallet_rows(client:&Path)->Result<(Vec<String>,String),String>{
+    let pins=pins_for(client,&["accountingentrytypes"])?;
+    let resources=client.parent().ok_or("Missing resource parent")?.join("ResFiles");unlinked(&resources)?;
+    let pin=&pins["accountingentrytypes"];let raw=load(&resources,pin)?;
+    let mut names=BTreeMap::new();
+    walk(&raw,40,None,|d,id,row,_|{
+        let name=u32_at(d,row+32)?;
+        if name!=0{names.insert(id,name);}Ok(())
+    })?;
+    if names.is_empty(){return Err("No named wallet entry types".into());}
+    for id in 0..=108{
+        let expected=if [100,104,105].contains(&id){None}else{Some(59792+id)};
+        if names.get(&id).copied()!=expected{return Err("Wallet entry type name run disagrees with pinned reference".into());}
+    }
+    if names.iter().any(|(&id,&mid)|id>108&&mid==59792u32.saturating_add(id)){return Err("Wallet entry type name beyond pinned run".into());}
+    Ok((names.into_iter().map(|(id,mid)|format!("{id}\t{mid}")).collect(),pin.md5.clone()))
+}
+pub(super) struct DeployRows{
+    pub(super) units:Vec<String>,
+    pub(super) metenox:String,
+    pub(super) md5:String,
+}
+fn i32_at(d:&[u8],at:usize)->Result<i32,String>{Ok(u32_at(d,at)? as i32)}
+fn f32_at(d:&[u8],at:usize)->Result<f64,String>{finite(f64::from(f32::from_bits(u32_at(d,at)?)))}
+fn opt_f32(d:&[u8],row:usize,mask:u32,bit:u32,off:usize)->Result<String,String>{
+    if mask&bit==0{Ok(String::new())}else{Ok(f32_at(d,row+off)?.to_string())}
+}
+fn unit_projection(d:&[u8],row:usize,group:u32)->Result<Option<String>,String>{
+    let mask=u32_at(d,row+1808)?;
+    let has=|bit|mask&bit!=0;
+    if group==1249{
+        if !has(1)||!has(0x80000){return Ok(None);}
+        let range=i32_at(d,row+1288)?;
+        if range<=0{return Ok(None);}
+        let decay=if has(0x400000){i32_at(d,row+1316)?}else{0};
+        let dep=has(0x1000000);
+        let (gap,gate,sec)=if dep{
+            let base=row+240;let p=u32_at(d,base+92)?;
+            (f32_at(d,base+56)?,opt_f32(d,base,p,0x200000,64)?,opt_f32(d,base,p,0x8000,32)?)
+        }else{(0.0,String::new(),String::new())};
+        return Ok(Some(format!("{group}\t{}\t{decay}\t0\t0\t0\t{gap}\t\t\t\t{range}\t{gate}\t{sec}",i32_at(d,row+1160)?)));
+    }
+    if !has(1)||!has(0x10000)||!has(0x400000)||!has(0x1000000){return Ok(None);}
+    let cargo=row+184;let deploy=row+240;let p=u32_at(d,cargo+32)?;
+    let access=if p&2!=0{i32_at(d,cargo+16)?}else{0};
+    let add=if p&8!=0{u8::from(bool_at(d,cargo+25)?)}else{0};
+    let (max,min,cycle)=if has(0x10)&&has(0x40){
+        (i32_at(d,row+1200)?.to_string(),i32_at(d,row+1204)?.to_string(),i32_at(d,row+1196)?.to_string())
+    }else{(String::new(),String::new(),String::new())};
+    Ok(Some(format!("{group}\t{}\t{}\t{access}\t{add}\t{}\t{}\t{max}\t{min}\t{cycle}\t\t\t",
+        i32_at(d,row+1160)?,i32_at(d,row+1316)?,f32_at(d,deploy+12)?,f32_at(d,deploy+56)?)))
+}
+pub(super) fn deploy_rows(client:&Path,groups:&BTreeMap<u32,u32>)->Result<DeployRows,String>{
+    let pins=pins_for(client,&["spacecomponentsbytype"])?;
+    let resources=client.parent().ok_or("Missing resource parent")?.join("ResFiles");unlinked(&resources)?;
+    let pin=&pins["spacecomponentsbytype"];
+    let mut units=BTreeMap::<u32,(u32,String)>::new();let mut moon=None;
+    walk(&load(&resources,pin)?,1824,None,|d,id,row,_|{
+        if let Some(&group)=groups.get(&id){
+            if [1246,1250,1249].contains(&group){
+                if let Some(line)=unit_projection(d,row,group)?{
+                    let replace=units.get(&group).is_none_or(|(old,_)|id<*old);
+                    if replace{units.insert(group,(id,line));}
+                }
+            }
+        }
+        if id==81826&&u32_at(d,row+1808)?&0x20!=0{
+            moon=Some(format!("81826\t{}\t81143\t{}\t{}\t",i32_at(d,row+1184)?,i32_at(d,row+1192)?,f32_at(d,row+1188)?));
+        }
+        Ok(())
+    })?;
+    let mut rows=Vec::new();
+    for group in [1246,1250,1249]{
+        match units.remove(&group){Some((_,line))=>rows.push(line),None if group==1249=>{},None=>return Err("Missing base deployable component row".into())}
+    }
+    Ok(DeployRows{units:rows,metenox:moon.ok_or("Missing Metenox autoMoonMiner component")?,md5:pin.md5.clone()})
+}
 const SKILL_STATS:[u32;3]=[275,180,181];
 pub(super) struct SkillInputs{
     pub(super) defaults:[f64;3],
