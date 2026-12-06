@@ -104,6 +104,26 @@ fn consolidate(root:&Path,client:&Path,id:&str)->Result<(),String>{
     fresh(&final_dir)?;fs::rename(&pending,&final_dir).map_err(|e|e.to_string())?;
     println!("Native built-in and selected registered sections consolidated: {} verified files. out/native-builtins-{id}; additional registered sections and publication are still blocked.",inventory.len());Ok(())
 }
+fn writer_inventory()->BTreeSet<String>{
+    SECTIONS.iter().flat_map(|(_,_,files)|files.iter().map(|f|(*f).to_owned())).collect()
+}
+fn coverage(required:&BTreeSet<String>,writers:&BTreeSet<String>)->(usize,Vec<String>,Vec<String>){
+    (required.intersection(writers).count(),required.difference(writers).cloned().collect(),writers.difference(required).cloned().collect())
+}
+// Compare against the actual verified existing full pinned manifest, not a
+// hand-maintained target count. This is writer coverage, never parity or a
+// publication authorization.
+pub(super) fn audit(root:&Path,client:&Path)->Result<(),String>{
+    super::client_maintenance::closed_ports()?;
+    let required=super::bundle_verify::verified_inventory(root,Some(client),true)?;
+    let writers=writer_inventory();
+    let(matched,missing,extra)=coverage(&required,&writers);
+    println!("Native writer inventory: {matched}/{} existing verified runtime files; {} missing, {} extra.",required.len(),missing.len(),extra.len());
+    for rel in missing{println!("MISSING WRITER {rel}");}
+    for rel in extra{println!("EXTRA WRITER {rel}");}
+    println!("Publication blocked: writer coverage is not source parity, manifest generation or transactional publication.");
+    Ok(())
+}
 pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
     if !hex(id,32){return Err("Invalid native stage ID".into());}
     semantic_classic::run_universe(root,client,id)?;
@@ -120,6 +140,12 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn inventory_coverage_reports_missing_and_extra(){
+        let required=BTreeSet::from(["types/a.tsv".to_owned(),"types/b.tsv".to_owned()]);
+        let writers=BTreeSet::from(["types/a.tsv".to_owned(),"types/c.tsv".to_owned()]);
+        assert_eq!(coverage(&required,&writers),(1,vec!["types/b.tsv".to_owned()],vec!["types/c.tsv".to_owned()]));
+        assert_eq!(writer_inventory().len(),40);
+    }
     #[test]fn source_normalization_and_inventory(){
         assert_eq!(source_name("groups").unwrap(),"res:/staticdata/groups.fsdbinary");
         assert!(source_name("../x").is_err());assert!(source_name("res:/a/../b").is_err());
