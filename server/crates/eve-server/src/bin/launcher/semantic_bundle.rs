@@ -3,7 +3,7 @@
 //! additional sections. Never write MANIFEST.tsv or out/content here.
 use std::{collections::{BTreeMap,BTreeSet},fs::{self,File,OpenOptions},io::{Read,Write},path::Path};
 use super::{unlinked,fresh,bundle_verify::{rel_path,file_rows},semantic_classic,semantic_taxonomy};
-const SECTIONS:[(&str,&str,&[&str]);8]=[
+const SECTIONS:[(&str,&str,&[&str]);9]=[
     ("universe","runtime-universe-preview-1",&["universe/regions.tsv","universe/constellations.tsv","universe/centers.tsv","universe/systems.tsv","universe/system-effects.tsv","universe/celestials.tsv","universe/dock-locators.tsv"]),
     ("belts","runtime-belts-preview-1",&["belts/rocks.tsv"]),
     ("types","runtime-types-preview-1",&["types/typedata.tsv"]),
@@ -11,7 +11,8 @@ const SECTIONS:[(&str,&str,&[&str]);8]=[
     ("planets","runtime-planets-preview-1",&["planets/pi-statics.tsv"]),
     ("extensions","runtime-extensions-preview-1",&["wallet/entry-types.tsv","deploy/units.tsv","deploy/injectors.tsv","moon/beacons.tsv","moon/metenox.tsv","skins/licenses.tsv","skins/skins.tsv"]),
     ("industry","runtime-industry-preview-1",&["fighters/abilities.tsv","fighters/slots.tsv","dbuffs/collections.tsv","dbuffs/modifiers.tsv","industry/blueprints.tsv","industry/modifier-sources.tsv","industry/target-filters.tsv"]),
-    ("catalogue","runtime-catalogue-preview-1",&["types/market.tsv","types/marketgroups.tsv","types/typelists.tsv","types/materials.tsv","types/materials-random.tsv","types/compress.tsv","agents/agents.tsv","agents/schools.tsv","agents/races.tsv","agents/bloodlines.tsv","agents/epic-arcs.tsv","agents/missions.tsv","agents/mission-messages.tsv"])
+    ("catalogue","runtime-catalogue-preview-1",&["types/market.tsv","types/marketgroups.tsv","types/typelists.tsv","types/materials.tsv","types/materials-random.tsv","types/compress.tsv","agents/agents.tsv","agents/schools.tsv","agents/races.tsv","agents/bloodlines.tsv","agents/epic-arcs.tsv","agents/missions.tsv","agents/mission-messages.tsv"]),
+    ("dungeon-resources","runtime-dungeon-resources-preview-1",&["dungeons/resources.tsv","dungeons/room-rocks.tsv"])
 ];
 fn hex(s:&str,n:usize)->bool{s.len()==n&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
 fn source_name(s:&str)->Result<String,String>{
@@ -81,7 +82,7 @@ fn consolidate(root:&Path,client:&Path,id:&str)->Result<(),String>{
     }
     if matched.len()!=sources.len(){return Err("Source missing from selected client index".into());}
     fs::create_dir(&pending).map_err(|e|e.to_string())?;
-    for dir in ["universe","belts","types","planets","wallet","deploy","moon","skins","fighters","dbuffs","industry","agents"]{fs::create_dir(pending.join(dir)).map_err(|e|e.to_string())?;}
+    for dir in ["universe","belts","types","planets","wallet","deploy","moon","skins","fighters","dbuffs","industry","agents","dungeons"]{fs::create_dir(pending.join(dir)).map_err(|e|e.to_string())?;}
     let mut text=String::from("native-builtins-1\nbuild\t3720952\nscope\tbuiltins-and-selected-extensions\npublication\tblocked\n");
     for(rel,(stage,rec)) in &inventory{
         let src=rel_path(stage,rel)?;
@@ -113,6 +114,7 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
     super::semantic_extensions::run(root,client,id)?;
     super::semantic_industry::run(root,client,id)?;
     super::semantic_catalogue::run(root,client,id)?;
+    semantic_classic::run_dungeon_resources(root,client,id)?;
     consolidate(root,client,id)
 }
 #[cfg(test)]
@@ -122,6 +124,6 @@ mod tests{
         assert_eq!(source_name("groups").unwrap(),"res:/staticdata/groups.fsdbinary");
         assert!(source_name("../x").is_err());assert!(source_name("res:/a/../b").is_err());
         let files=SECTIONS.iter().flat_map(|(_,_,f)|f.iter()).copied().collect::<BTreeSet<_>>();
-        assert_eq!(files.len(),38);
+        assert_eq!(files.len(),40);
     }
 }
