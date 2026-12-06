@@ -116,7 +116,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client",type=Path)
     parser.add_argument("--self-test",action="store_true")
-    parser.add_argument("--section",choices=("all","dogma","localization","classic","stock","existing","skills","types","universe","belts","planets","extensions","classic-more","industry","catalogue"),default="all")
+    parser.add_argument("--section",choices=("all","dogma","localization","classic","stock","existing","skills","types","universe","belts","planets","extensions","classic-more","industry","catalogue","dungeon-resources"),default="all")
     args=parser.parse_args()
     if args.self_test:
         assert escape("a\tb\\c\n")=="a\\tb\\\\c\\n"
@@ -136,7 +136,7 @@ def main():
     import dogma
     import loctable
     local=fsd.Client(str(client),str(client.parent/"ResFiles"))
-    checks=("existing","stock","localization","dogma","types","skills","classic","universe","belts","planets","extensions","classic-more","industry","catalogue") if args.section=="all" else (args.section,)
+    checks=("existing","stock","localization","dogma","types","skills","classic","universe","belts","planets","extensions","classic-more","industry","catalogue","dungeon-resources") if args.section=="all" else (args.section,)
     failed=0
     for section in checks:
         try:
@@ -176,6 +176,21 @@ def main():
                 path=ROOT/"out"/f"semantic-skills-{id}"/"types"/"skills.tsv"
                 with path.open(encoding="utf-8") as stream:
                     compare(runtime_skill_rows(stream),runtime_skill_rows(expected.splitlines()),"Runtime skills",skill_equal)
+            elif section=="dungeon-resources":
+                import content
+                import content_dungeons as cd
+                from types import SimpleNamespace
+                id=uuid.uuid4().hex
+                native(binary,"semantic-dungeon-resources",client,id)
+                stage=ROOT/"out"/f"semantic-dungeon-resources-{id}"
+                ctx=content.Ctx(SimpleNamespace(systems_list=None,client=str(client),resfiles=str(client.parent/"ResFiles")),str(stage))
+                ctx._client=local
+                bands=cd.type_bands(ctx.load(cd.BELT_ROCKS),cd.belt_bands(ctx))
+                for rel,header,records in (
+                    ("dungeons/resources.tsv",cd.H_RESOURCES,cd.resource_rows(cd._resource_tables(ctx),bands)),
+                    ("dungeons/room-rocks.tsv",cd.H_ROOM_ROCKS,cd.room_rock_rows(ctx.load(cd.ROOM_ROCKS)))):
+                    compare(rows(stage/rel,"#"+"\t".join(header)),
+                            runtime_skill_rows(content.encode_row(row) for row in records),rel)
             elif section=="catalogue":
                 import content
                 import content_types as ct
