@@ -562,6 +562,10 @@ New-Button $setup 'runtimeCatalogue' 'Generate market catalogue & agent tables' 
     $c=Selected-Client
     Queue-Run @((Job 'Native market and foundational agent tables' @('semantic-catalogue',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
 } }
+New-Button $setup 'nativeCoverage' 'Audit missing native content writers' { Try-UI {
+    $c=Selected-Client
+    Queue-Run @((Job 'Compare native writers with verified runtime manifest' @('native-content-coverage',$root,$c) 'mutation'))
+} }
 New-Button $setup 'runtimeDungeonResources' 'Generate dungeon resources & room rocks' { Try-UI {
     $c=Selected-Client
     Queue-Run @((Job 'Native dungeon resources and room rocks' @('semantic-dungeon-resources',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
