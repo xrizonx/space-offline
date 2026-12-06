@@ -255,3 +255,6 @@ The existing NPC/stations action now also stages `npc/bounty.tsv` (Dogma attribu
 
 ### L7.28 existing NPC profile writers
 The existing NPC/station action stages all six legacy NPC files plus both station files. Native rules port group grammar, faction fallback, capabilities, roles, aliases, prefix tiers, wrecks, damage, ammunition votes, tank, tags, SOF and owner mapping. Independent parity covers all eight. Consolidated inventory is 55 files; no active publication or new controls. Real client qualification remains required.
+
+### L7.29 regional NPC and trade completion
+The existing NPC/station stage now adds regional pirate assignments, home-pirate selection and corporate trades. It derives pirate membership from corporation security and kill missions, uses multi-source gate BFS and classic station ownership, preserves R3 priority/secondary/override rules, and rechecks authored override bytes during consolidation. No new controls or active content writes. Eleven staged NPC/station files; 58 consolidated runtime writers. Loot remains outstanding. Independent parity includes the three new projections; real client qualification still required.

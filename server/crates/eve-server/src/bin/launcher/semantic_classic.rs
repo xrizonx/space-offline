@@ -700,6 +700,33 @@ pub(super) fn run_more(root:&Path,client:&Path,id:&str)->R<()>{
     fresh(&final_dir)?;fs::rename(&stage,&final_dir).map_err(|e|e.to_string())?;
     println!("Additional classic sidecar preview: out/{label}. Integer-key indexes only.");Ok(())
 }
+pub(super) fn npc_region_inputs(client:&Path,corps:&BTreeMap<u32,Option<u32>>)->R<(BTreeMap<u32,(Option<u32>,Vec<u32>)>,BTreeMap<u32,(u32,Option<u32>,Vec<u32>)>,BTreeMap<u32,BTreeMap<u32,usize>>,Vec<(String,String)>)>{
+    let regions=Source::open(client,"regions",true)?;
+    let systems=Source::open(client,"systems",true)?;
+    let content=Source::open(client,"solarsystemcontent",false)?;
+    let mut rr=BTreeMap::new();let mut ss=BTreeMap::new();let mut votes=BTreeMap::new();
+    fn faction(v:View<'_>)->R<Option<u32>>{let s=v.get("factionID")?;if s.is_empty(){Ok(None)}else{Ok(Some(s.parse().map_err(|_|bad())?))}}
+    for (id,v) in regions.view().entries()?{
+        let ns=v.field("neighbours")?.map(View::list).transpose()?.unwrap_or_default().into_iter().map(|n|n.scalar()?.parse::<u32>().map_err(|_|bad())).collect::<R<Vec<_>>>()?;
+        rr.insert(id,(faction(v)?,ns));
+    }
+    for (id,v) in systems.view().entries()?{
+        let ns=v.field("neighbours")?.map(View::list).transpose()?.unwrap_or_default().into_iter().map(|n|n.id("solarSystemID")).collect::<R<Vec<_>>>()?;
+        ss.insert(id,(v.id("regionID")?,faction(v)?,ns));
+    }
+    for (id,v) in content.view().entries()?{
+        let mut owners=BTreeMap::new();
+        let mut add=|parent:View<'_>|->R<()>{
+            for(_,st)in parent.children("npcStations")?{
+                if let Some(Some(f))=corps.get(&st.optional_id("ownerID")?){*owners.entry(*f).or_insert(0usize)+=1;}
+            }Ok(())
+        };
+        if let Some(star)=v.field("star")?{add(star)?;}
+        for(_,planet)in v.children("planets")?{add(planet)?;for(_,moon)in planet.children("moons")?{add(moon)?;}}
+        if !owners.is_empty(){votes.insert(id,owners);}
+    }
+    let mut pins=regions.pins;pins.extend(systems.pins);pins.extend(content.pins);Ok((rr,ss,votes,pins))
+}
 pub(super) fn station_economy_rows(client:&Path,services:&BTreeMap<u32,String>)->R<(Vec<String>,Vec<(String,String)>)>{
     let systems=Source::open(client,"systems",true)?;
     let mut regions=BTreeMap::new();

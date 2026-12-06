@@ -202,6 +202,7 @@ def main():
             elif section=="npc-stations":
                 import content
                 import content_npc as npc
+                import content_npc_regions as regions
                 import content_econ as econ
                 from types import SimpleNamespace
                 id=uuid.uuid4().hex
@@ -211,13 +212,26 @@ def main():
                 ctx._client=local
                 selected={"npc/corporations.tsv","npc/components.tsv","npc/reactive-spawn.tsv","npc/bounty.tsv","npc/factions.tsv","npc/types.tsv"}
                 expected=[(rel,header,records) for rel,header,records,_ in npc.section(ctx) if rel in selected]
+                # Compare regional writers against the established pure rules,
+                # not against previously staged native outputs.
+                rf,rc,rd,rr,rs,rst,pset,home,hq=regions._inputs(ctx)
+                table=regions.region_pirates(rr,rs,rst,pset,home,hq)
+                if os.path.isfile(regions.OVERRIDES):
+                    with open(regions.OVERRIDES,encoding="utf-8") as stream:
+                        overrides,_=regions.parse_overrides(stream)
+                    regions.apply_overrides(table,overrides)
+                expected.extend([("npc/regions.tsv",regions.REGIONS_HEADER,regions.region_rows(table)),
+                                 ("npc/home-pirate.tsv",regions.HOME_HEADER,sorted(home.items())),
+                                 ("npc/trades.tsv",regions.TRADES_HEADER,regions.trade_rows(rc))])
                 ops=fsd.rows(local,"stationoperations")
                 expected.append(("stations/operations.tsv",econ.OPERATIONS_HEADER,econ.operation_rows(ops)))
                 data=econ.gather(ctx)
                 expected.append(("stations/stations.tsv",econ.STATIONS_HEADER,econ.station_rows(data["stations"],data["region_of"],ops)))
                 for rel,header,records in expected:
-                    cols={"npc/corporations.tsv":{6,7},"npc/reactive-spawn.tsv":{7,8},"npc/bounty.tsv":{1},"stations/operations.tsv":{4,5},"stations/stations.tsv":{6,7}}.get(rel,set())
+                    cols={"npc/corporations.tsv":{6,7},"npc/reactive-spawn.tsv":{7,8},"npc/bounty.tsv":{1},"npc/regions.tsv":{2},"npc/trades.tsv":{2},"stations/operations.tsv":{4,5},"stations/stations.tsv":{6,7}}.get(rel,set())
                     def eq(a,b):
+                        if rel=="npc/regions.tsv":
+                            return len(a)==len(b)==4 and a[:2]==b[:2] and a[3]==b[3] and math.isclose(float(a[2]),float(b[2]),rel_tol=1e-12,abs_tol=1e-12)
                         if rel=="npc/factions.tsv":
                             return len(a)==len(b)==20 and a[:8]==b[:8] and content.decode_list(a[8],float)==content.decode_list(b[8],float) and a[9:]==b[9:]
                         if rel=="npc/bounty.tsv":

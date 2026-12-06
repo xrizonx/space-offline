@@ -1041,8 +1041,7 @@ fn bounty_rows(client:&Path,read:impl Fn(&str)->Result<Vec<u8>,String>,multiplie
     walk("types",&read("types")?,152,Some(128),|d,id,r,_|{
         match groups.get(&u32_at(d,r+84)?).copied(){
             Some(11)=>{entity.insert(id);wanted.insert(id);},
-            Some(8)=>{if multipliers.contains_key(&id){wanted.insert(id);}},
-            _=>{}
+            _=>{if multipliers.contains_key(&id){wanted.insert(id);}}
         }Ok(())
     })?;
     let mut values=BTreeMap::new();
@@ -1206,8 +1205,133 @@ fn npc_profile_rows(client:&Path,read:impl Fn(&str)->Result<Vec<u8>,String>,corp
     }
     if fac_rows.is_empty()||type_rows.is_empty(){return Err("Missing NPC faction or combat rows".into());}Ok((fac_rows,type_rows,md5))
 }
-pub(super) fn npc_station_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String)>),String>{
-    let stems=["npccorporations","spacecomponentsbytype","stationoperations","groups","types","typedogma","factions","graphicids"];
+// Existing content_npc_regions.py R3 rules. Counters are ordered to
+// preserve deterministic ties. No station DB dependency for regional rules:
+// the reference uses classic solar-system content for station owners.
+type NpcRegions=BTreeMap<u32,(Option<u32>,Vec<u32>)>;
+type NpcSystems=BTreeMap<u32,(u32,Option<u32>,Vec<u32>)>;
+type NpcStationVotes=BTreeMap<u32,BTreeMap<u32,usize>>;
+type PirateWeights=BTreeMap<u32,BTreeMap<u32,(f64,&'static str)>>;
+fn pirate_argmax(c:&BTreeMap<u32,usize>)->Option<u32>{
+    let mut best=None;let mut count=0;for(&id,&n)in c{if best.is_none()||n>count{best=Some(id);count=n;}}best
+}
+fn pirate_home(kills:&[(Option<u32>,Option<u32>)],pirates:&BTreeSet<u32>)->BTreeMap<u32,u32>{
+    let mut by_pirate=BTreeMap::<u32,BTreeMap<u32,usize>>::new();
+    let mut by_enemy=BTreeMap::<u32,BTreeMap<u32,usize>>::new();
+    for &(o,e) in kills{
+        let(Some(o),Some(e))=(o,e)else{continue;};if o==e||pirates.contains(&o){continue;}
+        let target=if pirates.contains(&e){&mut by_pirate}else{&mut by_enemy};
+        *target.entry(o).or_default().entry(e).or_default()+=1;
+    }
+    let mut home=by_pirate.iter().filter_map(|(&id,c)|pirate_argmax(c).map(|e|(id,e))).collect::<BTreeMap<_,_>>();
+    let top=by_enemy.iter().filter_map(|(&id,c)|pirate_argmax(c).map(|e|(id,e))).collect::<BTreeMap<_,_>>();
+    for (&o,&e) in &top{if home.contains_key(&o){continue;}
+        let allies=home.keys().filter(|a|top.get(a)==Some(&e)).map(|&a|(a,by_enemy[&a][&e])).collect::<BTreeMap<_,_>>();
+        if let Some(a)=pirate_argmax(&allies){home.insert(o,home[&a]);}
+    }home
+}
+fn pirate_nearest(systems:&NpcSystems,stations:&NpcStationVotes,pirates:&BTreeSet<u32>)->BTreeMap<u32,BTreeSet<u32>>{
+    let mut near=BTreeMap::new();let mut frontier=BTreeMap::new();
+    for (&sid,owners) in stations{
+        if !systems.contains_key(&sid){continue;}
+        let own=owners.keys().filter(|p|pirates.contains(p)).copied().collect::<BTreeSet<_>>();
+        if !own.is_empty(){frontier.insert(sid,own);}
+    }
+    while !frontier.is_empty(){
+        near.extend(frontier.iter().map(|(&s,p)|(s,p.clone())));
+        let mut next=BTreeMap::<u32,BTreeSet<u32>>::new();
+        for(sid,own)in frontier{for &n in &systems[&sid].2{
+            if systems.contains_key(&n)&&!near.contains_key(&n){next.entry(n).or_default().extend(&own);}
+        }}frontier=next;
+    }near
+}
+fn pirate_share(votes:BTreeMap<u32,f64>,rule:&'static str)->BTreeMap<u32,(f64,&'static str)>{
+    let total=votes.values().sum::<f64>();if total==0.0{return BTreeMap::new();}
+    votes.into_iter().map(|(id,v)|(id,(v/total,rule))).collect()
+}
+fn pirate_regions(regions:&NpcRegions,systems:&NpcSystems,stations:&NpcStationVotes,pirates:&BTreeSet<u32>,home:&BTreeMap<u32,u32>,hq:&BTreeMap<u32,u32>)->PirateWeights{
+    let mut members=BTreeMap::<u32,Vec<u32>>::new();for (&sid,s) in systems{members.entry(s.0).or_default().push(sid);}
+    let mut homes=BTreeMap::<u32,BTreeSet<u32>>::new();
+    for(&p,&sid)in hq{if pirates.contains(&p){if let Some(s)=systems.get(&sid){homes.entry(s.0).or_default().insert(p);}}}
+    let mut near=None;let mut out=PirateWeights::new();
+    for(&rid,(faction,_))in regions{
+        let mut weights=BTreeMap::new();let ids=members.get(&rid).map(Vec::as_slice).unwrap_or(&[]);
+        if faction.is_none()&&homes.contains_key(&rid){for &p in &homes[&rid]{weights.insert(p,(1.0,"0"));}}
+        else if let Some(p)=faction.filter(|p|pirates.contains(p)){weights.insert(p,(1.0,"1"));}
+        else{
+            let mut owned=BTreeMap::new();
+            for sid in ids{if let Some(owners)=stations.get(sid){for (&p,&n) in owners{if pirates.contains(&p){*owned.entry(p).or_insert(0.0)+=n as f64;}}}}
+            if faction.is_none()&&!owned.is_empty(){weights=pirate_share(owned,"2");}
+            else if let Some(f)=faction{
+                let mut votes=BTreeMap::new();for sid in ids{if let Some(&p)=home.get(&systems[sid].1.filter(|v|*v!=0).unwrap_or(*f)){*votes.entry(p).or_insert(0.0)+=1.0;}}
+                weights=pirate_share(votes,"3");
+            }else{
+                let near=near.get_or_insert_with(||pirate_nearest(systems,stations,pirates));
+                let mut votes=BTreeMap::new();for sid in ids{if let Some(ps)=near.get(sid){for &p in ps{*votes.entry(p).or_insert(0.0)+=1.0/ps.len() as f64;}}}
+                weights=pirate_share(votes,"4");
+            }
+        }
+        if !weights.is_empty(){out.insert(rid,weights);}
+    }
+    for(&rid,rows)in &out{if rows.values().any(|(_,r)|*r=="0"||*r=="1"){homes.entry(rid).or_default().extend(rows.keys().copied());}}
+    for(&rid,rows)in &mut out{
+        let neighbours=std::iter::once(&rid).chain(regions[&rid].1.iter());
+        for r in neighbours{if let Some(ps)=homes.get(r){for &p in ps{rows.entry(p).or_insert((1.0/3.0,"secondary"));}}}
+    }out
+}
+pub(super) const REGION_OVERRIDE:&str="content/npc/region-pirates.tsv";
+pub(super) const REGION_SOURCE:&str="authored:/content/npc/region-pirates.tsv";
+pub(super) fn region_override(root:&Path)->Result<(Vec<(u32,u32,f64)>,String),String>{
+    let path=rel_path(root,REGION_OVERRIDE)?;
+    let mut bytes=Vec::new();File::open(path).map_err(|e|e.to_string())?.take(1_048_577).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+    if bytes.len()>1_048_576{return Err("Region overrides exceed limit".into());}
+    let hash=super::md5::digest(bytes.as_slice()).map_err(|_|"Region override hash failed")?;
+    let text=std::str::from_utf8(&bytes).map_err(|_|"Invalid override encoding")?;
+    let mut lines=text.lines().filter(|s|!s.trim().is_empty()&&!s.starts_with('#'));
+    if lines.next()!=Some("region_id\tfaction_id\tweight\twhy"){return Err("Invalid region override header".into());}
+    let mut rows=Vec::new();
+    for line in lines{
+        let cols=line.split('\t').collect::<Vec<_>>();
+        if cols.len()!=4{eprintln!("Skipping malformed region override");continue;}
+        if let(Ok(r),Ok(f),Ok(w))=(cols[0].parse::<u32>(),cols[1].parse::<u32>(),cols[2].parse::<f64>()){
+            if w.is_finite()&&w>=0.0{rows.push((r,f,w));continue;}
+        }eprintln!("Skipping malformed region override");
+    }Ok((rows,hash))
+}
+fn apply_region_overrides(table:&mut PirateWeights,rows:Vec<(u32,u32,f64)>){
+    for(r,f,w)in rows{if w==0.0{if let Some(m)=table.get_mut(&r){m.remove(&f);if m.is_empty(){table.remove(&r);}}}
+        else{table.entry(r).or_default().insert(f,(w,"override"));}}
+}
+fn npc_region_rows(root:&Path,client:&Path,read:impl Fn(&str)->Result<Vec<u8>,String>,corp_factions:&BTreeMap<u32,Option<u32>>,security:&BTreeMap<u32,f64>)->Result<(RuntimeRows,Vec<(String,String)>),String>{
+    let mut factions=BTreeMap::new();let mut hq=BTreeMap::new();
+    walk("factions",&read("factions")?,80,None,|d,id,r,_|{
+        let p=u32_at(d,r+72)?;factions.insert(id,npc_optional(d,r,p,1,32)?);hq.insert(id,u32_at(d,r+64)?);Ok(())
+    })?;
+    let mut dungeons=BTreeMap::new();
+    walk("dungeons",&read("dungeons")?,120,Some(76),|d,id,r,_|{dungeons.insert(id,npc_optional(d,r,u32_at(d,r+112)?,0x80,92)?);Ok(())})?;
+    let mut kills=Vec::new();
+    walk("missions",&read("missions")?,224,None,|d,_,r,_|{
+        let p=u32_at(d,r+216)?;
+        if p&0x4000!=0&&u32_at(d,r+160)?&2!=0{
+            if let Some(&enemy)=dungeons.get(&u32_at(d,r+144)?){kills.push((npc_optional(d,r,p,0x100,120)?,enemy));}
+        }Ok(())
+    })?;
+    let floor=security.values().copied().min_by(f64::total_cmp).ok_or("Missing corporation security values")?;
+    let enemies=kills.iter().filter_map(|&(o,e)|match(o,e){(Some(o),Some(e))if o!=e=>Some(e),_=>None}).collect::<BTreeSet<_>>();
+    let pirates=factions.iter().filter_map(|(&f,&corp)|if enemies.contains(&f)&&corp.and_then(|c|security.get(&c)).is_some_and(|s|*s==floor){Some(f)}else{None}).collect::<BTreeSet<_>>();
+    if pirates.is_empty(){return Err("No mission-derived pirate factions; check source layout".into());}
+    let home=pirate_home(&kills,&pirates);
+    let(regions,systems,stations,mut pins)=super::semantic_classic::npc_region_inputs(client,corp_factions)?;
+    let mut table=pirate_regions(&regions,&systems,&stations,&pirates,&home,&hq);
+    let(overrides,hash)=region_override(root)?;apply_region_overrides(&mut table,overrides);
+    pins.push((REGION_SOURCE.into(),hash));
+    if table.is_empty()||home.is_empty(){return Err("Missing regional NPC assignments".into());}
+    let rows=table.into_iter().flat_map(|(r,m)|m.into_iter().map(move|(f,(w,rule))|format!("{r}\t{f}\t{w}\t{rule}"))).collect();
+    let homes=home.into_iter().map(|(f,p)|format!("{f}\t{p}")).collect();
+    Ok((vec![("npc/regions.tsv","#region_id\tfaction_id\tweight\trule",rows),("npc/home-pirate.tsv","#faction_id\tpirate_faction_id",homes)],pins))
+}
+pub(super) fn npc_station_rows(root:&Path,client:&Path)->Result<(RuntimeRows,Vec<(String,String)>),String>{
+    let stems=["npccorporations","spacecomponentsbytype","stationoperations","groups","types","typedogma","factions","graphicids","missions","dungeons"];
     let pins=pins_for(client,&stems)?;
     let resources=client.parent().ok_or("Missing NPC resource parent")?.join("ResFiles");unlinked(&resources)?;
     let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing NPC source")?);
@@ -1215,14 +1339,19 @@ pub(super) fn npc_station_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,St
     let mut mids=BTreeSet::new();
     walk("npccorporations",&raw,224,None,|d,_,r,_|{mids.insert(u32_at(d,r+188)?);Ok(())})?;
     let(names,loc_md5,_)=super::semantic_localization::selected_messages(client,&mids)?;
-    let mut corps=BTreeMap::new();let mut corp_factions=BTreeMap::new();
+    let mut corps=BTreeMap::new();let mut corp_factions=BTreeMap::new();let mut security=BTreeMap::new();let mut trades=BTreeMap::new();
     walk("npccorporations",&raw,224,None,|d,id,r,a|{
         let p=u32_at(d,r+220)?;
         let name=names.get(&u32_at(d,r+188)?).map(|s|clean(s)).unwrap_or_default();
         let fields=[id.to_string(),signed_optional(d,r,p,0x100,160)?,signed_optional(d,r,p,0x40000,208)?,signed_optional(d,r,p,0x20000,204)?,
             signed_optional(d,r,p,0x200,164)?,signed_optional(d,r,p,0x40,156)?,f32_at(d,r+212)?.to_string(),finite(f64::from_bits(u64_at(d,r+96)?))?.to_string(),
             signed_optional(d,r,p,0x2000,176)?,clean(raw_text(d,r+112,&a)?),clean(raw_text(d,r+64,&a)?),opt_list(d,r,p,0x1000,88,&a)?,clean(raw_text(d,r+128,&a)?),name];
-        corp_factions.insert(id,npc_optional(d,r,p,0x100,160)?);corps.insert(id,fields.join("\t"));Ok(())
+        corp_factions.insert(id,npc_optional(d,r,p,0x100,160)?);
+        security.insert(id,finite(f64::from_bits(u64_at(d,r+96)?))?);
+        if p&8!=0{
+            let map=numeric_dict(d,r+16,16,8,16,8,&a,|pos|finite(f64::from_bits(u64_at(d,pos)?)))?;
+            trades.insert(id,map.into_iter().map(|(tid,value)|format!("{id}\t{tid}\t{value}")).collect::<Vec<_>>());
+        }corps.insert(id,fields.join("\t"));Ok(())
     })?;
     drop(raw);
     let mut components=BTreeMap::new();let mut spawns=BTreeMap::new();let mut counts=BTreeMap::new();let mut budget=0usize;let mut multipliers=BTreeMap::new();let mut component_owners=BTreeMap::new();
@@ -1266,7 +1395,10 @@ pub(super) fn npc_station_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,St
     if corps.is_empty()||components.is_empty()||ops.is_empty(){return Err("Required NPC or station data empty".into());}
     let(stations,station_pins)=super::semantic_classic::station_economy_rows(client,&services)?;
     let mut sources=stems.iter().map(|s|((*s).to_owned(),pins[*s].md5.clone())).collect::<Vec<_>>();sources.push(("en-us".into(),loc_md5));sources.extend(station_pins);
-    Ok((vec![
+    let(mut region_rows,region_pins)=npc_region_rows(root,client,&read,&corp_factions,&security)?;
+    sources.extend(region_pins);
+    region_rows.extend(vec![
+        ("npc/trades.tsv","#corp_id\ttype_id\tvalue",trades.into_values().flatten().collect()),
         ("npc/factions.tsv","#faction_id\tcorporation_id\tmilitia_corporation_id\tsystem_id\tmember_races\towner_corp_id\tgroups\twrecks\tdamage_profile\tammo_groups\ttank\ttags\tbase_prefix\telite_prefix\tcommander_prefix\tdeadspace_stems\tofficers\tsof_faction\tname\tmissile_groups",factions),
         ("npc/types.tsv","#type_id\tgroup_id\tfaction_id\tfaction_src\tcontext\tclass\ttier\talias_of\tneeds\trole",npc_types),
         ("npc/bounty.tsv","#type_id\tbounty\tmultipliers",bounty),
@@ -1275,7 +1407,8 @@ pub(super) fn npc_station_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,St
         ("npc/components.tsv","#type_id\tcomponent",components.into_values().flatten().collect()),
         ("npc/reactive-spawn.tsv","#type_id\tscope\tkey\tspawn_table_id\tinitial_fleet_type_id\towner_id\tfleet_counter_table_id\tbounty_payout_multiplier\tfriendly_response_threshold",spawns.into_values().flatten().collect()),
         ("stations/operations.tsv","#operation_id\tactivity_id\tservices\tstation_types\tmanufacturing_factor\tresearch_factor",ops.into_values().collect())
-    ],sources))
+    ]);
+    Ok((region_rows,sources))
 }
 pub(super) fn dungeon_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String)>),String>{
     let stems=["dungeons","archetypes","agentsinspace"];
@@ -1513,6 +1646,22 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
 }
 #[cfg(test)]
 mod tests{
+    #[test]fn pirate_regions_reference_rules(){
+        let pirates=BTreeSet::from([1,2]);
+        let kills=vec![(Some(10),Some(1)),(Some(10),Some(2)),(Some(10),Some(20)),(Some(11),Some(20))];
+        let home=pirate_home(&kills,&pirates);assert_eq!(home,BTreeMap::from([(10,1),(11,1)]));
+        let systems=BTreeMap::from([(100,(1000,None,vec![101])),(101,(1001,Some(10),vec![100,102])),(102,(1002,None,vec![101]))]);
+        let regions=BTreeMap::from([(1000,(None,vec![1001])),(1001,(Some(10),vec![1000,1002])),(1002,(None,vec![1001]))]);
+        let stations=BTreeMap::from([(100,BTreeMap::from([(1,1)])),(102,BTreeMap::from([(2,1)]))]);
+        let near=pirate_nearest(&systems,&stations,&pirates);
+        assert_eq!(near[&101],BTreeSet::from([1,2]));
+        let mut rows=pirate_regions(&regions,&systems,&stations,&pirates,&home,&BTreeMap::from([(1,100)]));
+        assert_eq!(rows[&1000][&1],(1.0,"0"));
+        assert_eq!(rows[&1001][&1],(1.0,"3"));
+        assert_eq!(rows[&1002][&2],(1.0,"2"));
+        apply_region_overrides(&mut rows,vec![(1000,1,0.0),(1002,1,0.25)]);
+        assert!(!rows.contains_key(&1000));assert_eq!(rows[&1002][&1],(0.25,"override"));
+    }
     #[test]fn npc_classification_legacy_rules(){
         assert_eq!(npc_group("Ghost Sites Sansha's Nation Cruiser"),Some(("Ghost Sites","sanshas","Cruiser")));
         assert_eq!(npc_group("Asteroid Blood Raiders Commander Frigate"),Some(("Asteroid","blood","Commander Frigate")));

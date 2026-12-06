@@ -21,7 +21,7 @@ pub(super) fn run_dungeons(root:&Path,client:&Path,id:&str)->Result<(),String>{
 pub(super) fn run_npc_stations(root:&Path,client:&Path,id:&str)->Result<(),String>{
     if id.len()!=32||!id.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err("Invalid NPC station stage ID".into());}
     super::client_verify::verify_manifest(root,client)?;super::client_maintenance::closed_ports()?;
-    let(rows,pins)=semantic_dogma::npc_station_rows(client)?;
+    let(rows,pins)=semantic_dogma::npc_station_rows(root,client)?;
     stage_rows(root,id,"npc-stations","runtime-npc-stations-preview-1",&["npc","stations"],rows,pins.into_iter())
 }
 fn stage_rows(root:&Path,id:&str,section:&str,version:&str,dirs:&[&str],rows:semantic_dogma::RuntimeRows,pins:impl Iterator<Item=(String,String)>)->Result<(),String>{
