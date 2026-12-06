@@ -10,17 +10,26 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
     rows.extend(agent_rows);
     let(missions,mission_pins)=semantic_dogma::mission_rows(client)?;
     rows.extend(missions);
+    stage_rows(root,id,"catalogue","runtime-catalogue-preview-1",&["types","agents"],rows,pins.into_iter().chain(station_pins).chain(agent_pins).chain(mission_pins))
+}
+pub(super) fn run_dungeons(root:&Path,client:&Path,id:&str)->Result<(),String>{
+    if id.len()!=32||!id.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err("Invalid dungeon stage ID".into());}
+    super::client_verify::verify_manifest(root,client)?;super::client_maintenance::closed_ports()?;
+    let(rows,pins)=semantic_dogma::dungeon_rows(client)?;
+    stage_rows(root,id,"dungeon-geometry","runtime-dungeon-geometry-preview-1",&["dungeons"],rows,pins.into_iter())
+}
+fn stage_rows(root:&Path,id:&str,section:&str,version:&str,dirs:&[&str],rows:semantic_dogma::RuntimeRows,pins:impl Iterator<Item=(String,String)>)->Result<(),String>{
     let mut sources=BTreeMap::new();
-    for(s,md5) in pins.into_iter().chain(station_pins).chain(agent_pins).chain(mission_pins){
+    for(s,md5) in pins{
         if let Some(old)=sources.insert(s,md5.clone()){if old!=md5{return Err("Catalogue source conflict".into());}}
     }
     unlinked(root)?;let out=root.join("out");
     match fs::create_dir(&out){Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{},Err(e)=>return Err(e.to_string())}
     unlinked(&out)?;
-    let label=format!("semantic-catalogue-{id}");let stage=out.join(format!("{label}.pending"));let final_dir=out.join(&label);
+    let label=format!("semantic-{section}-{id}");let stage=out.join(format!("{label}.pending"));let final_dir=out.join(&label);
     fresh(&stage)?;fresh(&final_dir)?;fs::create_dir(&stage).map_err(|e|e.to_string())?;
-    for dir in ["types","agents"]{fs::create_dir(stage.join(dir)).map_err(|e|e.to_string())?;}
-    let mut receipt=String::from("runtime-catalogue-preview-1\nbuild\t3720952\n");
+    for dir in dirs{fs::create_dir(stage.join(dir)).map_err(|e|e.to_string())?;}
+    let mut receipt=format!("{version}\nbuild\t3720952\n");
     for(rel,header,rows) in rows{
         let mut w=BufWriter::new(OpenOptions::new().write(true).create_new(true).open(stage.join(rel)).map_err(|e|e.to_string())?);
         writeln!(w,"{header}").map_err(|e|e.to_string())?;
@@ -38,5 +47,5 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
     let mut w=OpenOptions::new().write(true).create_new(true).open(stage.join("COMPLETE")).map_err(|e|e.to_string())?;
     w.write_all(receipt.as_bytes()).and_then(|_|w.sync_all()).map_err(|e|e.to_string())?;drop(w);
     fresh(&final_dir)?;fs::rename(&stage,&final_dir).map_err(|e|e.to_string())?;
-    println!("Catalogue and foundational agent tables staged in out/{label}. Mission definitions and messages included; full dungeon geometry remains separate.");Ok(())
+    println!("Native {section} runtime tables staged in out/{label}; no active content changed.");Ok(())
 }
