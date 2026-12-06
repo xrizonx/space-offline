@@ -17,7 +17,7 @@ fn varint(d:&[u8],at:&mut usize)->R<u64>{
         if b&128==0{return Ok(v);}
     }Err(bad())
 }
-enum Value<'a>{Null,Int(i64),Real,Text(&'a str),Blob}
+enum Value<'a>{Null,Int(i64),Real(f64),Text(&'a str),Blob}
 fn record(d:&[u8])->R<Vec<Value<'_>>>{
     let mut at=0;let header=usize::try_from(varint(d,&mut at)?).map_err(|_|bad())?;
     if header<at||header>d.len(){return Err(bad());}
@@ -30,7 +30,7 @@ fn record(d:&[u8])->R<Vec<Value<'_>>>{
         values.push(match serial{
             0=>Value::Null,8=>Value::Int(0),9=>Value::Int(1),
             1..=6=>{let mut v=if bytes[0]&128!=0{-1i64}else{0};for &b in bytes{v=(v<<8)|i64::from(b);}Value::Int(v)},
-            7=>Value::Real,x if x%2==0=>Value::Blob,
+            7=>Value::Real(f64::from_be_bytes(bytes.try_into().unwrap())),x if x%2==0=>Value::Blob,
             _=>Value::Text(std::str::from_utf8(bytes).map_err(|_|bad())?),
         });
     }
@@ -140,6 +140,83 @@ pub(super) fn cache_rows(client:&Path,stem:&str,visit:impl FnMut(u32,&str)->R<()
     let (raw,md5)=super::semantic_classic::load(client,&format!("res:/staticdata/{stem}.static"))?;
     read_cache(&raw,visit)?;Ok(md5)
 }
+// Station DB is a fixed client file, not an fsdlite resource. Read its
+// sqlite_master table and the required columns by name, never execute SQL.
+pub(super) const MAP_OBJECTS:&str="bin64/staticdata/mapObjects.db";
+pub(super) const MAP_SOURCE:&str="client:/bin64/staticdata/mapObjects.db";
+fn station_schema(sql:&str)->R<(Vec<String>,bool)>{
+    let low=sql.trim().to_ascii_lowercase();
+    if !low.starts_with("create table")||low.contains("without rowid")||low.contains("generated")||low.contains("/*")||low.contains("--"){return Err("Unsupported npcStations table layout".into());}
+    let start=low.find('(').ok_or_else(bad)?;let end=low.rfind(')').ok_or_else(bad)?;
+    if end<=start{return Err(bad());}
+    let mut items=Vec::new();let mut begin=start+1;let mut depth=0usize;let mut quote=None;
+    for (i,c) in low.char_indices().filter(|(i,_)|*i>start&&*i<end){
+        if let Some(q)=quote{if c==q{quote=None;}continue;}
+        match c{
+            '\''|'"'|'`'=>quote=Some(c),'['=>quote=Some(']'),
+            '('=>depth+=1,')'=>depth=depth.checked_sub(1).ok_or_else(bad)?,
+            ',' if depth==0=>{items.push(low[begin..i].trim());begin=i+1;},_=>{}
+        }
+    }
+    if depth!=0||quote.is_some(){return Err(bad());}items.push(low[begin..end].trim());
+    let mut cols=Vec::new();let mut alias=false;
+    for item in items{
+        let mut words=item.split_whitespace();
+        let name=words.next().ok_or_else(bad)?.trim_matches(|c:char|matches!(c,'"'|'\''|'['|']')||c as u32==96);
+        if ["constraint","primary","unique","check","foreign"].contains(&name){
+            let compact=item.chars().filter(|c|!c.is_whitespace()).collect::<String>();
+            if compact.contains("primarykey(stationid)")&&cols.iter().any(|s:&String|s=="stationid"){alias=true;}
+            continue;
+        }
+        if !name.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')||cols.iter().any(|s|s==name){return Err(bad());}
+        if name=="stationid"&&words.next()==Some("integer")&&item.contains("primary key")&&!item.contains(" desc"){alias=true;}
+        cols.push(name.to_owned());
+    }
+    if cols.is_empty()||cols.len()>64{return Err(bad());}Ok((cols,alias))
+}
+fn number(v:&Value<'_>)->R<f64>{
+    let n=match v{Value::Int(i)=>*i as f64,Value::Real(x)=>*x,_=>return Err(bad())};
+    if !n.is_finite(){return Err(bad());}Ok(n)
+}
+pub(super) type Station=(u32,u32,u32,u32,f64,f64);
+fn read_stations(raw:&[u8])->R<Vec<Station>>{
+    let db=Db::open(raw)?;let mut schema=None;
+    db.table(1,|_,v|{
+        if v.len()!=5{return Err(bad());}
+        if text(&v[0])?=="table"&&text(&v[1])?.eq_ignore_ascii_case("npcStations"){
+            if schema.is_some()||!text(&v[2])?.eq_ignore_ascii_case("npcStations"){return Err(bad());}
+            schema=Some((u32::try_from(integer(&v[3])?).map_err(|_|bad())?,station_schema(text(&v[4])?)?));
+        }Ok(())
+    })?;
+    let(root,(cols,alias))=schema.ok_or("Missing npcStations table")?;
+    let names=["stationid","solarsystemid","ownerid","operationid","reprocessingefficiency","reprocessingstationstake"];
+    let ix=names.iter().map(|k|cols.iter().position(|c|c==k).ok_or_else(||format!("Missing npcStations column {k}"))).collect::<R<Vec<_>>>()?;
+    let mut rows=BTreeMap::new();
+    db.table(root,|rowid,v|{
+        if v.len()!=cols.len(){return Err("npcStations record column count mismatch".into());}
+        let id=|i:usize|->R<u32>{
+            let n=if i==0&&alias&&matches!(v[ix[i]],Value::Null){rowid}else{integer(&v[ix[i]])?};
+            u32::try_from(n).map_err(|_|bad())
+        };
+        let station=id(0)?;let row=(station,id(1)?,id(2)?,id(3)?,number(&v[ix[4]])?,number(&v[ix[5]])?);
+        if rows.insert(station,row).is_some(){return Err("Duplicate npcStations stationID".into());}Ok(())
+    })?;
+    if rows.is_empty(){return Err("Empty npcStations table".into());}Ok(rows.into_values().collect())
+}
+pub(super) fn map_station_rows(client:&Path)->R<(Vec<Station>,String)>{
+    use std::io::Read;
+    let path=super::bundle_verify::rel_path(client,MAP_OBJECTS)?;
+    for suffix in ["-wal","-shm","-journal"]{
+        let side=path.with_file_name(format!("mapObjects.db{suffix}"));
+        if side.try_exists().map_err(|e|e.to_string())?{return Err("mapObjects.db has SQLite sidecars; close the client and restore stock database".into());}
+    }
+    let mut raw=Vec::new();
+    std::fs::File::open(path).map_err(|e|e.to_string())?.take(256*1024*1024+1).read_to_end(&mut raw).map_err(|e|e.to_string())?;
+    if raw.len()>256*1024*1024{return Err("mapObjects.db exceeds native limit".into());}
+    let rows=read_stations(&raw)?;
+    let md5=super::md5::digest(raw.as_slice()).map_err(|_|"mapObjects.db hash failed")?;
+    Ok((rows,md5))
+}
 // Strict bounded data-only JSON decoder for selected cache projections.
 pub(super) enum Json{Null,Bool(bool),Int(i64),Number(f64),Text(String),List(Vec<Json>),Object(BTreeMap<String,Json>)}
 struct Parser<'a>{d:&'a[u8],at:usize,left:usize}
@@ -215,6 +292,14 @@ impl Json{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn station_schema_and_real_values(){
+        let(c,alias)=station_schema("CREATE TABLE npcStations (stationID INTEGER PRIMARY KEY, solarSystemID INTEGER, ownerID INT, operationID INT, reprocessingEfficiency REAL, reprocessingStationsTake REAL, CHECK (operationID >= 0))").unwrap();
+        assert!(alias);assert_eq!(c.len(),6);assert_eq!(c[5],"reprocessingstationstake");
+        assert!(station_schema("CREATE TABLE npcStations (stationID INTEGER) WITHOUT ROWID").is_err());
+        assert!(station_schema("CREATE TABLE npcStations (stationID INT, stationID INT)").is_err());
+        let mut raw=vec![2,7];raw.extend(0.125f64.to_be_bytes());
+        assert_eq!(number(&record(&raw).unwrap()[0]).unwrap(),0.125);
+    }
     #[test]fn record_and_json_bounds(){
         let bytes=[4,1,17,0,7,b'{',b'}'];
         let v=record(&bytes).unwrap();assert_eq!(integer(&v[0]).unwrap(),7);assert_eq!(text(&v[1]).unwrap(),"{}");

@@ -1007,8 +1007,66 @@ fn numeric_dict<T:PartialEq>(d:&[u8],slot:usize,int_stride:usize,int_off:usize,s
     if best.any(|(_,other)|other!=map){return Err("Ambiguous numeric dictionary layout".into());}
     Ok(map)
 }
+// Bounty owner multipliers follow the legacy cFSD numeric dictionary
+// decoder: test both numeric key layouts and f32/f64 value widths. Reject
+// non-finite/denormal doubles, choose the best packing, then prefer the
+// reference schema's f64 when the width is otherwise indistinguishable.
+fn bounty_multipliers(d:&[u8],slot:usize,a:&Arena<'_>)->Result<BTreeMap<i32,f64>,String>{
+    let(_,nb)=array(d,slot,8,a,MAX_ARRAY)?;
+    let mut candidates=Vec::new();
+    for (string,double,stride,off) in [(false,true,16,8),(false,false,8,4),(true,true,16,8),(true,false,16,8)]{
+        let result=(||->Result<(usize,BTreeMap<i32,f64>),String>{
+            let(spans,packed)=bucket_spans(d,slot,stride,a)?;
+            let mut out=BTreeMap::new();
+            for(b,start,n) in spans{for i in 0..n{
+                let pos=start+i*stride;
+                let key=if string{raw_text(d,pos,a)?.parse::<i32>().map_err(|_|"Invalid bounty owner key")?}
+                    else{let k=u32_at(d,pos)?;if nb==0||k as usize%nb!=b{return Err("Bounty owner bucket mismatch".into());}k as i32};
+                let v=if double{finite(f64::from_bits(u64_at(d,pos+off)?))?}else{f32_at(d,pos+off)?};
+                if double&&v!=0.0&&(v.abs()<1e-300||v.abs()>1e300){return Err("Implausible bounty multiplier double".into());}
+                if out.insert(key,v).is_some(){return Err("Duplicate bounty owner".into());}
+            }}
+            Ok((packed,out))
+        })();
+        if let Ok((packed,map))=result{candidates.push((packed,string,double,map));}
+    }
+    candidates.sort_by_key(|c|(c.0,c.1,c.2));
+    candidates.pop().map(|c|c.3).ok_or("Unsupported bounty multiplier layout".into())
+}
+fn bounty_rows(client:&Path,read:impl Fn(&str)->Result<Vec<u8>,String>,multipliers:BTreeMap<u32,BTreeMap<i32,f64>>)->Result<Vec<String>,String>{
+    let _=client;
+    let mut groups=BTreeMap::new();
+    walk("groups",&read("groups")?,32,Some(8),|d,id,r,_|{groups.insert(id,u32_at(d,r+4)?);Ok(())})?;
+    let mut entity=BTreeSet::new();let mut wanted=BTreeSet::new();
+    walk("types",&read("types")?,152,Some(128),|d,id,r,_|{
+        match groups.get(&u32_at(d,r+84)?).copied(){
+            Some(11)=>{entity.insert(id);wanted.insert(id);},
+            Some(8)=>{if multipliers.contains_key(&id){wanted.insert(id);}},
+            _=>{}
+        }Ok(())
+    })?;
+    let mut values=BTreeMap::new();
+    walk("typedogma",&read("typedogma")?,24,None,|d,id,r,a|{
+        if !wanted.contains(&id){return Ok(());}
+        let(p,n)=array(d,r+8,16,&a,MAX_ARRAY)?;
+        for i in 0..n{
+            let at=p+i*16;
+            if u32_at(d,at+8)?==481&&values.insert(id,finite(f64::from_bits(u64_at(d,at)?))?).is_some(){return Err("Duplicate bounty attribute".into());}
+        }Ok(())
+    })?;
+    entity.extend(multipliers.keys().copied());
+    let mut rows=Vec::new();
+    for id in entity{
+        let bounty=values.get(&id).copied().unwrap_or(0.0);
+        let m=multipliers.get(&id);
+        if bounty>0.0||m.is_some_and(|v|!v.is_empty()){
+            let encoded=m.map(|m|m.iter().map(|(k,v)|format!("{k}={v}")).collect::<Vec<_>>().join(";")).unwrap_or_default();
+            rows.push(format!("{id}\t{bounty}\t{encoded}"));
+        }
+    }Ok(rows)
+}
 pub(super) fn npc_station_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String)>),String>{
-    let stems=["npccorporations","spacecomponentsbytype","stationoperations"];
+    let stems=["npccorporations","spacecomponentsbytype","stationoperations","groups","types","typedogma"];
     let pins=pins_for(client,&stems)?;
     let resources=client.parent().ok_or("Missing NPC resource parent")?.join("ResFiles");unlinked(&resources)?;
     let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing NPC source")?);
@@ -1026,7 +1084,7 @@ pub(super) fn npc_station_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,St
         corps.insert(id,fields.join("\t"));Ok(())
     })?;
     drop(raw);
-    let mut components=BTreeMap::new();let mut spawns=BTreeMap::new();let mut counts=BTreeMap::new();let mut budget=0usize;
+    let mut components=BTreeMap::new();let mut spawns=BTreeMap::new();let mut counts=BTreeMap::new();let mut budget=0usize;let mut multipliers=BTreeMap::new();
     let total=walk("spacecomponentsbytype",&read("spacecomponentsbytype")?,1824,None,|d,id,r,a|{
         let mut rows=Vec::new();
         for name in component_names(d,r)?{
@@ -1034,6 +1092,10 @@ pub(super) fn npc_station_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,St
             dungeon_row_push(&mut rows,format!("{id}\t{name}"),&mut budget)?;
         }
         components.insert(id,rows);
+        if u32_at(d,r+1808)?&0x80000000!=0{
+            let m=bounty_multipliers(d,r+336,&a)?;
+            if !m.is_empty(){multipliers.insert(id,m);}
+        }
         if u32_at(d,r+1816)?&0x40!=0{
             let base=r+696;let p=u32_at(d,base+140)?;let fields=npc_spawn_fields(d,base,true)?;
             let mut rows=Vec::new();
@@ -1050,16 +1112,20 @@ pub(super) fn npc_station_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,St
         Ok(())
     })?;
     if total>100&&counts.iter().any(|(name,n)|*n==total&&*name!="destinyServerBallClass"){return Err("Unexpected universal NPC component: pinned presence layout mismatch".into());}
-    let mut ops=BTreeMap::new();
+    let bounty=bounty_rows(client,&read,multipliers)?;
+    let mut ops=BTreeMap::new();let mut services=BTreeMap::new();
     walk("stationoperations",&read("stationoperations")?,88,None,|d,id,r,a|{
         let p=u32_at(d,r+80)?;
         let types=if p&2!=0{numeric_dict(d,r+32,8,4,16,8,&a,|pos|i32_at(d,pos))?.into_iter().map(|(k,v)|format!("{k}={v}")).collect::<Vec<_>>().join(";")}else{String::new()};
         let fields=[id.to_string(),i32_at(d,r+48)?.to_string(),id_list(d,r+24,&a)?,types,finite(f64::from_bits(u64_at(d,r+8)?))?.to_string(),finite(f64::from_bits(u64_at(d,r+16)?))?.to_string()];
-        ops.insert(id,fields.join("\t"));Ok(())
+        services.insert(id,fields[2].clone());ops.insert(id,fields.join("\t"));Ok(())
     })?;
     if corps.is_empty()||components.is_empty()||ops.is_empty(){return Err("Required NPC or station data empty".into());}
-    let mut sources=stems.iter().map(|s|((*s).to_owned(),pins[*s].md5.clone())).collect::<Vec<_>>();sources.push(("en-us".into(),loc_md5));
+    let(stations,station_pins)=super::semantic_classic::station_economy_rows(client,&services)?;
+    let mut sources=stems.iter().map(|s|((*s).to_owned(),pins[*s].md5.clone())).collect::<Vec<_>>();sources.push(("en-us".into(),loc_md5));sources.extend(station_pins);
     Ok((vec![
+        ("npc/bounty.tsv","#type_id\tbounty\tmultipliers",bounty),
+        ("stations/stations.tsv","#station_id\tsystem_id\tregion_id\towner_id\toperation_id\tservices\treproc_eff\treproc_take",stations),
         ("npc/corporations.tsv","#corp_id\tfaction_id\tstation_id\tsystem_id\tfriend_id\tenemy_id\ttax_rate\tmin_security\tmain_activity_id\tsize\textent\tlp_offer_tables\tticker\tname",corps.into_values().collect()),
         ("npc/components.tsv","#type_id\tcomponent",components.into_values().flatten().collect()),
         ("npc/reactive-spawn.tsv","#type_id\tscope\tkey\tspawn_table_id\tinitial_fleet_type_id\towner_id\tfleet_counter_table_id\tbounty_payout_multiplier\tfriendly_response_threshold",spawns.into_values().flatten().collect()),
@@ -1302,6 +1368,14 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
 }
 #[cfg(test)]
 mod tests{
+    #[test]fn bounty_multiplier_width_and_bounds(){
+        let mut d=vec![0u8;256];p64(&mut d,0,40);p64(&mut d,8,1);p64(&mut d,32,1);
+        p64(&mut d,40,64);p64(&mut d,56,1);p32(&mut d,64,7);p32(&mut d,68,0);
+        p64(&mut d,72,1.25f64.to_bits());
+        assert_eq!(bounty_multipliers(&d,0,&Arena{ranges:&[24..256]}).unwrap(),BTreeMap::from([(7,1.25)]));
+        p64(&mut d,8,2);
+        assert!(bounty_multipliers(&d,0,&Arena{ranges:&[24..256]}).is_err());
+    }
     #[test]fn npc_component_presence_corrections(){
         let mut d=vec![0u8;1824];
         p32(&mut d,1808,0x80000000|0x04000000);

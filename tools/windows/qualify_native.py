@@ -209,12 +209,17 @@ def main():
                 stage=ROOT/"out"/f"semantic-npc-stations-{id}"
                 ctx=content.Ctx(SimpleNamespace(systems_list=None,client=str(client),resfiles=str(client.parent/"ResFiles")),str(stage))
                 ctx._client=local
-                selected={"npc/corporations.tsv","npc/components.tsv","npc/reactive-spawn.tsv"}
+                selected={"npc/corporations.tsv","npc/components.tsv","npc/reactive-spawn.tsv","npc/bounty.tsv"}
                 expected=[(rel,header,records) for rel,header,records,_ in npc.section(ctx) if rel in selected]
-                expected.append(("stations/operations.tsv",econ.OPERATIONS_HEADER,econ.operation_rows(fsd.rows(local,"stationoperations"))))
+                ops=fsd.rows(local,"stationoperations")
+                expected.append(("stations/operations.tsv",econ.OPERATIONS_HEADER,econ.operation_rows(ops)))
+                data=econ.gather(ctx)
+                expected.append(("stations/stations.tsv",econ.STATIONS_HEADER,econ.station_rows(data["stations"],data["region_of"],ops)))
                 for rel,header,records in expected:
-                    cols={"npc/corporations.tsv":{6,7},"npc/reactive-spawn.tsv":{7,8},"stations/operations.tsv":{4,5}}.get(rel,set())
+                    cols={"npc/corporations.tsv":{6,7},"npc/reactive-spawn.tsv":{7,8},"npc/bounty.tsv":{1},"stations/operations.tsv":{4,5},"stations/stations.tsv":{6,7}}.get(rel,set())
                     def eq(a,b):
+                        if rel=="npc/bounty.tsv":
+                            return len(a)==len(b)==3 and a[0]==b[0] and float(a[1])==float(b[1]) and content.decode_map(a[2])==content.decode_map(b[2])
                         return len(a)==len(b) and all(float(x)==float(y) if i in cols and x and y else x==y for i,(x,y) in enumerate(zip(a,b)))
                     compare(rows(stage/rel,"#"+"\t".join(header)),runtime_skill_rows(content.encode_row(row) for row in records),rel,eq)
             elif section=="dungeon-geometry":

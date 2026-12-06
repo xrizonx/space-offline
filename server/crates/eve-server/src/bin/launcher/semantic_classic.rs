@@ -700,6 +700,20 @@ pub(super) fn run_more(root:&Path,client:&Path,id:&str)->R<()>{
     fresh(&final_dir)?;fs::rename(&stage,&final_dir).map_err(|e|e.to_string())?;
     println!("Additional classic sidecar preview: out/{label}. Integer-key indexes only.");Ok(())
 }
+pub(super) fn station_economy_rows(client:&Path,services:&BTreeMap<u32,String>)->R<(Vec<String>,Vec<(String,String)>)>{
+    let systems=Source::open(client,"systems",true)?;
+    let mut regions=BTreeMap::new();
+    for(sid,row) in systems.view().entries()?{regions.insert(sid,row.optional_id("regionID")?);}
+    let(stations,md5)=super::semantic_sqlite::map_station_rows(client)?;
+    let mut out=Vec::with_capacity(stations.len());
+    for(id,system,owner,op,eff,take) in stations{
+        let region=regions.get(&system).filter(|v|**v!=0).map(u32::to_string).unwrap_or_default();
+        let svc=services.get(&op).map(String::as_str).unwrap_or("");
+        out.push(format!("{id}\t{system}\t{region}\t{owner}\t{op}\t{svc}\t{eff}\t{take}"));
+    }
+    let mut pins=systems.pins;pins.push((super::semantic_sqlite::MAP_SOURCE.into(),md5));
+    Ok((out,pins))
+}
 pub(super) fn station_system_rows(client:&Path)->R<(BTreeMap<u32,u32>,Vec<(String,String)>)>{
     let content=Source::open(client,"solarsystemcontent",false)?;
     let mut out=BTreeMap::new();

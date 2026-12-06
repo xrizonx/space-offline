@@ -14,10 +14,11 @@ const SECTIONS:[(&str,&str,&[&str]);11]=[
     ("catalogue","runtime-catalogue-preview-1",&["types/market.tsv","types/marketgroups.tsv","types/typelists.tsv","types/materials.tsv","types/materials-random.tsv","types/compress.tsv","agents/agents.tsv","agents/schools.tsv","agents/races.tsv","agents/bloodlines.tsv","agents/epic-arcs.tsv","agents/missions.tsv","agents/mission-messages.tsv"]),
     ("dungeon-resources","runtime-dungeon-resources-preview-1",&["dungeons/resources.tsv","dungeons/room-rocks.tsv"]),
     ("dungeon-geometry","runtime-dungeon-geometry-preview-1",&["dungeons/dungeons.tsv","dungeons/rooms.tsv","dungeons/objects.tsv","dungeons/gates.tsv","dungeons/spawns.tsv","dungeons/archetypes.tsv","dungeons/agents-in-space.tsv"]),
-    ("npc-stations","runtime-npc-stations-preview-1",&["npc/corporations.tsv","npc/components.tsv","npc/reactive-spawn.tsv","stations/operations.tsv"])
+    ("npc-stations","runtime-npc-stations-preview-1",&["npc/corporations.tsv","npc/components.tsv","npc/reactive-spawn.tsv","npc/bounty.tsv","stations/operations.tsv","stations/stations.tsv"])
 ];
 fn hex(s:&str,n:usize)->bool{s.len()==n&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
 fn source_name(s:&str)->Result<String,String>{
+    if s==super::semantic_sqlite::MAP_SOURCE{return Ok(s.to_owned());}
     if s=="en-us"{return Ok("res:/localizationfsd/localization_fsd_en-us.pickle".into());}
     let resource=if s.starts_with("res:/"){s.to_owned()}else{format!("res:/staticdata/{s}.fsdbinary")};
     let Some(rel)=resource.strip_prefix("res:/")else{return Err("Bad source resource".into());};
@@ -81,6 +82,13 @@ fn consolidate(root:&Path,client:&Path,id:&str)->Result<(),String>{
         if size>256*1024*1024||path.metadata().map_err(|e|e.to_string())?.len()!=size{return Err("Source size changed or exceeds bound".into());}
         let actual=super::md5::digest(File::open(path).map_err(|e|e.to_string())?.take(size+1)).map_err(|_|"Source hash failed")?;
         if !actual.eq_ignore_ascii_case(md5){return Err("Source bytes changed since native staging".into());}
+    }
+    // Non-resource station database is bound to the receipt by its local
+    // bytes, not asserted to have an independently published stock hash.
+    if let Some(expected)=sources.get(super::semantic_sqlite::MAP_SOURCE){
+        let(_,actual)=super::semantic_sqlite::map_station_rows(client)?;
+        if !actual.eq_ignore_ascii_case(expected){return Err("mapObjects.db changed since station staging".into());}
+        matched.insert(super::semantic_sqlite::MAP_SOURCE.to_owned());
     }
     if matched.len()!=sources.len(){return Err("Source missing from selected client index".into());}
     fs::create_dir(&pending).map_err(|e|e.to_string())?;
@@ -148,12 +156,12 @@ mod tests{
         let required=BTreeSet::from(["types/a.tsv".to_owned(),"types/b.tsv".to_owned()]);
         let writers=BTreeSet::from(["types/a.tsv".to_owned(),"types/c.tsv".to_owned()]);
         assert_eq!(coverage(&required,&writers),(1,vec!["types/b.tsv".to_owned()],vec!["types/c.tsv".to_owned()]));
-        assert_eq!(writer_inventory().len(),51);
+        assert_eq!(writer_inventory().len(),53);
     }
     #[test]fn source_normalization_and_inventory(){
         assert_eq!(source_name("groups").unwrap(),"res:/staticdata/groups.fsdbinary");
         assert!(source_name("../x").is_err());assert!(source_name("res:/a/../b").is_err());
         let files=SECTIONS.iter().flat_map(|(_,_,f)|f.iter()).copied().collect::<BTreeSet<_>>();
-        assert_eq!(files.len(),51);
+        assert_eq!(files.len(),53);
     }
 }
