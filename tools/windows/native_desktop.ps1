@@ -558,6 +558,10 @@ New-Button $setup 'classicMore' 'Extract additional classic sidecars & indexes' 
     $c=Selected-Client
     Queue-Run @((Job 'Additional classic sidecars' @('semantic-classic-more',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
 } }
+New-Button $setup 'runtimeCatalogue' 'Generate market catalogue & agent tables' { Try-UI {
+    $c=Selected-Client
+    Queue-Run @((Job 'Native market and foundational agent tables' @('semantic-catalogue',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
+} }
 New-Button $setup 'runtimeIndustry' 'Generate fighters, warfare buffs & blueprints' { Try-UI {
     $c=Selected-Client
     Queue-Run @((Job 'Native fighters, buffs and industry inputs' @('semantic-industry',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
@@ -568,7 +572,7 @@ New-Button $setup 'runtimeExtensions' 'Generate wallet, deployables, moon & SKIN
 } }
 New-Button $setup 'runtimeBuiltins' 'Build and verify native core content stage' { Try-UI {
     $c=Selected-Client
-    if ([Windows.Forms.MessageBox]::Show('Generate all four built-in runtime sections, verify their receipts and consolidate twenty-five files including selected registered sections? Existing out/content will not be replaced. Remaining registered sections are not yet supported.','Native built-in content stage','YesNo','Information') -eq 'Yes') {
+    if ([Windows.Forms.MessageBox]::Show('Generate all four built-in runtime sections, verify their receipts and consolidate thirty-six files including selected registered sections? Existing out/content will not be replaced. Remaining registered sections are not yet supported.','Native built-in content stage','YesNo','Information') -eq 'Yes') {
         Queue-Run @((Job 'Assemble verified native built-in content stage' @('semantic-builtins',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
     }
 } }
@@ -1227,7 +1231,7 @@ $form.PerformLayout()
 Select-Page 0
 try {
     if ($smoke) {
-        if ($script:pages.Count -ne 6 -or $script:navButtons.Count -ne 6 -or $script:buttons.Count -ne 67) { throw 'Desktop control inventory mismatch' }
+        if ($script:pages.Count -ne 6 -or $script:navButtons.Count -ne 6 -or $script:buttons.Count -ne 68) { throw 'Desktop control inventory mismatch' }
         if ($loginButton.Enabled -or $closeClient.Enabled -or -not $passwordBox.UseSystemPasswordChar) { throw 'Desktop client controls unsafe at startup' }
         if ($botStart.Enabled -or $botStop.Enabled -or $dashboard.Enabled -or $modeBox.SelectedIndex -ne 0) { throw 'Unsafe initial admin state' }
         if (@($adminButtons + $botActionButtons + @($restartGroup) | Where-Object Enabled).Count -ne 0) { throw 'Admin actions enabled before ownership' }

@@ -599,6 +599,151 @@ pub(super) fn deploy_rows(client:&Path,groups:&BTreeMap<u32,u32>)->Result<Deploy
     }
     Ok(DeployRows{units:rows,metenox:moon.ok_or("Missing Metenox autoMoonMiner component")?,md5:pin.md5.clone()})
 }
+// Runtime catalogue and starter-agent projections. All offsets from the
+// verified record-relative layouts in findings/pyd-schemas.tsv.
+pub(super) type RuntimeRows=Vec<(&'static str,&'static str,Vec<String>)>;
+fn id_list(d:&[u8],slot:usize,a:&Range<usize>)->Result<String,String>{
+    let(p,n)=array(d,slot,4,a,MAX_ARRAY)?;
+    let mut out=Vec::with_capacity(n);
+    for i in 0..n{out.push(u32_at(d,p+i*4)?.to_string());}
+    Ok(out.join(","))
+}
+fn opt_list(d:&[u8],row:usize,mask:u32,bit:u32,off:usize,a:&Range<usize>)->Result<String,String>{
+    if mask&bit==0{Ok(String::new())}else{id_list(d,row+off,a)}
+}
+fn lookup_id(m:&BTreeMap<u32,u32>,id:u32)->String{m.get(&id).map(u32::to_string).unwrap_or_default()}
+fn signed_optional(d:&[u8],row:usize,mask:u32,bit:u32,off:usize)->Result<String,String>{
+    if mask&bit==0{Ok(String::new())}else{Ok(i32_at(d,row+off)?.to_string())}
+}
+pub(super) fn catalogue_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String)>),String>{
+    let stems=["types","groups","marketgroups","typelist","typematerials","compressibletypes"];
+    let pins=pins_for(client,&stems)?;
+    let resources=client.parent().ok_or("Missing resource parent")?.join("ResFiles");unlinked(&resources)?;
+    let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing catalogue source")?);
+    let mut categories=BTreeMap::new();
+    walk(&read("groups")?,32,Some(8),|d,id,row,_|{categories.insert(id,u32_at(d,row+4)?);Ok(())})?;
+    let mut market=BTreeMap::new();
+    walk(&read("types")?,152,None,|d,id,row,_|{
+        let pres=u32_at(d,row+148)?;let group=u32_at(d,row+84)?;
+        let base=if pres&1!=0{finite(f64::from_bits(u64_at(d,row+8)?))?}else{0.0};
+        let portion=if pres&0x4000!=0{let n=u64_at(d,row+40)? as i64;if n==0{1}else{n}}else{1};
+        let published=if pres&0x8000!=0{u8::from(bool_at(d,row+145)?)}else{0};
+        let mut fields=vec![id.to_string(),group.to_string(),lookup_id(&categories,group),signed_optional(d,row,pres,0x400,96)?,base.to_string()];
+        for(bit,off) in [(0x1000,100),(0x2000,104),(0x200000,124),(0x400000,136),(0x20,72),(0x40000,116),(0x1000000,140)]{
+            fields.push(signed_optional(d,row,pres,bit,off)?);
+        }
+        fields.push(portion.to_string());fields.push(published.to_string());market.insert(id,fields.join("\t"));Ok(())
+    })?;
+    let types=market.keys().copied().collect::<BTreeSet<_>>();
+    let mut groups=BTreeMap::new();let mut mids=BTreeSet::new();
+    walk(&read("marketgroups")?,28,None,|d,id,row,_|{
+        let p=u32_at(d,row+24)?;let mid=u32_at(d,row+12)?;mids.insert(mid);
+        groups.insert(id,(format!("{id}\t{}\t{}\t{}",signed_optional(d,row,p,4,16)?,u8::from(bool_at(d,row+20)?),signed_optional(d,row,p,2,8)?),mid));Ok(())
+    })?;
+    let(names,loc_md5,_)=super::semantic_localization::selected_messages(client,&mids)?;
+    let mut lists=BTreeMap::new();
+    walk(&read("typelist")?,88,None,|d,id,row,a|{
+        let mut fields=vec![id.to_string()];
+        for off in [56,48,40,32,24,16]{fields.push(id_list(d,row+off,&a)?);}
+        lists.insert(id,fields.join("\t"));Ok(())
+    })?;
+    let mut plain=BTreeMap::new();let mut random=BTreeMap::new();let mut count=0usize;
+    walk(&read("typematerials")?,32,None,|d,id,row,a|{
+        reference(&types,id)?;
+        let(p,n)=array(d,row+8,8,&a,MAX_ARRAY)?;
+        let mut rows=Vec::new();
+        for i in 0..n{let at=p+i*8;let t=u32_at(d,at)?;reference(&types,t)?;rows.push(format!("{id}\t{t}\t{}",i32_at(d,at+4)?));}
+        count=count.checked_add(n).ok_or("Material count overflow")?;plain.insert(id,rows);
+        if u32_at(d,row+24)?&1!=0{
+            let(p,n)=array(d,row+16,12,&a,MAX_ARRAY)?;let mut rows=Vec::new();
+            for i in 0..n{
+                let at=p+i*12;let t=u32_at(d,at)?;reference(&types,t)?;
+                let lo=i32_at(d,at+8)?;let hi=i32_at(d,at+4)?;
+                if lo>hi{return Err("Random material quantity order".into());}
+                rows.push(format!("{id}\t{t}\t{lo}\t{hi}"));
+            }count=count.checked_add(n).ok_or("Material count overflow")?;random.insert(id,rows);
+        }
+        if count>2_000_000{return Err("Material row budget".into());}Ok(())
+    })?;
+    let mut compressed=BTreeMap::new();
+    walk(&read("compressibletypes")?,8,None,|d,id,row,_|{
+        let t=u32_at(d,row+4)?;reference(&types,id)?;reference(&types,t)?;compressed.insert(id,format!("{id}\t{t}"));Ok(())
+    })?;
+    // Existing verified 3720952 counts (tools/content_types.py).
+    if (market.len(),groups.len(),lists.len(),compressed.len())!=(53941,2125,477,220){return Err("Pinned catalogue count mismatch".into());}
+    let mut sources=stems.iter().map(|s|((*s).to_owned(),pins[*s].md5.clone())).collect::<Vec<_>>();sources.push(("en-us".into(),loc_md5));
+    Ok((vec![
+        ("types/market.tsv","#type_id\tgroup_id\tcategory_id\tmarket_group_id\tbase_price\tmeta_group_id\tmeta_level\ttech_level\tvariation_parent_type_id\tfaction_id\trace_id\twreck_type_id\tportion_size\tpublished",market.into_values().collect()),
+        ("types/marketgroups.tsv","#market_group_id\tparent_id\thas_types\ticon_id\tname",groups.into_values().map(|(s,mid)|format!("{s}\t{}",names.get(&mid).map(|s|clean(s)).unwrap_or_default())).collect()),
+        ("types/typelists.tsv","#list_id\tinc_types\tinc_groups\tinc_cats\texc_types\texc_groups\texc_cats",lists.into_values().collect()),
+        ("types/materials.tsv","#type_id\tmaterial_type_id\tquantity",plain.into_values().flatten().collect()),
+        ("types/materials-random.tsv","#type_id\tmaterial_type_id\tqmin\tqmax",random.into_values().flatten().collect()),
+        ("types/compress.tsv","#type_id\tcompressed_type_id",compressed.into_values().collect())
+    ],sources))
+}
+pub(super) fn agent_rows(client:&Path,stations:&BTreeMap<u32,u32>)->Result<(RuntimeRows,Vec<(String,String)>),String>{
+    let stems=["npccharacters","npccorporations","schools","schoolmap","races","bloodlines","epicarcs"];
+    let pins=pins_for(client,&stems)?;
+    let resources=client.parent().ok_or("Missing resource parent")?.join("ResFiles");unlinked(&resources)?;
+    let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing agent source")?);
+    let mut corps=BTreeMap::new();
+    walk(&read("npccorporations")?,224,None,|d,id,row,_|{
+        if u32_at(d,row+220)?&0x100!=0{corps.insert(id,u32_at(d,row+160)?);}Ok(())
+    })?;
+    let mut agents=BTreeMap::new();
+    walk(&read("npccharacters")?,136,None,|d,id,row,a|{
+        let p=u32_at(d,row+128)?;if p&1==0{return Ok(());}
+        let corp=u32_at(d,row+80)?;let station=if p&0x100!=0{Some(u32_at(d,row+112)?)}else{None};
+        let sys=station.and_then(|v|stations.get(&v)).map(u32::to_string).unwrap_or_default();
+        let base=row+8;let story=opt_list(d,base,u32_at(d,base+24)?,1,0,&a)?;
+        agents.insert(id,format!("{id}\t{}\t{}\t{}\t{corp}\t{}\t{}\t{sys}\t{}\t{story}",u32_at(d,base+16)?,u32_at(d,base+8)?,u32_at(d,base+12)?,lookup_id(&corps,corp),station.map(|s|s.to_string()).unwrap_or_default(),u8::from(bool_at(d,base+20)?)));Ok(())
+    })?;
+    let mut schoolmap=BTreeMap::new();
+    // schoolmap keys are row indices. Preserve the last row by key.
+    let mut map_rows=BTreeMap::new();
+    walk(&read("schoolmap")?,12,None,|d,id,row,_|{map_rows.insert(id,(u32_at(d,row+4)?,u32_at(d,row+8)?));Ok(())})?;
+    for(sid,sys) in map_rows.into_values(){schoolmap.insert(sid,sys);}
+    let mut schools=BTreeMap::new();
+    walk(&read("schools")?,64,None,|d,id,row,a|{
+        let p=u32_at(d,row+60)?;
+        let starter=if p&0x10!=0{u8::from(bool_at(d,row+56)?)}else{0};
+        schools.insert(id,format!("{id}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{starter}",u32_at(d,row+32)?,u32_at(d,row+48)?,u32_at(d,row+24)?,lookup_id(&schoolmap,id),opt_list(d,row,p,0x20,16,&a)?,opt_list(d,row,p,1,8,&a)?,u32_at(d,row+44)?));Ok(())
+    })?;
+    let mut races=BTreeMap::new();
+    walk(&read("races")?,48,None,|d,id,row,a|{
+        let p=u32_at(d,row+40)?;
+        let skills=if p&8!=0{
+            nested(d,row+8,index(d,row+16)?,8,&a,|pos|i32_at(d,pos+4))?.into_iter().map(|(t,l)|format!("{t}={l}")).collect::<Vec<_>>().join(";")
+        }else{String::new()};
+        races.insert(id,format!("{id}\t{}\t{skills}\t{}",signed_optional(d,row,p,4,36)?,u32_at(d,row+32)?));Ok(())
+    })?;
+    let mut bloodlines=BTreeMap::new();
+    walk(&read("bloodlines")?,48,None,|d,id,row,_|{
+        bloodlines.insert(id,format!("{id}\t{}\t{}\t{}",u32_at(d,row+36)?,u32_at(d,row+8)?,u32_at(d,row+28)?));Ok(())
+    })?;
+    let mut arcs=BTreeMap::new();
+    walk(&read("epicarcs")?,56,None,|d,id,row,a|{
+        let p=u32_at(d,row+48)?;
+        let faction=signed_optional(d,row,p,2,40)?;
+        let restart=i32_at(d,row+32)?;let mid=u32_at(d,row+36)?;
+        // Integer-key struct dictionary: key at +0, aligned struct at +8,
+        // 24-byte payload, total stride 32. Refuse mismatched bucket layout.
+        let nodes=nested(d,row+16,index(d,row+24)?,32,&a,|pos|{
+            let base=pos+8;let m=u32_at(d,base+16)?;
+            Ok((u32_at(d,base+8)?,opt_list(d,base,m,2,0,&a)?,signed_optional(d,base,m,1,12)?))
+        })?;
+        for (mission,(agent,next,fail)) in nodes{arcs.insert((id,mission),format!("{id}\t{mission}\t{agent}\t{next}\t{fail}\t{restart}\t{faction}\t{mid}"));}
+        Ok(())
+    })?;
+    if agents.is_empty()||schools.is_empty()||races.is_empty()||bloodlines.is_empty(){return Err("Required agent or starter tables empty".into());}
+    Ok((vec![
+        ("agents/agents.tsv","#agent_id\tagent_type_id\tdivision_id\tlevel\tcorp_id\tfaction_id\tstation_id\tsystem_id\tis_locator\tstoryline_missions",agents.into_values().collect()),
+        ("agents/schools.tsv","#school_id\tcorp_id\trace_id\tcareer_id\tsystem_id\tstarting_stations\tcareer_agents\tname_id\tstarter_space",schools.into_values().collect()),
+        ("agents/races.tsv","#race_id\tship_type_id\tskills\tname_id",races.into_values().collect()),
+        ("agents/bloodlines.tsv","#bloodline_id\trace_id\tcorp_id\tname_id",bloodlines.into_values().collect()),
+        ("agents/epic-arcs.tsv","#arc_id\tmission_id\tagent_id\tnext_missions\tfail_mission_id\trestart_minutes\tfaction_id\tname_id",arcs.into_values().collect())
+    ],stems.iter().map(|s|((*s).to_owned(),pins[*s].md5.clone())).collect()))
+}
 const SKILL_STATS:[u32;3]=[275,180,181];
 pub(super) struct SkillInputs{
     pub(super) defaults:[f64;3],

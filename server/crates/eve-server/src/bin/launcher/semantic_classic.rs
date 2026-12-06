@@ -700,6 +700,23 @@ pub(super) fn run_more(root:&Path,client:&Path,id:&str)->R<()>{
     fresh(&final_dir)?;fs::rename(&stage,&final_dir).map_err(|e|e.to_string())?;
     println!("Additional classic sidecar preview: out/{label}. Integer-key indexes only.");Ok(())
 }
+pub(super) fn station_system_rows(client:&Path)->R<(BTreeMap<u32,u32>,Vec<(String,String)>)>{
+    let content=Source::open(client,"solarsystemcontent",false)?;
+    let mut out=BTreeMap::new();
+    for(sid,v) in content.view().entries()?{
+        let mut add_stations=|parent:View<'_>|->R<()>{
+            for(st,_) in parent.children("npcStations")?{if out.insert(st,sid).is_some(){return Err("Duplicate station ID".into());}}
+            Ok(())
+        };
+        if let Some(star)=v.field("star")?{add_stations(star)?;}
+        for(_,planet) in v.children("planets")?{
+            add_stations(planet)?;
+            for(_,moon) in planet.children("moons")?{add_stations(moon)?;}
+        }
+    }
+    if out.is_empty(){return Err("Missing station-to-system map".into());}
+    Ok((out,content.pins))
+}
 pub(super) fn moon_beacon_rows(client:&Path)->R<(Vec<String>,Vec<(String,String)>)>{
     let content=Source::open(client,"solarsystemcontent",false)?;
     let mut rows=BTreeMap::new();
