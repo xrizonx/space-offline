@@ -562,6 +562,10 @@ New-Button $setup 'runtimeCatalogue' 'Generate market catalogue & agent tables' 
     $c=Selected-Client
     Queue-Run @((Job 'Native market and foundational agent tables' @('semantic-catalogue',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
 } }
+New-Button $setup 'runtimeDungeonResources' 'Generate dungeon resources & room rocks' { Try-UI {
+    $c=Selected-Client
+    Queue-Run @((Job 'Native dungeon resources and room rocks' @('semantic-dungeon-resources',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
+} }
 New-Button $setup 'runtimeIndustry' 'Generate fighters, warfare buffs & blueprints' { Try-UI {
     $c=Selected-Client
     Queue-Run @((Job 'Native fighters, buffs and industry inputs' @('semantic-industry',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
@@ -572,7 +576,7 @@ New-Button $setup 'runtimeExtensions' 'Generate wallet, deployables, moon & SKIN
 } }
 New-Button $setup 'runtimeBuiltins' 'Build and verify native core content stage' { Try-UI {
     $c=Selected-Client
-    if ([Windows.Forms.MessageBox]::Show('Generate all four built-in runtime sections, verify their receipts and consolidate thirty-eight files including selected registered sections? Existing out/content will not be replaced. Remaining registered sections are not yet supported.','Native built-in content stage','YesNo','Information') -eq 'Yes') {
+    if ([Windows.Forms.MessageBox]::Show('Generate all four built-in runtime sections, verify their receipts and consolidate forty files including selected registered sections? Existing out/content will not be replaced. Remaining registered sections are not yet supported.','Native built-in content stage','YesNo','Information') -eq 'Yes') {
         Queue-Run @((Job 'Assemble verified native built-in content stage' @('semantic-builtins',$root,$c,[Guid]::NewGuid().ToString('N')) 'mutation'))
     }
 } }
