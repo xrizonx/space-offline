@@ -702,3 +702,9 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 
 - [x] Source: six conquest writers, authored season validation, pinned cFSD emitters/traders/recipes, name-based faction/role derivation, exact localization labels and indexed texture pins. Independent legacy comparisons and synthetic fixture. Target 89/90; final remaining writer is bytecode-derived facwar/max_lp.tsv.
 - [ ] CI/live extraction and parity for cumulative additions. No active publication; no invented maximum-LP table or empty placeholder. Continue feature freeze.
+
+### L7.38 all 90 native writer implementations (source-level)
+
+- [x] Final missing writer facwar/max_lp.tsv: bounded inert Python 2.7 marshal/bytecode decoder of the two locally unpacked files, exact LOAD_CONST/STORE_NAME group constants and BUILD_MAP/STORE_MAP literal payout table. Existing code.ccp SHA256 provenance and both local pyc MD5 pins verified/rechecked. No Python execution, no guessed values or empty placeholder. Synthetic decoder and opcode tests, independent legacy comparison.
+- [x] Native writer inventory target 90/90 (26 stages). All registered output paths implemented in source, no extra files. Operator's last successful baseline 61/90 (#122); #123 Rust binding errors corrected, later cumulative CI runs pending/superseded.
+- [ ] CI compilation/test/package, exact pinned client live 90-file consolidation and audit, independent parity of every section; fresh native unpacking of code.ccp (the new bytecode writer requires existing provenance-bound unpacked files), native manifest and transactional publication, recovery/preferences/registry/installer/performance/clean Windows qualification. Publication remains blocked. No claim of fresh Python-free install or live 90/90 until validated.

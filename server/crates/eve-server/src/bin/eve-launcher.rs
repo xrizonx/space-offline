@@ -56,6 +56,8 @@ mod semantic_industry;
 mod semantic_catalogue;
 #[path = "launcher/semantic_yaml.rs"]
 mod semantic_yaml;
+#[path = "launcher/semantic_pyc.rs"]
+mod semantic_pyc;
 #[path = "launcher/desktop.rs"]
 mod desktop;
 #[path = "launcher/client_patch.rs"]

@@ -3,7 +3,7 @@
 //! additional sections. Never write MANIFEST.tsv or out/content here.
 use std::{collections::{BTreeMap,BTreeSet},fs::{self,File,OpenOptions},io::{Read,Write},path::Path};
 use super::{unlinked,fresh,bundle_verify::{rel_path,file_rows},semantic_classic,semantic_taxonomy};
-const SECTIONS:[(&str,&str,&[&str]);25]=[
+const SECTIONS:[(&str,&str,&[&str]);26]=[
     ("universe","runtime-universe-preview-1",&["universe/regions.tsv","universe/constellations.tsv","universe/centers.tsv","universe/systems.tsv","universe/system-effects.tsv","universe/celestials.tsv","universe/dock-locators.tsv"]),
     ("belts","runtime-belts-preview-1",&["belts/rocks.tsv"]),
     ("types","runtime-types-preview-1",&["types/typedata.tsv"]),
@@ -28,7 +28,8 @@ const SECTIONS:[(&str,&str,&[&str]);25]=[
     ("facwar","runtime-facwar-preview-1",&["facwar/systems.tsv","facwar/scoreboards.tsv","facwar/capture_points.tsv"]),
     ("dailygoals","runtime-dailygoals-preview-1",&["dailygoals/goals.tsv"]),
     ("store","runtime-store-preview-1",&["store/catalogue.tsv","store/types.tsv"]),
-    ("conquest","runtime-conquest-preview-1",&["conquest/emitters.tsv","conquest/traders.tsv","conquest/recipes.tsv","conquest/texts.tsv","conquest/textures.tsv","conquest/npcs.tsv"])
+    ("conquest","runtime-conquest-preview-1",&["conquest/emitters.tsv","conquest/traders.tsv","conquest/recipes.tsv","conquest/texts.tsv","conquest/textures.tsv","conquest/npcs.tsv"]),
+    ("fw-max-lp","runtime-fw-max-lp-preview-1",&["facwar/max_lp.tsv"])
 ];
 // Native price oracle, ported from content_econ.py. Inputs are generated
 // in this run, receipt-checked, never read from the active runtime bundle.
@@ -871,7 +872,7 @@ fn conquest_stage(root:&Path,client:&Path,id:&str)->Result<(),String>{
 }
 fn hex(s:&str,n:usize)->bool{s.len()==n&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
 fn source_name(s:&str)->Result<String,String>{
-    if s==super::semantic_sqlite::MAP_SOURCE||s==super::semantic_dogma::REGION_SOURCE||s==LOCAL_GEODE_SOURCE||(0..ECON_INPUTS.len()).any(|i|s==econ_source(i)){return Ok(s.to_owned());}
+    if s==super::semantic_sqlite::MAP_SOURCE||s==super::semantic_dogma::REGION_SOURCE||s==LOCAL_GEODE_SOURCE||[super::semantic_pyc::APP,super::semantic_pyc::GROUPS].contains(&s)||(0..ECON_INPUTS.len()).any(|i|s==econ_source(i)){return Ok(s.to_owned());}
     if s=="en-us"{return Ok("res:/localizationfsd/localization_fsd_en-us.pickle".into());}
     let resource=if s.starts_with("res:/"){s.to_owned()}else{format!("res:/staticdata/{s}.fsdbinary")};
     let Some(rel)=resource.strip_prefix("res:/")else{return Err("Bad source resource".into());};
@@ -950,6 +951,9 @@ fn consolidate(root:&Path,client:&Path,id:&str)->Result<(),String>{
     }
     for i in 0..ECON_INPUTS.len(){let key=econ_source(i);if let Some(expected)=sources.get(&key){let(_,actual)=econ_authored(root,i)?;if !actual.eq_ignore_ascii_case(expected){return Err("Authored economy input changed since staging".into());}matched.insert(key);}}
     if let Some(expected)=sources.get(LOCAL_GEODE_SOURCE){let(_,actual)=local_geode_picks(root)?;if &actual!=expected{return Err("Local geode picks changed during staging".into());}matched.insert(LOCAL_GEODE_SOURCE.into());}
+    for source in [super::semantic_pyc::APP,super::semantic_pyc::GROUPS]{if let Some(expected)=sources.get(source){
+        super::semantic_pyc::verify(root,client,source,expected)?;matched.insert(source.to_owned());
+    }}
     if matched.len()!=sources.len(){return Err("Source missing from selected client index".into());}
     fs::create_dir(&pending).map_err(|e|e.to_string())?;
     for dir in ["universe","belts","types","planets","wallet","deploy","moon","skins","fighters","dbuffs","industry","agents","dungeons","npc","stations","cosmetics","econ","salvage","mutators","wormholes","pochven","proving","mining","explore","facwar","dailygoals","store","conquest"]{fs::create_dir(pending.join(dir)).map_err(|e|e.to_string())?;}
@@ -1023,6 +1027,8 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
     daily_stage(root,client,id)?;
     store_stage(root,client,id)?;
     conquest_stage(root,client,id)?;
+    let(rows,pins)=super::semantic_pyc::rows(root,client)?;
+    super::semantic_catalogue::stage_rows(root,id,"fw-max-lp","runtime-fw-max-lp-preview-1",&["facwar"],vec![("facwar/max_lp.tsv","#group_id	max_lp",rows)],pins.into_iter())?;
     consolidate(root,client,id)
 }
 #[cfg(test)]
@@ -1077,12 +1083,12 @@ mod tests{
         let required=BTreeSet::from(["types/a.tsv".to_owned(),"types/b.tsv".to_owned()]);
         let writers=BTreeSet::from(["types/a.tsv".to_owned(),"types/c.tsv".to_owned()]);
         assert_eq!(coverage(&required,&writers),(1,vec!["types/b.tsv".to_owned()],vec!["types/c.tsv".to_owned()]));
-        assert_eq!(writer_inventory().len(),89);
+        assert_eq!(writer_inventory().len(),90);
     }
     #[test]fn source_normalization_and_inventory(){
         assert_eq!(source_name("groups").unwrap(),"res:/staticdata/groups.fsdbinary");
         assert!(source_name("../x").is_err());assert!(source_name("res:/a/../b").is_err());
         let files=SECTIONS.iter().flat_map(|(_,_,f)|f.iter()).copied().collect::<BTreeSet<_>>();
-        assert_eq!(files.len(),89);
+        assert_eq!(files.len(),90);
     }
 }

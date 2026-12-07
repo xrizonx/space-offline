@@ -285,3 +285,6 @@ Adds faction-war territories, capture points and scoreboards, main localization 
 
 ### L7.37 conquest sections
 Six conquest tables join the native core stage: emitters, traders, recipes, texts, textures and NPC roles. Source pins, season validation and parity harness retained. 89/90 writer source target; faction-war maximum LP remains bytecode-derived. No active publication.
+
+### L7.38 full native writer inventory
+The final faction-war max LP writer reads only the literal map in the locally unpacked Python 2.7 code objects using bounded Rust data-only parsing. It requires the existing code.ccp provenance stamp and both local pyc files; no Python is executed. This does not implement fresh native code.ccp unpacking. The cumulative inventory contains 90 writer paths, with CI/live extraction and exact parity still required. Active publication stays blocked.

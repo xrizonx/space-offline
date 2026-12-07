@@ -296,6 +296,11 @@ def main():
                 compare(rows(stage/"store/types.tsv","#"+"\t".join(store.TYPES_HEADER)),
                         runtime_skill_rows(content.encode_row(r) for r in storetypes),"Store types",
                         lambda a,b:a[:4]==b[:4] and float(a[4])==float(b[4]) and a[5:]==b[5:])
+                max_lp=fw._max_lp()
+                if max_lp is None or max_lp[1]:
+                    raise ValueError("Legacy FW maximum LP source unavailable or refused")
+                compare(rows(stage/"facwar/max_lp.tsv","#"+"\t".join(fw.MAX_LP_HEADER)),
+                        runtime_skill_rows(content.encode_row(r) for r in max_lp[0]),"Faction warfare maximum LP")
                 files,_notes=conquest._derive(ctx)
                 for rel,(header,records) in files.items():
                     equal=(lambda a,b:a==b)
