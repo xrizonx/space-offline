@@ -244,11 +244,11 @@ fn lp_stage(root:&Path,client:&Path,id:&str)->Result<(),String>{
     let mut cache=BTreeMap::<(&str,Option<u32>),Vec<u32>>::new();let mut offers=BTreeMap::<u32,BTreeMap<u32,Offer>>::new();
     for(&table,&(class,faction))in &classes{
         let ids=cache.entry((class,faction)).or_insert_with(||match class{
-            "universal"=>market.iter().filter(|(&t,m)|m.cat==Some(20)&&m.group!=303&&m.meta.is_none()&&sellable(t)&&names.get(&t).is_some_and(|s|brands.contains(&lp_stem(s)))).map(|(&t,_)|t).collect(),
+            "universal"=>market.iter().filter(|&(&t,m)|m.cat==Some(20)&&m.group!=303&&m.meta.is_none()&&sellable(t)&&names.get(&t).is_some_and(|s|brands.contains(&lp_stem(s)))).map(|(&t,_)|t).collect(),
             "bulk"=>{let Some(f)=faction.and_then(|f|factions.get(&f)).filter(|f|f.races.len()==1)else{return vec![];};
-                products.iter().filter(|(&bp,&prod)|sellable(bp)&&market.get(&prod).is_some_and(|m|m.race==Some(f.races[0])&&matches!(m.cat,Some(6|7))&&m.tech==Some(1)&&m.meta.is_none_or(|x|x==1))).map(|(&bp,_)|bp).collect()},
+                products.iter().filter(|&(&bp,&prod)|sellable(bp)&&market.get(&prod).is_some_and(|m|m.race==Some(f.races[0])&&matches!(m.cat,Some(6|7))&&m.tech==Some(1)&&m.meta.is_none_or(|x|x==1))).map(|(&bp,_)|bp).collect()},
             "faction"=>{let Some(f)=faction.and_then(|f|factions.get(&f))else{return vec![];};
-                market.iter().filter(|(&t,m)|m.meta==Some(4)&&sellable(t)&&names.get(&t).is_some_and(|s|f.stems.contains(&lp_stem(s)))).map(|(&t,_)|t).collect()},
+                market.iter().filter(|&(&t,m)|m.meta==Some(4)&&sellable(t)&&names.get(&t).is_some_and(|s|f.stems.contains(&lp_stem(s)))).map(|(&t,_)|t).collect()},
             _=>vec![]
         });
         let got=offers.entry(table).or_default();
