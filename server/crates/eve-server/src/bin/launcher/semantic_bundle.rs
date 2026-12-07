@@ -976,7 +976,7 @@ fn consolidate(root:&Path,client:&Path,id:&str)->Result<(),String>{
     w.write_all(text.as_bytes()).and_then(|_|w.sync_all()).map_err(|e|e.to_string())?;drop(w);
     super::client_maintenance::closed_ports()?;
     fresh(&final_dir)?;fs::rename(&pending,&final_dir).map_err(|e|e.to_string())?;
-    println!("Native built-in and selected registered sections consolidated: {} verified files. out/native-builtins-{id}; additional registered sections and publication are still blocked.",inventory.len());Ok(())
+    println!("Native built-in and selected registered sections consolidated: {} verified files. out/native-builtins-{id}; all registered writers staged; independent parity, manifest generation and publication remain separate.",inventory.len());Ok(())
 }
 fn writer_inventory()->BTreeSet<String>{
     SECTIONS.iter().flat_map(|(_,_,files)|files.iter().map(|f|(*f).to_owned())).collect()

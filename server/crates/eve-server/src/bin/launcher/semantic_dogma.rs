@@ -789,19 +789,27 @@ pub(super) fn lp_names(client:&Path,wanted:&BTreeSet<u32>)->Result<(BTreeMap<u32
     let(names,hash,_)=super::semantic_localization::selected_messages(client,&mids)?;
     Ok((ids.into_iter().filter_map(|(id,mid)|names.get(&mid).map(|s|(id,clean(s)))).collect(),vec![("types".into(),pins["types"].md5.clone()),("en-us".into(),hash)]))
 }
+fn mutator_range(d:&[u8],p:usize)->Result<(f64,f64,Option<u8>),String>{
+    let min=f32_at(d,p+4).map_err(|e|format!("min: {e}"))?;
+    let max=f32_at(d,p).map_err(|e|format!("max: {e}"))?;
+    let high=if u32_at(d,p+12)?&1!=0{Some(slice(d,p+8,1)?[0])}else{None};
+    Ok((min,max,high))
+}
 pub(super) fn mutator_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String)>),String>{
     let stem="dynamicitemattributes";let pins=pins_for(client,&[stem])?;
     let resources=client.parent().ok_or("Missing mutator resource parent")?.join("ResFiles");unlinked(&resources)?;
-    let mut ranges=BTreeMap::new();let mut mappings=BTreeSet::new();
+    let mut ranges=BTreeMap::new();let mut mappings=BTreeSet::new();let mut reversed=0usize;let mut noncanonical=0usize;
     walk(stem,&load(&resources,&pins[stem])?,32,None,|d,id,r,a|{
-        // range struct width 16, alignment 4: integer-key entry 20,
-        // pointer-key entry 24. Optional highIsGood presence at +12.
-        let rs=numeric_dict(d,r+8,20,4,24,8,&a,|p|{
-            let min=f32_at(d,p+4)?;let max=f32_at(d,p)?;
-            if min>max{return Err("Invalid mutator range".into());}
-            let high=if u32_at(d,p+12)?&1!=0{Some(bool_at(d,p+8)?)}else{None};Ok((min,max,high))
-        })?;
-        for(attr,(min,max,high))in rs{ranges.insert((id,attr),format!("{id}\t{attr}\t{min}\t{max}\t{}",high.map(|b|u8::from(b).to_string()).unwrap_or_default()));}
+        // Preserve the client's named endpoints, not an ordered interval.
+        // Legacy ranges_rows and problems require finite values, but do
+        // not require min <= max. highIsGood is a u8, tested for truthiness.
+        let rs=numeric_dict(d,r+8,20,4,24,8,&a,|p|mutator_range(d,p))
+            .map_err(|e|format!("attributeIDs: {e}"))?;
+        for(attr,(min,max,high))in rs{
+            if min>max{reversed+=1;}
+            if high.is_some_and(|b|b>1){noncanonical+=1;}
+            ranges.insert((id,attr),format!("{id}\t{attr}\t{min}\t{max}\t{}",high.map(|b|u8::from(b!=0).to_string()).unwrap_or_default()));
+        }
         let(p,n)=array(d,r+24,16,&a,MAX_ARRAY)?;
         for i in 0..n{let at=p+i*16;let result=u32_at(d,at+8)?;let(start,count)=array(d,at,4,&a,MAX_ARRAY)?;
             for j in 0..count{mappings.insert((id,result,u32_at(d,start+j*4)?));if mappings.len()>2_000_000{return Err("Mutator mapping row limit".into());}}
@@ -809,6 +817,7 @@ pub(super) fn mutator_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String
         Ok(())
     })?;
     if ranges.is_empty()||mappings.is_empty(){return Err("Empty mutator tables".into());}
+    println!("Mutator named endpoints retained: {reversed} descending ranges; {noncanonical} noncanonical truthy flags.");
     Ok((vec![("mutators/ranges.tsv","#mutator_type_id\tattribute_id\tmin\tmax\thigh_is_good",ranges.into_values().collect()),
         ("mutators/mappings.tsv","#mutator_type_id\tresult_type_id\tsource_type_id",mappings.into_iter().map(|(m,r,s)|format!("{m}\t{r}\t{s}")).collect())],
         vec![(stem.into(),pins[stem].md5.clone())]))
@@ -1169,7 +1178,7 @@ fn npc_spawn_fields(d:&[u8],base:usize,root:bool)->Result<[String;4],String>{
 // Compare plausible packed candidates, refusing ambiguous semantic results.
 fn numeric_dict<T:PartialEq>(d:&[u8],slot:usize,int_stride:usize,int_off:usize,str_stride:usize,str_off:usize,a:&Arena<'_>,mut value:impl FnMut(usize)->Result<T,String>)->Result<BTreeMap<i32,T>,String>{
     let(_,nb)=array(d,slot,8,a,MAX_ARRAY)?;
-    let mut candidates=Vec::new();
+    let mut candidates=Vec::new();let mut rejected=Vec::new();
     for (string,stride,off) in [(false,int_stride,int_off),(true,str_stride,str_off)]{
         let result=(||->Result<(usize,BTreeMap<i32,T>),String>{
             let(spans,packed)=bucket_spans(d,slot,stride,a)?;
@@ -1178,13 +1187,13 @@ fn numeric_dict<T:PartialEq>(d:&[u8],slot:usize,int_stride:usize,int_off:usize,s
                 let pos=start+i*stride;
                 let key=if string{raw_text(d,pos,a)?.parse::<i32>().map_err(|_|"Invalid numeric dictionary key")?}
                     else{let k=u32_at(d,pos)?;if nb==0||k as usize%nb!=b{return Err("Numeric dictionary bucket mismatch".into());}k as i32};
-                if out.insert(key,value(pos+off)?).is_some(){return Err("Duplicate numeric dictionary key".into());}
+                if out.insert(key,value(pos+off).map_err(|e|format!("value for key={key} at {}: {e}",pos+off))?).is_some(){return Err("Duplicate numeric dictionary key".into());}
             }}
             Ok((packed,out))
         })();
-        if let Ok(candidate)=result{candidates.push(candidate);}
+        match result{Ok(candidate)=>candidates.push(candidate),Err(e)=>rejected.push(format!("{}-key stride={stride} offset={off}: {e}",if string{"string"}else{"integer"}))}
     }
-    let score=candidates.iter().map(|c|c.0).max().ok_or("Unsupported numeric dictionary layout")?;
+    let score=candidates.iter().map(|c|c.0).max().ok_or_else(||format!("Unsupported numeric dictionary layout ({})",rejected.join("; ")))?;
     let mut best=candidates.into_iter().filter(|c|c.0==score);
     let(_,map)=best.next().ok_or("Missing numeric dictionary candidate")?;
     if best.any(|(_,other)|other!=map){return Err("Ambiguous numeric dictionary layout".into());}
@@ -1962,6 +1971,19 @@ mod tests{
         let n=NpcMember{id:1,t:&a,faction:1,src:"group",context:"Asteroid",key:"guristas",cls:"Frigate",needs:vec![]};
         let m=NpcMember{id:2,t:&b,faction:1,src:"group",context:"Asteroid",key:"guristas",cls:"Frigate",needs:vec![]};
         assert_eq!(npc_prefixes(&[&n,&m],"guristas"),("Guristas".into(),"Dire".into()));
+    }
+    #[test]fn mutator_descending_endpoints_and_truthy_flags(){
+        let mut d=vec![0u8;128];
+        p64(&mut d,0,40);p64(&mut d,8,1);p64(&mut d,32,1);p64(&mut d,40,64);p64(&mut d,56,1);
+        p32(&mut d,64,7);p32(&mut d,68,0.8f32.to_bits());p32(&mut d,72,1.2f32.to_bits());d[76]=2;p32(&mut d,80,1);
+        let a=Arena{ranges:&[24..128]};
+        let values=numeric_dict(&d,0,20,4,24,8,&a,|p|mutator_range(&d,p)).unwrap();
+        assert_eq!(values[&7],(f64::from(1.2f32),f64::from(0.8f32),Some(2)));
+        p32(&mut d,80,0);assert_eq!(mutator_range(&d,68).unwrap().2,None);
+        p32(&mut d,72,f32::NAN.to_bits());
+        let e=numeric_dict(&d,0,20,4,24,8,&a,|p|mutator_range(&d,p)).unwrap_err();
+        assert!(e.contains("integer-key stride=20"));assert!(e.contains("min: Non-finite dogma value"));
+        assert!(e.contains("string-key stride=24"));
     }
     #[test]fn bounty_multiplier_width_and_bounds(){
         let mut d=vec![0u8;256];p64(&mut d,0,40);p64(&mut d,8,1);p64(&mut d,32,1);

@@ -288,3 +288,6 @@ Six conquest tables join the native core stage: emitters, traders, recipes, text
 
 ### L7.38 full native writer inventory
 The final faction-war max LP writer reads only the literal map in the locally unpacked Python 2.7 code objects using bounded Rust data-only parsing. It requires the existing code.ccp provenance stamp and both local pyc files; no Python is executed. This does not implement fresh native code.ccp unpacking. The cumulative inventory contains 90 writer paths, with CI/live extraction and exact parity still required. Active publication stays blocked.
+
+### L7.39 mutator live refusal
+#129 passed CI and the operator staged 64 files, including LP and salvage. The mutator reader now preserves descending named endpoints and optional truthy u8 flags as the reference does. Finite and structural validation remain intact; individual candidate rejection reasons are included if another layout refuses. Retest full core staging; do not publish until parity and manifest/transaction qualification pass.
