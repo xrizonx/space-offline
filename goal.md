@@ -697,3 +697,8 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 
 - [x] Source: three FW static writers (territory, capture points, scoreboard), native data-only main localization label index, daily goal label and authored-rule validation, NES stable offer IDs, authored selection and SKIN hull/visibility filters, product facts and delivery types. Six additional writers; 83/90 target. Tests/parity comparisons added.
 - [ ] Remaining seven: six conquest writers and FW maximum LP from provenance-bound client bytecode. All post-#122 writers require compile and live verification. Publication remains blocked.
+
+### L7.37 conquest native conversion
+
+- [x] Source: six conquest writers, authored season validation, pinned cFSD emitters/traders/recipes, name-based faction/role derivation, exact localization labels and indexed texture pins. Independent legacy comparisons and synthetic fixture. Target 89/90; final remaining writer is bytecode-derived facwar/max_lp.tsv.
+- [ ] CI/live extraction and parity for cumulative additions. No active publication; no invented maximum-LP table or empty placeholder. Continue feature freeze.

@@ -639,6 +639,54 @@ fn lookup_id(m:&BTreeMap<u32,u32>,id:u32)->String{m.get(&id).map(u32::to_string)
 fn signed_optional(d:&[u8],row:usize,mask:u32,bit:u32,off:usize)->Result<String,String>{
     if mask&bit==0{Ok(String::new())}else{Ok(i32_at(d,row+off)?.to_string())}
 }
+pub(super) struct ConquestEmitter{pub(super) filter:String,pub(super) interval:i32,pub(super) duration:i32,pub(super) values:BTreeMap<i32,f64>}
+pub(super) struct ConquestComponent{pub(super) emitter:Option<ConquestEmitter>,pub(super) global:Option<(i32,BTreeMap<i32,f64>)>,pub(super) trader:Option<(i32,Vec<u32>)>}
+pub(super) struct ConquestRecipe{pub(super) group:String,pub(super) isk:i32,pub(super) inputs:BTreeMap<i32,i32>,pub(super) outputs:BTreeMap<i32,i32>}
+pub(super) fn conquest_inputs(client:&Path)->Result<(BTreeMap<u32,ConquestComponent>,BTreeMap<u32,ConquestRecipe>,BTreeMap<u32,(u32,String)>,BTreeMap<u32,String>,Vec<(String,String)>),String>{
+    let stems=["spacecomponentsbytype","itemtraderrecipes","types","groups"];let pins=pins_for(client,&stems)?;
+    let resources=client.parent().ok_or("Missing conquest resource parent")?.join("ResFiles");unlinked(&resources)?;
+    let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing conquest source")?);
+    let mut comp=BTreeMap::new();
+    walk("spacecomponentsbytype",&read("spacecomponentsbytype")?,1824,None,|d,id,r,a|{
+        let p=u32_at(d,r+1816)?;let q=u32_at(d,r+1812)?;
+        let emitter=if p&0x1000000!=0{let at=r+1008;
+            let values=numeric_dict(d,at,16,8,16,8,&a,|v|finite(f64::from_bits(u64_at(d,v)?)))?;
+            let filter=if u32_at(d,at+36)?&1!=0{optional_text(d,at+16,&a)?}else{String::new()};
+            Some(ConquestEmitter{filter,interval:i32_at(d,at+28)?,duration:i32_at(d,at+24)?,values})
+        }else{None};
+        let global=if p&0x2000000!=0&&u32_at(d,r+1048+28)?&2!=0{
+            let at=r+1048;Some((i32_at(d,at+16)?,numeric_dict(d,at,16,8,16,8,&a,|v|finite(f64::from_bits(u64_at(d,v)?)))?))
+        }else{None};
+        let trader=if q&0x40000!=0{let at=r+464;
+            let mut ids=Vec::new();if u32_at(d,at+12)?&1!=0{let(p,n)=array(d,at,4,&a,MAX_ARRAY)?;for i in 0..n{ids.push(u32_at(d,p+i*4)?);}}
+            Some((i32_at(d,at+8)?,ids))
+        }else{None};
+        if emitter.is_some()||global.is_some()||trader.is_some(){comp.insert(id,ConquestComponent{emitter,global,trader});}Ok(())
+    })?;
+    let mut recipes=BTreeMap::new();
+    walk("itemtraderrecipes",&read("itemtraderrecipes")?,72,None,|d,id,r,a|{
+        let p=u32_at(d,r+64)?;
+        let group=if p&2!=0{optional_text(d,r+8,&a)?}else{String::new()};
+        let inputs=numeric_dict(d,r+16,8,4,16,8,&a,|v|i32_at(d,v))?;
+        let outputs=numeric_dict(d,r+40,8,4,16,8,&a,|v|i32_at(d,v))?;
+        recipes.insert(id,ConquestRecipe{group,isk:i32_at(d,r+60)?,inputs,outputs});Ok(())
+    })?;
+    let mut type_mids=BTreeMap::new();let mut group_mids=BTreeMap::new();let mut mids=BTreeSet::new();
+    walk("types",&read("types")?,152,None,|d,id,r,_|{
+        let group=u32_at(d,r+84)?;
+        if comp.contains_key(&id)||(5186..5199).contains(&group)||(5265..5269).contains(&group){
+            let mid=u32_at(d,r+132)?;mids.insert(mid);type_mids.insert(id,(group,mid));}
+        Ok(())
+    })?;
+    walk("groups",&read("groups")?,32,Some(8),|d,id,r,_|{
+        if (5186..5199).contains(&id)||(5265..5269).contains(&id){let mid=u32_at(d,r+12)?;mids.insert(mid);group_mids.insert(id,mid);}Ok(())
+    })?;
+    let(names,hash,_)=super::semantic_localization::selected_messages(client,&mids)?;
+    let types=type_mids.into_iter().map(|(id,(g,mid))|(id,(g,names.get(&mid).map(|s|clean(s)).unwrap_or_default()))).collect();
+    let groups=group_mids.into_iter().map(|(id,mid)|(id,names.get(&mid).map(|s|clean(s)).unwrap_or_default())).collect();
+    let mut sources=stems.iter().map(|s|((*s).into(),pins[*s].md5.clone())).collect::<Vec<_>>();sources.push(("en-us".into(),hash));
+    Ok((comp,recipes,types,groups,sources))
+}
 pub(super) fn fw_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String)>),String>{
     let stems=["warzonespositiondata","spacecomponentsbytype"];let pins=pins_for(client,&stems)?;
     let resources=client.parent().ok_or("Missing FW resource parent")?.join("ResFiles");unlinked(&resources)?;

@@ -214,6 +214,7 @@ def main():
                 import content_facwar as fw
                 import content_dailygoals as dg
                 import content_store as store
+                import content_conquest as conquest
                 from types import SimpleNamespace
                 id=uuid.uuid4().hex
                 native(binary,"semantic-builtins",client,id)
@@ -295,6 +296,15 @@ def main():
                 compare(rows(stage/"store/types.tsv","#"+"\t".join(store.TYPES_HEADER)),
                         runtime_skill_rows(content.encode_row(r) for r in storetypes),"Store types",
                         lambda a,b:a[:4]==b[:4] and float(a[4])==float(b[4]) and a[5:]==b[5:])
+                files,_notes=conquest._derive(ctx)
+                for rel,(header,records) in files.items():
+                    equal=(lambda a,b:a==b)
+                    if rel=="conquest/emitters.tsv":
+                        equal=lambda a,b:a[:8]==b[:8] and float(a[8])==float(b[8])
+                    elif rel=="conquest/traders.tsv":
+                        equal=lambda a,b:a[:4]==b[:4] and all(float(x)==float(y) for x,y in zip(a[4:],b[4:]))
+                    compare(rows(stage/rel,"#"+"\t".join(header)),
+                            runtime_skill_rows(content.encode_row(r) for r in records),rel,equal)
             elif section=="npc-stations":
                 import content
                 import content_npc as npc

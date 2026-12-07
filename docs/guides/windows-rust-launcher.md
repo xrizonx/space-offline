@@ -282,3 +282,6 @@ Native core stage adds police forces, CONCORD roles, exploration general pools a
 
 ### L7.36 static FW, daily goals and store
 Adds faction-war territories, capture points and scoreboards, main localization labels, authored daily goals, NES offers and delivery types. 83/90 source target; maximum LP is still a separate bytecode task. Live qualification required.
+
+### L7.37 conquest sections
+Six conquest tables join the native core stage: emitters, traders, recipes, texts, textures and NPC roles. Source pins, season validation and parity harness retained. 89/90 writer source target; faction-war maximum LP remains bytecode-derived. No active publication.

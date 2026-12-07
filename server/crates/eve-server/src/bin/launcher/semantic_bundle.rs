@@ -3,7 +3,7 @@
 //! additional sections. Never write MANIFEST.tsv or out/content here.
 use std::{collections::{BTreeMap,BTreeSet},fs::{self,File,OpenOptions},io::{Read,Write},path::Path};
 use super::{unlinked,fresh,bundle_verify::{rel_path,file_rows},semantic_classic,semantic_taxonomy};
-const SECTIONS:[(&str,&str,&[&str]);24]=[
+const SECTIONS:[(&str,&str,&[&str]);25]=[
     ("universe","runtime-universe-preview-1",&["universe/regions.tsv","universe/constellations.tsv","universe/centers.tsv","universe/systems.tsv","universe/system-effects.tsv","universe/celestials.tsv","universe/dock-locators.tsv"]),
     ("belts","runtime-belts-preview-1",&["belts/rocks.tsv"]),
     ("types","runtime-types-preview-1",&["types/typedata.tsv"]),
@@ -27,11 +27,12 @@ const SECTIONS:[(&str,&str,&[&str]);24]=[
     ("explore","runtime-explore-preview-1",&["explore/loot.tsv","explore/site-loot.tsv"]),
     ("facwar","runtime-facwar-preview-1",&["facwar/systems.tsv","facwar/scoreboards.tsv","facwar/capture_points.tsv"]),
     ("dailygoals","runtime-dailygoals-preview-1",&["dailygoals/goals.tsv"]),
-    ("store","runtime-store-preview-1",&["store/catalogue.tsv","store/types.tsv"])
+    ("store","runtime-store-preview-1",&["store/catalogue.tsv","store/types.tsv"]),
+    ("conquest","runtime-conquest-preview-1",&["conquest/emitters.tsv","conquest/traders.tsv","conquest/recipes.tsv","conquest/texts.tsv","conquest/textures.tsv","conquest/npcs.tsv"])
 ];
 // Native price oracle, ported from content_econ.py. Inputs are generated
 // in this run, receipt-checked, never read from the active runtime bundle.
-const ECON_INPUTS:[(&str,&str);12]=[
+const ECON_INPUTS:[(&str,&str);13]=[
     ("content/econ/meta-mult.tsv","meta_group_id\tmult\twhy"),
     ("content/econ/price-overrides.tsv","type_id\tprice\twhy"),
     ("content/econ/recipe-markup.tsv","markup\twhy"),
@@ -43,7 +44,8 @@ const ECON_INPUTS:[(&str,&str);12]=[
     ("content/econ/geode-picks.tsv","name\ttier\twhy"),
     ("content/dailygoals/goals.tsv","key\tcategory\tmethod\ttarget\tcareer\tname\tdescription\thelp\tweight\tisk\twhy"),
     ("content/store/offers.tsv","key\tcategory\tselector\tqty\tprice_plx\tbase_plx\tsingle\twhy"),
-    ("content/store/categories.tsv","path\tname\twhy")
+    ("content/store/categories.tsv","path\tname\twhy"),
+    ("content/conquest/season.tsv","key\tfaction_id\tkind\tvalue\twhy")
 ];
 fn econ_source(i:usize)->String{format!("authored:/{}",ECON_INPUTS[i].0)}
 fn econ_authored(root:&Path,i:usize)->Result<(Vec<Vec<String>>,String),String>{
@@ -710,6 +712,163 @@ fn store_stage(root:&Path,client:&Path,id:&str)->Result<(),String>{
         ("store/types.tsv","#type_id\tgroup_id\tcategory_id\tsingleton\tvolume\tname",types)
     ],pins.into_iter())
 }
+// Conquest's authored season is checked even though the six derived
+// files do not embed its tuning values. No authored gameplay defaults added.
+const CQ_FACTIONS:[(&str,u32);4]=[("caldari",500001),("minmatar",500002),("amarr",500003),("gallente",500004)];
+const CQ_KINDS:[&str;4]=["pve","pvp","industry","hacking"];
+fn cq_faction(s:&str)->Option<u32>{CQ_FACTIONS.iter().find(|(n,_)|*n==s).map(|(_,f)|*f)}
+fn cq_words(s:&str)->Option<u32>{
+    let ids=s.to_ascii_lowercase().split(|c:char|!c.is_ascii_lowercase()).filter_map(|w|match w{
+        "amarr"|"imperial"=>Some(500003),"caldari"|"state"=>Some(500001),"gallente"|"federation"=>Some(500004),
+        "minmatar"|"republic"=>Some(500002),_=>None}).collect::<BTreeSet<_>>();
+    if ids.len()==1{ids.first().copied()}else{None}
+}
+fn cq_filter(s:&str)->Option<u32>{let name=s.strip_prefix("FW_")?.strip_suffix("_ENLISTED")?;if !name.bytes().all(|b|b.is_ascii_uppercase()){return None;}cq_faction(&name.to_ascii_lowercase())}
+fn cq_season(rows:Vec<Vec<String>>)->Result<(),String>{
+    let mut seen=BTreeSet::new();
+    for r in rows{
+        econ_cols(&r,5)?;let key=r[0].as_str();let fid=econ_id(&r[1])?;let kind=r[2].as_str();let v=r[3].as_str();
+        if r[4].trim().is_empty()||!seen.insert((r[0].clone(),fid,r[2].clone())){return Err("Empty reason or duplicate conquest season row".into());}
+        if matches!(key,"war_hq_system"|"war_hq_station"){if !CQ_FACTIONS.iter().any(|(_,f)|*f==fid){return Err("Invalid conquest faction".into());}}else if fid!=0{return Err("Conquest global tuning has faction".into());}
+        if key=="target_multiplier"{if !CQ_KINDS.contains(&kind){return Err("Unknown conquest objective kind".into());}}else if kind!="-"{return Err("Unexpected conquest tuning kind".into());}
+        let good=match key{
+            "season_mode"=>v=="rolling","siege_selection"=>matches!(v,"most_wp"|"losing_side_frontline"),
+            "ptc_scope"=>matches!(v,"ptc_only"|"ptc_and_conquest"),"client_patch"=>matches!(v,"none"|"show_conquest_pages"),
+            "trader_access"=>matches!(v,"militia"|"anyone"),"engine_shooters"=>matches!(v,"anyone"|"enemy_militia"),
+            "tokens_count_as_earned"|"wp_kill"|"wp_objective"|"wp_flip"=>v.parse::<u64>().is_ok(),
+            "season_days"|"ptc_days"|"siege_start_day"|"siege_hours"|"target_multiplier"|"per_pilot_cap_pct"|"commit_limit"|
+            "trader_multiplier_cap"|"wp_step"|"wp_complex_vp_divisor"|"war_hq_system"|"war_hq_station"=>v.parse::<u64>().is_ok_and(|n|n>0),
+            _=>false
+        };if !good{return Err(format!("Invalid conquest season value: {key}"));}
+    }
+    for k in ["season_mode","season_days","ptc_days","siege_start_day","siege_hours","siege_selection","ptc_scope","client_patch","trader_access","engine_shooters","tokens_count_as_earned","per_pilot_cap_pct","commit_limit","trader_multiplier_cap","wp_step"]{
+        if !seen.contains(&(k.into(),0,"-".into())){return Err(format!("Missing conquest season key: {k}"));}
+    }
+    for (_,f) in CQ_FACTIONS{for k in ["war_hq_system","war_hq_station"]{if !seen.contains(&(k.into(),f,"-".into())){return Err("Missing conquest war HQ".into());}}}
+    for k in CQ_KINDS{if !seen.contains(&("target_multiplier".into(),0,k.into())){return Err("Missing conquest objective multiplier".into());}}
+    Ok(())
+}
+fn cq_text_rows(labels:&BTreeMap<String,u32>)->Vec<String>{
+    let mut rows=Vec::new();let mut missing=0usize;
+    for (name,fid)in CQ_FACTIONS{
+        let word=format!("{}{}",name[..1].to_ascii_uppercase(),&name[1..]);
+        let mut emit=|path:String,keys:&[&str]|{if let Some(mid)=labels.get(&path){for key in keys{rows.push(format!("{fid}\t{key}\t{mid}"));}}else{missing+=1;}};
+        for (label,keys) in [
+            ("Title",&["title"][..]),("CampaignSubtitle",&["subtitle"][..]),("Description",&["goal_description","briefing_goal_description_message_id"][..]),
+            ("CompletionSuccessDescription",&["success_description"][..]),("CompletionFailureDescription",&["failure_description"][..]),
+            ("CampaignBriefingVictory",&["briefing_success_description_message_id"][..]),("CampaignBriefingDefeat",&["briefing_failure_description_message_id"][..]),
+            ("CampaignFinalWords",&["briefing_final_words_message_id"][..]),("MapScreenSubheader",&["map_subheader_message_id"][..]),
+            ("MapScreenSection1Title",&["map_section_1_title_message_id"][..]),("MapScreenSection1Paragraph",&["map_section_1_paragraph_message_id"][..]),
+            ("info_label_message_id",&["info_label_message_id"][..]),("info_label_hint_message_id",&["info_label_hint_message_id"][..])
+        ]{emit(format!("Campaigns/2026_ptc/CampaignData/{word}/{label}"),keys);}
+        for k in CQ_KINDS{
+            emit(format!("Campaigns/2026_ptc/ObjectiveData/Titles/{word}/ptc_{name}_{k}"),&[&format!("objective_{k}_title")]);
+            emit(format!("Campaigns/2026_ptc/ObjectiveData/Descriptions/{word}/ptc_{name}_{k}_description"),&[&format!("objective_{k}_description")]);
+        }
+    }
+    if missing>0{println!("Conquest localization labels absent: {missing} (reference omits unresolved labels).");}rows
+}
+fn cq_textures(client:&Path)->Result<(Vec<String>,Vec<(String,String)>),String>{
+    use std::io::{BufReader,BufRead};
+    let mut reader=BufReader::new(File::open(rel_path(client,"resfileindex.txt")?).map_err(|e|e.to_string())?);
+    let mut line=String::new();let mut matches=BTreeMap::new();
+    for i in 0..=5_000_000{
+        line.clear();let n=(&mut reader).take(65537).read_line(&mut line).map_err(|e|e.to_string())?;
+        if n==0{break;}if n>65536||i==5_000_000{return Err("Resource index limit".into());}
+        let c=line.trim().split(',').collect::<Vec<_>>();let Some(path)=c.first()else{continue;};let low=path.to_ascii_lowercase();
+        if !["res:/ui/texture/classes/campaigns/2026_q4/","res:/ui/texture/classes/campaigns/2026_q2/"].iter().any(|p|low.starts_with(*p)){continue;}
+        if c.len()!=5||!hex(&c[2].to_ascii_lowercase(),32)||matches.insert((*path).to_owned(),c[2].to_ascii_lowercase()).is_some(){return Err("Invalid conquest texture pin".into());}
+    }
+    let mut rows=Vec::new();let mut pins=Vec::new();
+    for(path,hash)in matches{
+        let low=path.to_ascii_lowercase();
+        let (season,rest)=if let Some(r)=low.strip_prefix("res:/ui/texture/classes/campaigns/2026_q4/"){("2026_q4",r)}else{("2026_q2",low.strip_prefix("res:/ui/texture/classes/campaigns/2026_q2/").ok_or("Invalid conquest texture path")?)};
+        let(folder,name)=rest.rsplit_once('/').unwrap_or(("",rest));
+        let stem=name.rsplit_once('.').map(|(s,_)|s).unwrap_or(name);
+        let mut tokens=stem.split('_').collect::<Vec<_>>();
+        let hits=tokens.iter().enumerate().filter_map(|(i,t)|cq_faction(t).map(|f|(i,f))).collect::<Vec<_>>();
+        let faction=if hits.len()==1{tokens.remove(hits[0].0);hits[0].1}else{0};
+        let name=tokens.join("_");let key=[season,folder,&name].into_iter().filter(|s|!s.is_empty()).collect::<Vec<_>>().join("/");
+        rows.push((key,faction,path.clone()));pins.push((path,hash));
+    }
+    rows.sort_by(|a,b|a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    Ok((rows.into_iter().map(|(k,f,p)|format!("{f}\t{k}\t{p}")).collect(),pins))
+}
+fn cq_emitters(id:u32,group:u32,name:&str,comp:&super::semantic_dogma::ConquestComponent,rows:&mut Vec<String>){
+    let general=(5186..5190).contains(&group);if group!=227&&!general{return;}
+    let Some(e)=comp.emitter.as_ref()else{
+        if comp.global.is_none(){return;}
+        // PTC is a system-wide effect without an emitter.
+        let words=name.split_whitespace().collect::<Vec<_>>();
+        if words.len()>=7&&words[0]=="PTC"&&words[1]=="-"&&words[4..7]==["System","Wide","Effect"]{
+            if let(Some(f),Some(career),Some((list,values)))=(cq_faction(&words[2].to_ascii_lowercase()),match words[3].to_ascii_lowercase().as_str(){"explorer"=>Some(1),"industrialist"=>Some(2),"enforcer"=>Some(3),"soldier"=>Some(4),_=>None},comp.global.as_ref()){
+                for(cid,v)in values{rows.push(format!("{id}\tptc\t{f}\t{career}\ttypelist={list}\t0\t0\t{cid}\t{v}"));}}
+        }return;
+    };
+    let words=name.split_whitespace().collect::<Vec<_>>();
+    if words.len()>=8&&words[0]=="SFW"&&words[2..7]==["Conquest","Track","System","Dbuff","Emitter"]{
+        if e.values.is_empty()&&comp.global.is_none(){return;}
+        if let(Some(f),Ok(step))=(cq_faction(&words[1].to_ascii_lowercase()),words[7].parse::<u32>()){
+            if cq_filter(&e.filter)!=Some(f){return;}
+            for(cid,v)in &e.values{rows.push(format!("{id}\tsfw\t{f}\t{step}\t{}\t{}\t{}\t{cid}\t{v}",e.filter,e.interval,e.duration));}
+            if let Some((list,values))=&comp.global{for(cid,v)in values{rows.push(format!("{id}\tengine_hp\t{f}\t{step}\ttypelist={list}\t0\t0\t{cid}\t{v}"));}}return;
+        }
+    }
+    if words.len()>=7&&words[0]=="PTC"&&words[1]=="-"&&words[4..7]==["System","Wide","Effect"]{
+        if let(Some(f),Some(career),Some((list,values)))=(cq_faction(&words[2].to_ascii_lowercase()),match words[3].to_ascii_lowercase().as_str(){"explorer"=>Some(1),"industrialist"=>Some(2),"enforcer"=>Some(3),"soldier"=>Some(4),_=>None},comp.global.as_ref()){
+            for(cid,v)in values{rows.push(format!("{id}\tptc\t{f}\t{career}\ttypelist={list}\t0\t0\t{cid}\t{v}"));}return;
+        }
+    }
+    if general{if let Some(f)=cq_filter(&e.filter){for(cid,v)in &e.values{rows.push(format!("{id}\tgeneral\t{f}\t0\t{}\t{}\t{}\t{cid}\t{v}",e.filter,e.interval,e.duration));}}}
+}
+fn conquest_stage(root:&Path,client:&Path,id:&str)->Result<(),String>{
+    let(mut comp,recipes,types,groups,source)=super::semantic_dogma::conquest_inputs(client)?;
+    let mut pins=BTreeMap::new();for(k,v)in source{pins.insert(source_name(&k)?,v);}
+    let(season,hash)=econ_authored(root,12)?;cq_season(season)?;pins.insert(econ_source(12),hash);
+    let(labels,hash)=super::semantic_localization::label_index(client)?;pins.insert(super::semantic_localization::MAIN_RESOURCE.into(),hash);
+    let texts=cq_text_rows(&labels);
+    let(textures,texture_pins)=cq_textures(client)?;for(k,v)in texture_pins{pins.insert(k,v);}
+    let mut dfac=BTreeMap::new();for r in stage_input(root,id,"dungeon-geometry","dungeons/dungeons.tsv",&mut pins)?{econ_cols(&r,9)?;dfac.insert(econ_id(&r[0])?,econ_opt(&r[2])?.unwrap_or(0));}
+    let mut placed=BTreeMap::<u32,Vec<(u32,f64,f64,f64)>>::new();
+    for r in stage_input(root,id,"dungeon-geometry","dungeons/objects.tsv",&mut pins)?{
+        if r.len()<7{return Err("Invalid conquest dungeon object".into());}let t=econ_id(&r[3])?;
+        if types.get(&t).is_some_and(|(g,_)|*g==5254)&&comp.get(&t).is_some_and(|c|c.trader.is_some())&&!r[4..7].iter().any(|v|v.is_empty()){
+            placed.entry(t).or_default().push((econ_id(&r[0])?,econ_real(&r[4])?,econ_real(&r[5])?,econ_real(&r[6])?));}
+    }
+    let mut emitters=Vec::new();let mut traders=Vec::new();let mut recipe_rows=Vec::new();let mut npcs=Vec::new();
+    for(&tid,(group,name))in &types{
+        if (5186..5199).contains(group)||(5265..5269).contains(group){
+            let gname=groups.get(group).map(String::as_str).unwrap_or("");let lower=gname.to_lowercase();
+            if let Some((_,role))=[("general","general"),("dreadnought","besieger"),("titan","titan"),("shuttle","shuttle"),("conquest engine","engine")].into_iter().find(|(suffix,_)|lower.ends_with(suffix)){
+                let faction=cq_words(gname).or_else(||cq_words(name)).unwrap_or(0);npcs.push(format!("{tid}\t{group}\t{role}\t{faction}"));
+            }
+        }
+    }
+    for(tid,c)in std::mem::take(&mut comp){
+        let(group,name)=types.get(&tid).map(|(g,n)|(*g,n.as_str())).unwrap_or((0,""));
+        cq_emitters(tid,group,name,&c,&mut emitters);
+        if let Some((range,rids))=c.trader{
+            if group==5254{if let Some(ps)=placed.get_mut(&tid){
+                ps.sort_by(|a,b|a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.total_cmp(&b.2)).then(a.3.total_cmp(&b.3)));
+                let factions=ps.iter().filter_map(|(d,_,_,_)|dfac.get(d).copied().filter(|f|*f!=0)).collect::<BTreeSet<_>>();
+                let faction=factions.first().copied().unwrap_or(0);let mut seen=BTreeSet::new();
+                for &(d,x,y,z)in ps.iter(){if seen.insert(d){traders.push(format!("{tid}\t{faction}\t{d}\t{range}\t{x}\t{y}\t{z}"));}}
+            }}
+            let mut seen=BTreeSet::new();
+            for rid in rids{if !seen.insert(rid){continue;}let Some(r)=recipes.get(&rid)else{println!("Conquest trader recipe missing: {rid}");continue;};
+                for(side,items)in [("in",&r.inputs),("out",&r.outputs)]{for(t,q)in items{recipe_rows.push(format!("{rid}\t{tid}\t{}\t{side}\t{t}\t{q}\t{}",r.group,r.isk));}}
+            }
+        }
+    }
+    super::semantic_catalogue::stage_rows(root,id,"conquest","runtime-conquest-preview-1",&["conquest"],vec![
+        ("conquest/emitters.tsv","#type_id\tkind\tfaction_id\tstep\tfilter\tinterval\tduration\tcollection_id\tvalue",emitters),
+        ("conquest/traders.tsv","#type_id\tfaction_id\tdungeon_id\tinteraction_range\tx\ty\tz",traders),
+        ("conquest/recipes.tsv","#recipe_id\ttrader_type_id\tgroup\tside\ttype_id\tqty\tinput_isk",recipe_rows),
+        ("conquest/texts.tsv","#faction_id\tkey\tmessage_id",texts),
+        ("conquest/textures.tsv","#faction_id\tkey\tres_path",textures),
+        ("conquest/npcs.tsv","#type_id\tgroup_id\trole\tfaction_id",npcs)
+    ],pins.into_iter())
+}
 fn hex(s:&str,n:usize)->bool{s.len()==n&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
 fn source_name(s:&str)->Result<String,String>{
     if s==super::semantic_sqlite::MAP_SOURCE||s==super::semantic_dogma::REGION_SOURCE||s==LOCAL_GEODE_SOURCE||(0..ECON_INPUTS.len()).any(|i|s==econ_source(i)){return Ok(s.to_owned());}
@@ -793,7 +952,7 @@ fn consolidate(root:&Path,client:&Path,id:&str)->Result<(),String>{
     if let Some(expected)=sources.get(LOCAL_GEODE_SOURCE){let(_,actual)=local_geode_picks(root)?;if &actual!=expected{return Err("Local geode picks changed during staging".into());}matched.insert(LOCAL_GEODE_SOURCE.into());}
     if matched.len()!=sources.len(){return Err("Source missing from selected client index".into());}
     fs::create_dir(&pending).map_err(|e|e.to_string())?;
-    for dir in ["universe","belts","types","planets","wallet","deploy","moon","skins","fighters","dbuffs","industry","agents","dungeons","npc","stations","cosmetics","econ","salvage","mutators","wormholes","pochven","proving","mining","explore","facwar","dailygoals","store"]{fs::create_dir(pending.join(dir)).map_err(|e|e.to_string())?;}
+    for dir in ["universe","belts","types","planets","wallet","deploy","moon","skins","fighters","dbuffs","industry","agents","dungeons","npc","stations","cosmetics","econ","salvage","mutators","wormholes","pochven","proving","mining","explore","facwar","dailygoals","store","conquest"]{fs::create_dir(pending.join(dir)).map_err(|e|e.to_string())?;}
     let mut text=String::from("native-builtins-1\nbuild\t3720952\nscope\tbuiltins-and-selected-extensions\npublication\tblocked\n");
     for(rel,(stage,rec)) in &inventory{
         let src=rel_path(stage,rel)?;
@@ -863,11 +1022,18 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
     super::semantic_catalogue::stage_rows(root,id,"facwar","runtime-facwar-preview-1",&["facwar"],rows,pins.into_iter())?;
     daily_stage(root,client,id)?;
     store_stage(root,client,id)?;
+    conquest_stage(root,client,id)?;
     consolidate(root,client,id)
 }
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn conquest_reference_rules(){
+        assert_eq!(cq_words("Imperial Conquest Engine"),Some(500003));assert_eq!(cq_words("Caldari and Minmatar"),None);
+        assert_eq!(cq_filter("FW_CALDARI_ENLISTED"),Some(500001));
+        let labels=BTreeMap::from([("Campaigns/2026_ptc/CampaignData/Caldari/Description".into(),42)]);
+        assert_eq!(cq_text_rows(&labels),vec!["500001\tgoal_description\t42","500001\tbriefing_goal_description_message_id\t42"]);
+    }
     #[test]fn store_and_daily_reference_rules(){
         assert_ne!(fnv31("extractor"),0);assert_eq!(hull_class(25),Some("frigate"));assert_eq!(hull_class(999999),None);
         let labels=BTreeMap::from([("n".into(),1),("d".into(),2),("h".into(),3)]);
@@ -911,12 +1077,12 @@ mod tests{
         let required=BTreeSet::from(["types/a.tsv".to_owned(),"types/b.tsv".to_owned()]);
         let writers=BTreeSet::from(["types/a.tsv".to_owned(),"types/c.tsv".to_owned()]);
         assert_eq!(coverage(&required,&writers),(1,vec!["types/b.tsv".to_owned()],vec!["types/c.tsv".to_owned()]));
-        assert_eq!(writer_inventory().len(),83);
+        assert_eq!(writer_inventory().len(),89);
     }
     #[test]fn source_normalization_and_inventory(){
         assert_eq!(source_name("groups").unwrap(),"res:/staticdata/groups.fsdbinary");
         assert!(source_name("../x").is_err());assert!(source_name("res:/a/../b").is_err());
         let files=SECTIONS.iter().flat_map(|(_,_,f)|f.iter()).copied().collect::<BTreeSet<_>>();
-        assert_eq!(files.len(),83);
+        assert_eq!(files.len(),89);
     }
 }
