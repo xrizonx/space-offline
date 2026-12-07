@@ -273,3 +273,6 @@ Build #121's live diagnostic isolates the refusal to the suppressable enum schem
 
 ### L7.33 cumulative writer pass
 Operator confirmed #122 consolidated all 61 native files, including 11,023 reference prices. Native core stage adds LP offers, salvage wreck/yield tables and mutator ranges/mappings (66 writers target). Uses existing receipt-checked dependencies and hashes of LP authored inputs; compares legacy derivations in the operator economy qualification mode. No active content writes. CI and pinned-client parity remain pending.
+
+### L7.34 combined registered sections
+Native core stage adds wormhole sites/Sleepers, Pochven Triglavians, proving matches/rewards and geode picks/candidates. Authored wormhole names must resolve; local geode picks are optional but their presence and checksum are bound to consolidation. No geodes are selected when picks are empty (legacy behavior). 73/90 source target. Live verification and parity remain outstanding; publication blocked.

@@ -205,6 +205,10 @@ def main():
                 import content_lp as lp
                 import content_salvage as salvage
                 import content_mutators as mutators
+                import content_wormholes as wh
+                import content_pochven as pochven
+                import content_proving as proving
+                import content_geodes as geodes
                 from types import SimpleNamespace
                 id=uuid.uuid4().hex
                 native(binary,"semantic-builtins",client,id)
@@ -235,6 +239,29 @@ def main():
                         lambda a,b:a[:2]==b[:2] and a[4:]==b[4:] and float(a[2])==float(b[2]) and float(a[3])==float(b[3]))
                 compare(rows(stage/"mutators/mappings.tsv","#"+"\t".join(mutators.MAPPINGS_HEADER)),
                         runtime_skill_rows(content.encode_row(r) for r in mappings),"Mutator mappings")
+                # Older generators return comments plus an unprefixed header.
+                def compare_legacy_lines(rel,header,lines):
+                    expected=(l for l in lines if l and not l.startswith("#") and l!=header)
+                    compare(rows(stage/rel,"#"+header),runtime_skill_rows(expected),rel)
+                sites,problems=wh._sites(ctx)
+                if problems:
+                    raise ValueError("Legacy wormhole site derivation refused")
+                compare_legacy_lines("wormholes/sites.tsv",wh.SITES_HEADER,sites)
+                compare_legacy_lines("wormholes/sleepers.tsv",wh.SLEEPER_HEADER,wh._derive(ctx))
+                compare_legacy_lines(pochven.FILE,pochven.HEADER,pochven._derive(ctx))
+                matches,rewards=proving.derive(fsd.rows(local,"pvpfilamentmatchtypes"))
+                compare(rows(stage/proving.TYPES_FILE,"#"+"\t".join(proving.TYPES_HEADER)),
+                        runtime_skill_rows(content.encode_row(r) for r in matches),proving.TYPES_FILE)
+                compare(rows(stage/proving.REWARDS_FILE,"#"+"\t".join(proving.REWARDS_HEADER)),
+                        runtime_skill_rows(content.encode_row(r) for r in rewards),proving.REWARDS_FILE)
+                picked,candidates,problems=geodes._derive(ctx)
+                if problems:
+                    raise ValueError("Legacy geode picks refused")
+                compare(rows(stage/"mining/geodes.tsv","#"+"\t".join(geodes.GEODES_HEADER)),
+                        runtime_skill_rows(content.encode_row(r) for r in picked),"Geode picks")
+                compare(rows(stage/"mining/geode-candidates.tsv","#"+"\t".join(geodes.CANDIDATES_HEADER)),
+                        runtime_skill_rows(content.encode_row(r) for r in candidates),"Geode candidates",
+                        lambda a,b:a[:3]==b[:3] and float(a[3])==float(b[3]))
             elif section=="npc-stations":
                 import content
                 import content_npc as npc

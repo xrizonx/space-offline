@@ -3,7 +3,7 @@
 //! additional sections. Never write MANIFEST.tsv or out/content here.
 use std::{collections::{BTreeMap,BTreeSet},fs::{self,File,OpenOptions},io::{Read,Write},path::Path};
 use super::{unlinked,fresh,bundle_verify::{rel_path,file_rows},semantic_classic,semantic_taxonomy};
-const SECTIONS:[(&str,&str,&[&str]);15]=[
+const SECTIONS:[(&str,&str,&[&str]);19]=[
     ("universe","runtime-universe-preview-1",&["universe/regions.tsv","universe/constellations.tsv","universe/centers.tsv","universe/systems.tsv","universe/system-effects.tsv","universe/celestials.tsv","universe/dock-locators.tsv"]),
     ("belts","runtime-belts-preview-1",&["belts/rocks.tsv"]),
     ("types","runtime-types-preview-1",&["types/typedata.tsv"]),
@@ -18,18 +18,24 @@ const SECTIONS:[(&str,&str,&[&str]);15]=[
     ("economy","runtime-economy-preview-1",&["econ/prices.tsv"]),
     ("lp","runtime-lp-preview-1",&["agents/lp-offers.tsv"]),
     ("salvage","runtime-salvage-preview-1",&["salvage/wrecks.tsv","salvage/yields.tsv"]),
-    ("mutators","runtime-mutators-preview-1",&["mutators/ranges.tsv","mutators/mappings.tsv"])
+    ("mutators","runtime-mutators-preview-1",&["mutators/ranges.tsv","mutators/mappings.tsv"]),
+    ("wormholes","runtime-wormholes-preview-1",&["wormholes/sites.tsv","wormholes/sleepers.tsv"]),
+    ("pochven","runtime-pochven-preview-1",&["pochven/triglavians.tsv"]),
+    ("proving","runtime-proving-preview-1",&["proving/match_types.tsv","proving/match_rewards.tsv"]),
+    ("geodes","runtime-geodes-preview-1",&["mining/geodes.tsv","mining/geode-candidates.tsv"])
 ];
 // Native price oracle, ported from content_econ.py. Inputs are generated
 // in this run, receipt-checked, never read from the active runtime bundle.
-const ECON_INPUTS:[(&str,&str);7]=[
+const ECON_INPUTS:[(&str,&str);9]=[
     ("content/econ/meta-mult.tsv","meta_group_id\tmult\twhy"),
     ("content/econ/price-overrides.tsv","type_id\tprice\twhy"),
     ("content/econ/recipe-markup.tsv","markup\twhy"),
     ("content/econ/pi-markup.tsv","markup\twhy"),
     ("content/econ/pi-anchor.tsv","scale\twhy"),
     ("content/agents/lp-overrides.tsv","table_id\ttype_id\taction\tlp_cost\tisk_cost\twhy"),
-    ("content/agents/emblem-prices.tsv","kind\tid\tlp_cost\twhy")
+    ("content/agents/emblem-prices.tsv","kind\tid\tlp_cost\twhy"),
+    ("content/wormholes/combat-sites.tsv","name\tclass\twhy"),
+    ("content/econ/geode-picks.tsv","name\ttier\twhy")
 ];
 fn econ_source(i:usize)->String{format!("authored:/{}",ECON_INPUTS[i].0)}
 fn econ_authored(root:&Path,i:usize)->Result<(Vec<Vec<String>>,String),String>{
@@ -42,7 +48,7 @@ fn econ_authored(root:&Path,i:usize)->Result<(Vec<Vec<String>>,String),String>{
     if lines.next()!=Some(header){return Err(format!("Invalid authored header: {path}"));}
     let mut rows=Vec::new();
     for l in lines{let r=l.split('\t').map(str::to_owned).collect::<Vec<_>>();
-        if r.len()==header.split('\t').count(){rows.push(r);}else if (2..5).contains(&i){return Err(format!("Invalid scalar input: {path}"));}else{eprintln!("Skipping malformed authored row: {path}");}}
+        if r.len()==header.split('\t').count(){rows.push(r);}else if (2..5).contains(&i)||i>=7{return Err(format!("Invalid authored input row: {path}"));}else{eprintln!("Skipping malformed authored row: {path}");}}
     Ok((rows,hash))
 }
 fn stage_input(root:&Path,id:&str,section:&str,rel:&str,pins:&mut BTreeMap<String,String>)->Result<Vec<Vec<String>>,String>{
@@ -335,9 +341,137 @@ fn salvage_stage(root:&Path,id:&str)->Result<(),String>{
         ("salvage/yields.tsv","#size\trace_id\ttype_id\tweight\tqty_min\tqty_max\tvalue",yields)
     ],pins.into_iter())
 }
+// J-space and Pochven derive from the same verified typedata/market
+// records as the legacy generators. Reuse the existing NPC capability rules.
+fn sleeper_class(group:u32)->Option<(&'static str,&'static str)>{Some(match group{
+    959=>("Battleship","sleepless"),960=>("Battleship","awakened"),961=>("Battleship","emergent"),
+    982=>("Cruiser","sleepless"),984=>("Cruiser","awakened"),986=>("Cruiser","emergent"),
+    983=>("Frigate","sleepless"),985=>("Frigate","awakened"),987=>("Frigate","emergent"),_=>return None
+})}
+fn trig_class(group:u32)->Option<&'static str>{Some(match group{25=>"Frigate",420=>"Destroyer",26=>"Cruiser",419=>"BattleCruiser",27=>"Battleship",485=>"Dreadnought",_=>return None})}
+fn special_npc_rows(types:&[Vec<String>],market:&BTreeMap<u32,Market>)->Result<(Vec<String>,Vec<String>),String>{
+    let mut ships=BTreeMap::new();let mut ambiguous=BTreeSet::new();
+    for r in types{
+        if r.first().map(String::as_str)!=Some("type"){continue;}econ_cols(r,14)?;
+        if r[3]=="6"&&r[4]=="1"&&trig_class(econ_id(&r[2])?).is_some()&&!r[13].trim().is_empty(){
+            let name=r[13].trim();let group=econ_id(&r[2])?;
+            if ships.entry(name).or_insert(group)!=&group{ambiguous.insert(name);}
+        }
+    }
+    let mut sleepers=BTreeMap::new();let mut trigs=BTreeMap::new();
+    for r in types{
+        if r.first().map(String::as_str)!=Some("type"){continue;}
+        let id=econ_id(&r[1])?;let group=econ_id(&r[2])?;
+        let sl=sleeper_class(group);
+        let trig=r[3]=="11"&&market.get(&id).is_some_and(|m|m.faction==Some(500026));
+        if sl.is_none()&&!trig{continue;}let effects=list_ids(&r[11])?;if effects.is_empty(){continue;}
+        let attrs=econ_parts(&r[12])?.into_iter().collect::<BTreeMap<_,_>>();
+        let (needs,role)=super::semantic_dogma::special_npc_needs(attrs,effects);
+        let wreck=econ_show(market.get(&id).and_then(|m|m.wreck));
+        if let Some((class,rank))=sl{
+            sleepers.insert(id,format!("{id}\t{group}\t{class}\t{rank}\t{needs}\t{role}\t{wreck}\t[V-data] group {group}, effects {}",r[11]));
+        }
+        if trig{
+            let name=r[13].trim();let words=name.split_whitespace().collect::<Vec<_>>();
+            if words.len()<2||name.contains("TTC-")||name.contains("Test"){continue;}
+            let hull=words[words.len()-1];if ambiguous.contains(hull){continue;}
+            if let Some(class)=ships.get(hull).and_then(|g|trig_class(*g)){
+                let rank=words[..words.len()-1].join(" ");
+                trigs.insert(id,format!("{id}\t{group}\t{class}\t{rank}\t{needs}\t{role}\t{wreck}\t[V-data] faction 500026, ship {hull}, effects {}",r[11]));
+            }
+        }
+    }
+    Ok((sleepers.into_values().collect(),trigs.into_values().collect()))
+}
+fn wormhole_site_rows(dungeons:Vec<Vec<String>>,names:&BTreeMap<u32,String>,combat:&BTreeMap<String,u32>)->Result<Vec<String>,String>{
+    let mut out=BTreeMap::new();let mut seen=BTreeSet::new();
+    for r in dungeons{
+        if r.len()<8{return Err("Invalid dungeon dependency".into());}
+        if r[2]!="500021"||!matches!(r[3].as_str(),"3"|"4"|"5"){continue;}
+        let id=econ_id(&r[0])?;let arch=econ_opt(&r[1])?.unwrap_or(0);
+        if ![24,44,45,30,27].contains(&arch){continue;}
+        let name=econ_opt(&r[7])?.and_then(|n|names.get(&n)).map(|s|s.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        let words=name.split_whitespace().collect::<Vec<_>>();if words.is_empty()||words.contains(&"OLD"){continue;}
+        let stem=words.iter().find(|w|matches!(**w,"Perimeter"|"Frontier"|"Core")).copied();
+        let family=if stem.is_some()&&arch==30&&words.last()==Some(&"Reservoir"){"gas"}
+            else if stem.is_some()&&arch==27&&words.last()==Some(&"Deposit"){"ore"}
+            else if stem.is_some()&&[44,24].contains(&arch)&&words.first()==Some(&"Forgotten"){"relic"}
+            else if stem.is_some()&&[45,24].contains(&arch)&&words.first()==Some(&"Unsecured"){"data"}
+            else if arch==24{if let Some(c)=combat.get(&name){seen.insert(name.clone());out.insert(id,format!("{id}\t{c}\t{c}\tcombat\t[A] {name}: class {c} by name (combat-sites.tsv)"));}continue;}
+            else{continue;};
+        let stem=stem.ok_or("Missing wormhole name stem")?;let (lo,hi)=match stem{"Perimeter"=>(1,2),"Frontier"=>(3,4),_=>(5,6)};
+        let hi=if matches!(family,"gas"|"ore"){6}else{hi};
+        out.insert(id,format!("{id}\t{lo}\t{hi}\t{family}\t[A] {name}: {stem} tier, difficulty {}",r[3]));
+    }
+    if combat.keys().any(|n|!seen.contains(n)){return Err(format!("Authored wormhole combat names unmatched: {}",combat.keys().filter(|n|!seen.contains(*n)).count()));}
+    Ok(out.into_values().collect())
+}
+fn wormhole_stage(root:&Path,client:&Path,id:&str)->Result<(),String>{
+    let mut pins=BTreeMap::new();
+    let market=econ_market(stage_input(root,id,"catalogue","types/market.tsv",&mut pins)?)?;
+    let types=stage_input(root,id,"types","types/typedata.tsv",&mut pins)?;
+    let(sleepers,trigs)=special_npc_rows(&types,&market)?;
+    if sleepers.is_empty()||trigs.is_empty(){return Err("Empty special NPC table".into());}
+    super::semantic_catalogue::stage_rows(root,id,"pochven","runtime-pochven-preview-1",&["pochven"],vec![("pochven/triglavians.tsv","#type_id\tgroup_id\tclass\trank\tneeds\trole\twreck_type_id\twhy",trigs)],pins.clone().into_iter())?;
+    let dungeons=stage_input(root,id,"dungeon-geometry","dungeons/dungeons.tsv",&mut pins)?;
+    let mut mids=BTreeSet::new();
+    for r in &dungeons{if r.len()>=8&&r[2]=="500021"{if let Some(mid)=econ_opt(&r[7])?{mids.insert(mid);}}}
+    let(names,hash,_)=super::semantic_localization::selected_messages(client,&mids)?;
+    let key=source_name("en-us")?;if let Some(old)=pins.insert(key,hash.clone()){if old!=hash{return Err("Wormhole localization changed".into());}}
+    let(rows,hash)=econ_authored(root,7)?;pins.insert(econ_source(7),hash);
+    let mut combat=BTreeMap::new();
+    for r in rows{let name=r[0].split_whitespace().collect::<Vec<_>>().join(" ");let c=econ_id(&r[1])?;
+        if name.is_empty()||!(1..=6).contains(&c)||combat.insert(name,c).is_some(){return Err("Invalid/duplicate authored wormhole class".into());}}
+    let sites=wormhole_site_rows(dungeons,&names,&combat)?;
+    if sites.is_empty(){return Err("Empty wormhole sites".into());}
+    super::semantic_catalogue::stage_rows(root,id,"wormholes","runtime-wormholes-preview-1",&["wormholes"],vec![
+        ("wormholes/sites.tsv","#dungeon_id\tclass_lo\tclass_hi\tfamily\twhy",sites),
+        ("wormholes/sleepers.tsv","#type_id\tgroup_id\tclass\trank\tneeds\trole\twreck_type_id\twhy",sleepers)
+    ],pins.into_iter())
+}
+// Bind the optional local pick file's *absence* too: if it appears during
+// extraction, the stage refuses rather than consolidating stale choices.
+const LOCAL_GEODE_SOURCE:&str="authored:/out/geode-picks.local.tsv";
+fn local_geode_picks(root:&Path)->Result<(Vec<(String,u32)>,String),String>{
+    let path=root.join("out/geode-picks.local.tsv");
+    match fs::symlink_metadata(&path){
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok((vec![],String::from("00000000000000000000000000000000"))),
+        Err(e)=>Err(e.to_string()),
+        Ok(_)=>{
+            let mut bytes=Vec::new();File::open(rel_path(root,"out/geode-picks.local.tsv")?).map_err(|e|e.to_string())?.take(4_194_305).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+            if bytes.len()>4_194_304{return Err("Local geode picks exceed limit".into());}
+            let hash=super::md5::digest(bytes.as_slice()).map_err(|_|"Geode input hash failed")?;
+            let text=std::str::from_utf8(&bytes).map_err(|_|"Invalid local picks encoding")?;
+            let mut lines=text.lines().filter(|l|!l.trim().is_empty()&&!l.trim_start().starts_with('#'));
+            if !lines.next().is_some_and(|l|l.split('\t').take(2).eq(["name","tier"])){return Err("Invalid local geode header".into());}
+            let mut out=Vec::new();
+            for l in lines{let mut f=l.split('\t');let name=f.next().unwrap_or("").trim();let tier=econ_id(f.next().ok_or("Missing geode tier")?)?;
+                if name.is_empty()||!(1..=3).contains(&tier){return Err("Invalid local geode pick".into());}out.push((name.to_owned(),tier));}
+            Ok((out,hash))
+        }
+    }
+}
+fn geode_stage(root:&Path,client:&Path,id:&str)->Result<(),String>{
+    let(candidates,source)=super::semantic_dogma::geode_candidates(client)?;
+    let mut pins=source.into_iter().collect::<BTreeMap<_,_>>();
+    let(rows,hash)=econ_authored(root,8)?;pins.insert(econ_source(8),hash);
+    let mut picks=Vec::new();
+    for r in rows{let name=r[0].trim();let tier=econ_id(&r[1])?;if name.is_empty()||!(1..=3).contains(&tier){return Err("Invalid authored geode pick".into());}picks.push((name.to_owned(),tier));}
+    let(local,hash)=local_geode_picks(root)?;pins.insert(LOCAL_GEODE_SOURCE.into(),hash);picks.extend(local);
+    let mut chosen=BTreeMap::new();
+    for(name,tier)in picks{let mut found=false;for(&tid,(n,_,_))in &candidates{
+        if n==&name{found=true;if let Some(old)=chosen.insert(tid,tier){if old!=tier{return Err("Geode candidate assigned two tiers".into());}}}
+    }if !found{return Err("Authored geode pick matches no candidate".into());}}
+    if candidates.is_empty(){return Err("No geode candidates".into());}
+    let rows=chosen.into_iter().map(|(t,tier)|format!("{t}\t{tier}")).collect();
+    let cands=candidates.into_iter().map(|(t,(n,g,v))|format!("{t}\t{n}\t{g}\t{v}")).collect();
+    super::semantic_catalogue::stage_rows(root,id,"geodes","runtime-geodes-preview-1",&["mining"],vec![
+        ("mining/geodes.tsv","#type_id\ttier",rows),("mining/geode-candidates.tsv","#type_id\tname\tgroup_id\tvolume",cands)
+    ],pins.into_iter())
+}
 fn hex(s:&str,n:usize)->bool{s.len()==n&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
 fn source_name(s:&str)->Result<String,String>{
-    if s==super::semantic_sqlite::MAP_SOURCE||s==super::semantic_dogma::REGION_SOURCE||(0..ECON_INPUTS.len()).any(|i|s==econ_source(i)){return Ok(s.to_owned());}
+    if s==super::semantic_sqlite::MAP_SOURCE||s==super::semantic_dogma::REGION_SOURCE||s==LOCAL_GEODE_SOURCE||(0..ECON_INPUTS.len()).any(|i|s==econ_source(i)){return Ok(s.to_owned());}
     if s=="en-us"{return Ok("res:/localizationfsd/localization_fsd_en-us.pickle".into());}
     let resource=if s.starts_with("res:/"){s.to_owned()}else{format!("res:/staticdata/{s}.fsdbinary")};
     let Some(rel)=resource.strip_prefix("res:/")else{return Err("Bad source resource".into());};
@@ -415,9 +549,10 @@ fn consolidate(root:&Path,client:&Path,id:&str)->Result<(),String>{
         matched.insert(super::semantic_dogma::REGION_SOURCE.to_owned());
     }
     for i in 0..ECON_INPUTS.len(){let key=econ_source(i);if let Some(expected)=sources.get(&key){let(_,actual)=econ_authored(root,i)?;if !actual.eq_ignore_ascii_case(expected){return Err("Authored economy input changed since staging".into());}matched.insert(key);}}
+    if let Some(expected)=sources.get(LOCAL_GEODE_SOURCE){let(_,actual)=local_geode_picks(root)?;if &actual!=expected{return Err("Local geode picks changed during staging".into());}matched.insert(LOCAL_GEODE_SOURCE.into());}
     if matched.len()!=sources.len(){return Err("Source missing from selected client index".into());}
     fs::create_dir(&pending).map_err(|e|e.to_string())?;
-    for dir in ["universe","belts","types","planets","wallet","deploy","moon","skins","fighters","dbuffs","industry","agents","dungeons","npc","stations","cosmetics","econ","salvage","mutators"]{fs::create_dir(pending.join(dir)).map_err(|e|e.to_string())?;}
+    for dir in ["universe","belts","types","planets","wallet","deploy","moon","skins","fighters","dbuffs","industry","agents","dungeons","npc","stations","cosmetics","econ","salvage","mutators","wormholes","pochven","proving","mining"]{fs::create_dir(pending.join(dir)).map_err(|e|e.to_string())?;}
     let mut text=String::from("native-builtins-1\nbuild\t3720952\nscope\tbuiltins-and-selected-extensions\npublication\tblocked\n");
     for(rel,(stage,rec)) in &inventory{
         let src=rel_path(stage,rel)?;
@@ -477,11 +612,24 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
     salvage_stage(root,id)?;
     let(rows,pins)=super::semantic_dogma::mutator_rows(client)?;
     super::semantic_catalogue::stage_rows(root,id,"mutators","runtime-mutators-preview-1",&["mutators"],rows,pins.into_iter())?;
+    wormhole_stage(root,client,id)?;
+    let(rows,pins)=super::semantic_dogma::proving_rows(client)?;
+    super::semantic_catalogue::stage_rows(root,id,"proving","runtime-proving-preview-1",&["proving"],rows,pins.into_iter())?;
+    geode_stage(root,client,id)?;
     consolidate(root,client,id)
 }
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn wormhole_and_pochven_reference_rules(){
+        assert_eq!(sleeper_class(984),Some(("Cruiser","awakened")));assert_eq!(trig_class(419),Some("BattleCruiser"));
+        let row=|id:&str,arch:&str,mid:&str|vec![id.into(),arch.into(),"500021".into(),"3".into(),"".into(),"".into(),"".into(),mid.into()];
+        let names=BTreeMap::from([(1,"Perimeter Reservoir".into()),(2,"Synthetic Combat".into())]);
+        let combat=BTreeMap::from([("Synthetic Combat".into(),2)]);
+        let rows=wormhole_site_rows(vec![row("1","30","1"),row("2","24","2")],&names,&combat).unwrap();
+        assert!(rows[0].starts_with("1\t1\t6\tgas\t"));assert!(rows[1].starts_with("2\t2\t2\tcombat\t"));
+        assert!(wormhole_site_rows(vec![],&names,&combat).is_err());
+    }
     #[test]fn lp_and_salvage_reference_rules(){
         assert_eq!(lp_price(1_000_000.0,0.0).unwrap(),(600,400000));
         assert_eq!(lp_price(10_000.0,0.0).unwrap(),(100,0));assert_eq!(lp_stem("The Sansha’s Nation"),"sanshas");
@@ -501,12 +649,12 @@ mod tests{
         let required=BTreeSet::from(["types/a.tsv".to_owned(),"types/b.tsv".to_owned()]);
         let writers=BTreeSet::from(["types/a.tsv".to_owned(),"types/c.tsv".to_owned()]);
         assert_eq!(coverage(&required,&writers),(1,vec!["types/b.tsv".to_owned()],vec!["types/c.tsv".to_owned()]));
-        assert_eq!(writer_inventory().len(),66);
+        assert_eq!(writer_inventory().len(),73);
     }
     #[test]fn source_normalization_and_inventory(){
         assert_eq!(source_name("groups").unwrap(),"res:/staticdata/groups.fsdbinary");
         assert!(source_name("../x").is_err());assert!(source_name("res:/a/../b").is_err());
         let files=SECTIONS.iter().flat_map(|(_,_,f)|f.iter()).copied().collect::<BTreeSet<_>>();
-        assert_eq!(files.len(),66);
+        assert_eq!(files.len(),73);
     }
 }

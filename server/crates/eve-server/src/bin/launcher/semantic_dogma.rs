@@ -639,6 +639,58 @@ fn lookup_id(m:&BTreeMap<u32,u32>,id:u32)->String{m.get(&id).map(u32::to_string)
 fn signed_optional(d:&[u8],row:usize,mask:u32,bit:u32,off:usize)->Result<String,String>{
     if mask&bit==0{Ok(String::new())}else{Ok(i32_at(d,row+off)?.to_string())}
 }
+pub(super) fn special_npc_needs(attrs:BTreeMap<u32,f64>,effects:Vec<u32>)->(String,&'static str){
+    let t=NpcType{attrs,effects,..NpcType::default()};
+    let needs=npc_needs(&t);(needs.join(","),npc_role(&needs))
+}
+pub(super) fn proving_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String)>),String>{
+    let stems=["pvpfilamentmatchtypes","types"];let pins=pins_for(client,&stems)?;
+    let resources=client.parent().ok_or("Missing proving resource parent")?.join("ResFiles");unlinked(&resources)?;
+    let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing proving source")?);
+    let mut groups=BTreeMap::new();
+    walk("types",&read("types")?,152,None,|d,id,r,_|{groups.insert(id,u32_at(d,r+84)?);Ok(())})?;
+    let mut matches=BTreeMap::new();let mut rewards=BTreeMap::new();
+    walk("pvpfilamentmatchtypes",&read("pvpfilamentmatchtypes")?,96,None,|d,id,r,a|{
+        let p=u32_at(d,r+92)?;let filament=u32_at(d,r+32)?;
+        if groups.get(&filament)!=Some(&4050){return Err(format!("Proving match {id} filament not in group 4050"));}
+        let mut fields=vec![id.to_string()];
+        for(off,bit)in [(32,0),(60,0),(36,0),(52,0x10),(84,0),(48,8),(44,4),(56,0x20),(16,1),(40,2),(64,0x40),(68,0x80),(24,0),(20,0),(28,0),(72,0),(76,0),(80,0),(88,0)]{
+            fields.push(if bit==0{i32_at(d,r+off)?.to_string()}else{signed_optional(d,r,p,bit,off)?});
+        }
+        matches.insert(id,fields.join("\t"));
+        let(start,n)=array(d,r+8,8,&a,MAX_ARRAY)?;let mut rows=Vec::with_capacity(n);
+        for i in 0..n{let pos=start+i*8;rows.push(format!("{id}\t{}\t{}",i32_at(d,pos)?,i32_at(d,pos+4)?));}
+        rewards.insert(id,rows);Ok(())
+    })?;
+    Ok((vec![
+        ("proving/match_types.tsv","#match_type_id\tfilament_type_id\tfleets\tfleet_size\tmin_queue_multiplier\tship_restrictions\tmax_of_ship_type\tmax_of_ship_group\tmeta_level_cap\tbanned_modules_list\tlimited_modules_list\tlimited_modules_count\tloot_table_id\tevent_name_id\tevent_description_id\tfilament_description_id\trestrictions_description_id\trewards_hint_id\trules_hint_id\tship_restrictions_hint_id",matches.into_values().collect()),
+        ("proving/match_rewards.tsv","#match_type_id\tamount\ttype_id",rewards.into_values().flatten().collect())
+    ],stems.iter().map(|s|((*s).into(),pins[*s].md5.clone())).collect()))
+}
+pub(super) fn geode_candidates(client:&Path)->Result<(BTreeMap<u32,(String,u32,f64)>,Vec<(String,String)>),String>{
+    let stems=["crates","types"];let pins=pins_for(client,&stems)?;
+    let resources=client.parent().ok_or("Missing geode resource parent")?.join("ResFiles");unlinked(&resources)?;
+    let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing geode source")?);
+    let mut candidates=BTreeMap::new();
+    walk("crates",&read("crates")?,168,None,|d,_,r,a|{
+        let p=u32_at(d,r+160)?;
+        if raw_text(d,r+64,&a)?!="hacking"{return Ok(());}
+        if p&0x40!=0&&u32_at(d,r+148)?!=0{return Ok(());}
+        if p&2!=0&&array(d,r+48,4,&a,MAX_ARRAY)?.1!=0{return Ok(());}
+        if p&4!=0&&array(d,r+56,4,&a,MAX_ARRAY)?.1!=0{return Ok(());}
+        candidates.insert(u32_at(d,r+152)?,u32_at(d,r+144)?);Ok(())
+    })?;
+    let mut selected=BTreeMap::new();let mut mids=BTreeSet::new();
+    walk("types",&read("types")?,152,None,|d,id,r,_|{
+        if let Some(&mid)=candidates.get(&id){
+            let p=u32_at(d,r+148)?;let volume=if p&0x800000!=0{finite(f64::from_bits(u64_at(d,r+56)?))?}else{0.0};
+            selected.insert(id,(mid,u32_at(d,r+84)?,volume));mids.insert(mid);
+        }Ok(())
+    })?;
+    let(names,hash,_)=super::semantic_localization::selected_messages(client,&mids)?;
+    let rows=selected.into_iter().map(|(id,(mid,g,v))|(id,(names.get(&mid).map(|s|s.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default(),g,v))).collect();
+    let mut sources=stems.iter().map(|s|((*s).into(),pins[*s].md5.clone())).collect::<Vec<_>>();sources.push(("en-us".into(),hash));Ok((rows,sources))
+}
 pub(super) fn lp_names(client:&Path,wanted:&BTreeSet<u32>)->Result<(BTreeMap<u32,String>,Vec<(String,String)>),String>{
     let pins=pins_for(client,&["types"])?;let resources=client.parent().ok_or("Missing type resource parent")?.join("ResFiles");unlinked(&resources)?;
     let mut ids=BTreeMap::new();let mut mids=BTreeSet::new();
