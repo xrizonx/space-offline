@@ -54,7 +54,7 @@ fn walk(stem:&str,raw:&[u8],stride:usize,repeat:Option<usize>,mut visit:impl FnM
             for i in 0..n{
                 let row=start+i*stride;let id=u32_at(d,row)?;
                 if id as usize%buckets!=b||previous.is_some_and(|p|p>=id){return Err("Dogma key invariant mismatch".into());}
-                if let Some(off)=repeat{if u32_at(d,row+off)?!=id{return Err("Dogma repeated ID mismatch".into());}}
+                if let Some(off)=repeat{if u32_at(d,row+off)?!=id{return Err(format!("Dogma repeated ID mismatch: bucket={b} key={id} field_offset={off} actual={}",u32_at(d,row+off)?));}}
                 previous=Some(id);
             }
             total+=n;
@@ -638,6 +638,15 @@ fn opt_list(d:&[u8],row:usize,mask:u32,bit:u32,off:usize,a:&Arena<'_>)->Result<S
 fn lookup_id(m:&BTreeMap<u32,u32>,id:u32)->String{m.get(&id).map(u32::to_string).unwrap_or_default()}
 fn signed_optional(d:&[u8],row:usize,mask:u32,bit:u32,off:usize)->Result<String,String>{
     if mask&bit==0{Ok(String::new())}else{Ok(i32_at(d,row+off)?.to_string())}
+}
+pub(super) fn licence_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String)>),String>{
+    let stem="shipcosmeticlicenses";let pins=pins_for(client,&[stem])?;
+    let resources=client.parent().ok_or("Missing licence resource parent")?.join("ResFiles");unlinked(&resources)?;
+    let mut rows=BTreeMap::new();
+    walk(stem,&load(&resources,&pins[stem])?,20,None,|d,id,r,_|{
+        rows.insert(id,format!("{id}\t{}\t{}\t{}\t{}",i32_at(d,r+8)?,i32_at(d,r+12)?,i32_at(d,r+4)?,i32_at(d,r+16)?));Ok(())
+    })?;
+    Ok((vec![("cosmetics/ship-licences.tsv","#licence_id\ttype_id\tship_type_id\tcosmetic_type\tslot_group",rows.into_values().collect())],vec![(stem.into(),pins[stem].md5.clone())]))
 }
 pub(super) fn catalogue_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String)>),String>{
     let stems=["types","groups","marketgroups","typelist","typematerials","compressibletypes"];
@@ -1302,13 +1311,22 @@ fn apply_region_overrides(table:&mut PirateWeights,rows:Vec<(u32,u32,f64)>){
     for(r,f,w)in rows{if w==0.0{if let Some(m)=table.get_mut(&r){m.remove(&f);if m.is_empty(){table.remove(&r);}}}
         else{table.entry(r).or_default().insert(f,(w,"override"));}}
 }
+fn walk_dungeons(raw:&[u8],mut visit:impl FnMut(&[u8],u32,usize,Arena<'_>)->Result<(),String>)->Result<usize,String>{
+    let mut different=0usize;
+    let n=walk("dungeons",raw,120,None,|d,id,r,a|{
+        if u32_at(d,r+76)?!=id{different+=1;}
+        visit(d,id,r,a)
+    })?;
+    if different!=0{println!("Dungeon dictionary keys used: {different}/{n} redundant record IDs differ (legacy projection uses dictionary keys).");}
+    Ok(n)
+}
 fn npc_region_rows(root:&Path,client:&Path,read:impl Fn(&str)->Result<Vec<u8>,String>,corp_factions:&BTreeMap<u32,Option<u32>>,security:&BTreeMap<u32,f64>)->Result<(RuntimeRows,Vec<(String,String)>),String>{
     let mut factions=BTreeMap::new();let mut hq=BTreeMap::new();
     walk("factions",&read("factions")?,80,None,|d,id,r,_|{
         let p=u32_at(d,r+72)?;factions.insert(id,npc_optional(d,r,p,1,32)?);hq.insert(id,u32_at(d,r+64)?);Ok(())
     })?;
     let mut dungeons=BTreeMap::new();
-    walk("dungeons",&read("dungeons")?,120,Some(76),|d,id,r,_|{dungeons.insert(id,npc_optional(d,r,u32_at(d,r+112)?,0x80,92)?);Ok(())})?;
+    walk_dungeons(&read("dungeons")?,|d,id,r,_|{dungeons.insert(id,npc_optional(d,r,u32_at(d,r+112)?,0x80,92)?);Ok(())})?;
     let mut kills=Vec::new();
     walk("missions",&read("missions")?,224,None,|d,_,r,_|{
         let p=u32_at(d,r+216)?;
@@ -1329,6 +1347,89 @@ fn npc_region_rows(root:&Path,client:&Path,read:impl Fn(&str)->Result<Vec<u8>,St
     let rows=table.into_iter().flat_map(|(r,m)|m.into_iter().map(move|(f,(w,rule))|format!("{r}\t{f}\t{w}\t{rule}"))).collect();
     let homes=home.into_iter().map(|(f,p)|format!("{f}\t{p}")).collect();
     Ok((vec![("npc/regions.tsv","#region_id\tfaction_id\tweight\trule",rows),("npc/home-pirate.tsv","#faction_id\tpirate_faction_id",homes)],pins))
+}
+struct LootType{cat:u32,group:u32,meta:Option<u32>,level:Option<u32>,volume:f64,name:String,size:Option<u32>,charge_groups:Vec<u32>}
+fn loot_launcher(g:u32)->Option<u32>{match g{507|509=>Some(1),511|510|771=>Some(2),506|508|1245=>Some(3),_=>None}}
+fn loot_measure(name:&str,suffix:&str)->Option<u32>{name.split_whitespace().find_map(|w|w.strip_suffix(suffix).and_then(|n|n.parse().ok()))}
+fn loot_size(group:u32,name:&str)->Option<u32>{
+    let words=name.split_whitespace().collect::<Vec<_>>();
+    if words.contains(&"Capital")||(words.contains(&"Heavy")&&group!=71){return Some(0);}
+    if group==46{return match loot_measure(name,"MN"){Some(1|5)=>Some(1),Some(10|50)=>Some(2),Some(100|500)=>Some(3),_=>None};}
+    if group==329{return loot_measure(name,"mm").and_then(|n|if n<=200{Some(1)}else if n<=800{Some(2)}else if n<=1600{Some(3)}else{None});}
+    for w in words{match w{"Micro"|"Small"=>return Some(1),"Medium"=>return Some(2),"Large"|"X-Large"|"Heavy"=>return Some(3),_=>{}}}None
+}
+fn loot_named_size(group:u32,name:&str)->Option<u32>{loot_launcher(group).or_else(||if name.split_whitespace().any(|w|w=="Heavy"){Some(3)}else{loot_size(group,name).filter(|n|*n!=0)})}
+fn loot_capital(group:u32,name:&str)->bool{name.split_whitespace().any(|w|w=="Capital")||(group==329&&loot_measure(name,"mm").is_some_and(|n|n>1600))}
+fn loot_equipment(group:u32,name:&str,tank:&str,needs:&BTreeSet<String>)->Vec<(u32,&'static str)>{
+    let size=loot_size(group,name);if size==Some(0){return vec![];}
+    let mut kinds=Vec::new();
+    if group==46{kinds.push(("prop",false));}
+    if (tank=="shield"&&[40,38].contains(&group))||(tank=="armor"&&[62,329].contains(&group)){kinds.push(("tank",false));}
+    if [("SCRAM",&[52][..]),("WEB",&[65][..]),("NEUT",&[71][..]),("EWAR",&[379,201,208,291][..])].iter().any(|(n,g)|needs.contains(*n)&&g.contains(&group)){kinds.push(("ewar",group!=71));}
+    if [60,61].contains(&group)||(tank=="shield"&&[77,295].contains(&group))||(tank=="armor"&&[328,326].contains(&group)){kinds.push(("utility",true));}
+    let mut out=Vec::new();for(k,free)in kinds{if let Some(s)=size{out.push((s,k));}else if free{for s in 1..=3{out.push((s,k));}}}out
+}
+fn loot_map(s:&str)->Result<BTreeMap<u32,u32>,String>{
+    s.split(';').filter(|s|!s.is_empty()).map(|s|{let(k,v)=s.split_once('=').ok_or("Invalid derived ammo group")?;Ok((k.parse().map_err(|_|"Invalid ammo size")?,v.parse().map_err(|_|"Invalid ammo group")?))}).collect()
+}
+fn loot_rows_native(client:&Path,read:impl Fn(&str)->Result<Vec<u8>,String>,factions:&[String],npcs:&[String])->Result<(Vec<String>,String),String>{
+    let mut groups=BTreeMap::new();let mut all_tags=BTreeSet::new();let mut needs=BTreeMap::<u32,BTreeSet<String>>::new();
+    let mut profiles=Vec::new();
+    for row in factions{
+        let c=row.split('\t').collect::<Vec<_>>();if c.len()!=20{return Err("Invalid derived faction profile".into());}if c[6].is_empty(){continue;}
+        let tags=c[11].split(',').filter(|s|!s.is_empty()).map(|s|s.parse::<u32>().map_err(|_|"Invalid faction tag")).collect::<Result<BTreeSet<_>,_>>()?;
+        all_tags.extend(&tags);profiles.push((c[0].parse::<u32>().map_err(|_|"Invalid faction ID")?,loot_map(c[9])?,loot_map(c[19])?,c[10],tags,c[14],c[15],c[16]));
+    }
+    for row in npcs{let c=row.split('\t').collect::<Vec<_>>();if c.len()!=10{return Err("Invalid derived NPC type".into());}needs.entry(c[2].parse::<u32>().map_err(|_|"Invalid NPC faction")?).or_default().extend(c[8].split(',').filter(|s|!s.is_empty()).map(str::to_owned));}
+    walk("groups",&read("groups")?,32,Some(8),|d,id,r,_|{groups.insert(id,u32_at(d,r+4)?);Ok(())})?;
+    let mut mids=BTreeSet::new();let mut raw_types=BTreeMap::new();
+    walk("types",&read("types")?,152,Some(128),|d,id,r,_|{
+        let group=u32_at(d,r+84)?;let cat=groups.get(&group).copied().unwrap_or(0);let p=u32_at(d,r+148)?;
+        let published=p&0x8000!=0&&bool_at(d,r+145)?;
+        if all_tags.contains(&id)||(published&&[7,8].contains(&cat))||[11,17].contains(&cat){
+            let mid=u32_at(d,r+132)?;mids.insert(mid);
+            raw_types.insert(id,(mid,LootType{cat,group,meta:npc_optional(d,r,p,0x1000,100)?,level:npc_optional(d,r,p,0x2000,104)?,volume:if p&0x800000!=0{finite(f64::from_bits(u64_at(d,r+56)?))?}else{0.0},name:String::new(),size:None,charge_groups:vec![]}));
+        }Ok(())
+    })?;
+    let(names,md5,_)=super::semantic_localization::selected_messages(client,&mids)?;
+    let mut types=BTreeMap::new();for(id,(mid,mut t))in raw_types{t.name=names.get(&mid).map(|s|clean(s)).unwrap_or_default();if all_tags.contains(&id)||[7,8].contains(&t.cat)||t.name.contains("Clone Soldier"){types.insert(id,t);}}
+    walk("typedogma",&read("typedogma")?,24,None,|d,id,r,a|{
+        let Some(t)=types.get_mut(&id)else{return Ok(());};
+        let(p,n)=array(d,r+8,16,&a,MAX_ARRAY)?;let mut size=None;
+        for i in 0..n{let at=p+i*16;let k=u32_at(d,at+8)?;if [128,604,605,606].contains(&k){let v=finite(f64::from_bits(u64_at(d,at)?))? as u32;if k==128{size=Some(v);}else if v!=0{t.charge_groups.push(v);}}}
+        let(p,n)=array(d,r+16,8,&a,MAX_ARRAY)?;
+        let mut turret=false;for i in 0..n{if u32_at(d,p+i*8)?==42{turret=true;}}
+        if t.cat!=7||turret{t.size=size;}Ok(())
+    })?;
+    let mut rows=Vec::new();let empty=BTreeSet::new();
+    for(fid,ammo,missile,tank,tags,commander,stems,officers)in profiles{
+        let named=[("faction","commander",4,if commander.is_empty(){vec![]}else{vec![format!("{commander} ")]}),("officer","officer",5,officers.split(',').filter(|s|!s.is_empty()).map(|s|format!("{s}'s ")).collect()),("deadspace","deadspace",6,if stems.is_empty(){vec![]}else{stems.split(',').map(|s|format!("{s} ")).collect()})];
+        let caps=needs.get(&fid).unwrap_or(&empty);
+        for(&tid,t)in &types{
+            if t.size.is_some_and(|s|!(1..=3).contains(&s))||(t.cat==7&&t.volume>=1000.0){continue;}
+            let fits=t.size.map(|s|vec![s]).unwrap_or_else(||vec![1,2,3]);
+            let wfits=t.size.or_else(||loot_launcher(t.group)).map(|s|vec![s]).unwrap_or_else(||vec![1,2,3]);
+            let mut pools=Vec::new();
+            if t.cat==7&&t.meta==Some(1){
+                pools.extend(loot_equipment(t.group,&t.name,tank,caps).into_iter().map(|(s,k)|(s,k,"base")));
+                for s in wfits{if [ammo.get(&s),missile.get(&s)].into_iter().flatten().any(|g|t.charge_groups.contains(g)){pools.push((s,"weapon","base"));}}
+            }
+            if t.cat==8&&t.meta.is_none_or(|m|m==1){for &s in &fits{if ammo.get(&s)==Some(&t.group)||missile.get(&s)==Some(&t.group){pools.push((s,"ammo","base"));}}}
+            for(kind,tier,meta,prefixes)in &named{
+                if t.cat==7&&loot_capital(t.group,&t.name){continue;}
+                if t.meta==Some(*meta)&&prefixes.iter().any(|p|t.name.starts_with(p)){
+                    let own=if t.size.is_none()&&t.cat==7&&*kind!="deadspace"{loot_named_size(t.group,&t.name)}else{None};
+                    for s in own.map(|s|vec![s]).unwrap_or_else(||fits.clone()){pools.push((s,*kind,*tier));}
+                }
+            }
+            if tags.contains(&tid){for s in 1..=3{pools.push((s,"tag","base"));}}
+            for(s,k,tier)in pools{rows.push((fid,s,k,tier,tid,t.level));if rows.len()>2_000_000{return Err("NPC loot row limit".into());}}
+        }
+    }
+    rows.sort_unstable();let mut out=rows.into_iter().map(|(f,s,k,t,id,l)|format!("{f}\t{s}\t{k}\t{t}\t{id}\t{}",l.map(|v|v.to_string()).unwrap_or_default())).collect::<Vec<_>>();
+    let tags=types.iter().filter_map(|(&id,t)|if t.cat==17{t.name.strip_prefix("Clone Soldier ").and_then(|s|s.strip_suffix(" Tag")).map(|s|(s,id))}else{None}).collect::<BTreeMap<_,_>>();
+    for(&id,t)in &types{if t.cat==11{if let Some((_,rank))=t.name.split_once(" Clone Soldier "){if let Some(tag)=tags.get(rank){out.push(format!("{id}\t0\tclone-tag\tbase\t{tag}\t"));}}}}
+    if out.is_empty(){return Err("Missing NPC loot pools".into());}Ok((out,md5))
 }
 pub(super) fn npc_station_rows(root:&Path,client:&Path)->Result<(RuntimeRows,Vec<(String,String)>),String>{
     let stems=["npccorporations","spacecomponentsbytype","stationoperations","groups","types","typedogma","factions","graphicids","missions","dungeons"];
@@ -1385,6 +1486,8 @@ pub(super) fn npc_station_rows(root:&Path,client:&Path)->Result<(RuntimeRows,Vec
     let bounty=bounty_rows(client,&read,multipliers)?;
     let(factions,npc_types,profile_md5)=npc_profile_rows(client,&read,&corp_factions,&component_owners,&components.keys().copied().collect())?;
     if profile_md5!=loc_md5{return Err("Localization changed during NPC staging".into());}
+    let(loot,loot_md5)=loot_rows_native(client,&read,&factions,&npc_types)?;
+    if loot_md5!=loc_md5{return Err("Localization changed during loot staging".into());}
     let mut ops=BTreeMap::new();let mut services=BTreeMap::new();
     walk("stationoperations",&read("stationoperations")?,88,None,|d,id,r,a|{
         let p=u32_at(d,r+80)?;
@@ -1398,6 +1501,7 @@ pub(super) fn npc_station_rows(root:&Path,client:&Path)->Result<(RuntimeRows,Vec
     let(mut region_rows,region_pins)=npc_region_rows(root,client,&read,&corp_factions,&security)?;
     sources.extend(region_pins);
     region_rows.extend(vec![
+        ("npc/loot.tsv","#faction_id\tsize\tkind\ttier\ttype_id\tmeta_level",loot),
         ("npc/trades.tsv","#corp_id\ttype_id\tvalue",trades.into_values().flatten().collect()),
         ("npc/factions.tsv","#faction_id\tcorporation_id\tmilitia_corporation_id\tsystem_id\tmember_races\towner_corp_id\tgroups\twrecks\tdamage_profile\tammo_groups\ttank\ttags\tbase_prefix\telite_prefix\tcommander_prefix\tdeadspace_stems\tofficers\tsof_faction\tname\tmissile_groups",factions),
         ("npc/types.tsv","#type_id\tgroup_id\tfaction_id\tfaction_src\tcontext\tclass\ttier\talias_of\tneeds\trole",npc_types),
@@ -1417,22 +1521,24 @@ pub(super) fn dungeon_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String
     let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing dungeon source")?);
     let mut budget=0usize;
     let mut dungeon=BTreeMap::new();
-    walk("dungeons",&read("dungeons")?,120,Some(76),|d,id,row,a|{
+    walk_dungeons(&read("dungeons")?,|d,id,row,a|{
         let p=u32_at(d,row+112)?;
         let tags=if p&4!=0{tag_list(d,row+32,&a)?}else{String::new()};
         let mut tables:[Vec<String>;5]=std::array::from_fn(|_|Vec::new());
         dungeon_row_push(&mut tables[0],format!("{id}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{tags}",i32_at(d,row+64)?,signed_optional(d,row,p,0x80,92)?,signed_optional(d,row,p,0x10,72)?,signed_optional(d,row,p,0x20,84)?,signed_optional(d,row,p,0x40,88)?,signed_optional(d,row,p,0x400,104)?,i32_at(d,row+80)?),&mut budget)?;
         if p&0x800!=0{
-            for(rid,r) in dungeon_dict(d,row+40,104,&a)?{
+            let rooms=dungeon_dict(d,row+40,104,&a)?;
+            for(&rid,&r) in &rooms{
                 let rp=u32_at(d,r+88)?;
-                let short=clean(raw_text(d,r+56,&a)?);
+                let short=optional_text(d,r+56,&a)?;
                 dungeon_row_push(&mut tables[1],format!("{id}\t{rid}\t{}\t{}\t{}\t{short}",signed_optional(d,r,rp,2,64)?,signed_optional(d,r,rp,4,68)?,signed_optional(d,r,rp,0x10,72)?),&mut budget)?;
                 if rp&0x40==0{continue;}
                 for(oid,o) in dungeon_dict(d,r+32,160,&a)?{
                     let op=u32_at(d,o+148)?;
-                    if u32_at(d,o+100)?!=oid||u32_at(d,o+136)?!=rid{return Err("Dungeon object/room key mismatch".into());}
+                    let room_id=u32_at(d,o+136)?;
+                    if !rooms.contains_key(&room_id){return Err(format!("Dungeon object references unknown room: object={oid} room={room_id}"));}
                     let g=dungeon_guard(d,o,op)?;
-                    let obj=[id.to_string(),rid.to_string(),oid.to_string(),i32_at(d,o+140)?.to_string(),
+                    let obj=[id.to_string(),room_id.to_string(),oid.to_string(),i32_at(d,o+140)?.to_string(),
                         f32_at(d,o+116)?.to_string(),f32_at(d,o+120)?.to_string(),f32_at(d,o+124)?.to_string(),
                         opt_f32(d,o,op,0x400,128)?,opt_f32(d,o,op,0x1000,144)?,opt_f32(d,o,op,0x200,112)?,opt_f32(d,o,op,0x800,132)?,
                         g[0].clone(),g[1].clone(),g[2].clone(),g[3].clone(),signed_optional(d,o,op,0x40,104)?];
@@ -1440,11 +1546,11 @@ pub(super) fn dungeon_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String
                     if op&2==0{continue;}
                     let jitter=if op&8!=0{signed_optional(d,o+64,u32_at(d,o+96)?,1,12)?}else{String::new()};
                     for(eid,e) in dungeon_dict(d,o+16,72,&a)?{
-                        if u32_at(d,e+36)?!=eid||u32_at(d,e+48)?!=oid{return Err("Dungeon entity/object key mismatch".into());}
+                        // Entity ID and parent are redundant; reference uses the enclosing dictionary keys.
                         let ep=u32_at(d,e+56)?;
                         let txt=|bit,off|->Result<String,String>{if ep&bit!=0{Ok(clean(raw_text(d,e+off,&a)?))}else{Ok(String::new())}};
                         let trigger=if ep&0x80!=0{u8::from(bool_at(d,e+52)?)}else{0};
-                        let spawn=[id.to_string(),rid.to_string(),oid.to_string(),eid.to_string(),signed_optional(d,e,ep,0x20,44)?,txt(2,0)?,txt(8,8)?,trigger.to_string(),signed_optional(d,e,ep,1,32)?,
+                        let spawn=[id.to_string(),room_id.to_string(),oid.to_string(),eid.to_string(),signed_optional(d,e,ep,0x20,44)?,txt(2,0)?,txt(8,8)?,trigger.to_string(),signed_optional(d,e,ep,1,32)?,
                             g[4].clone(),g[5].clone(),g[6].clone(),g[7].clone(),g[8].clone(),g[9].clone(),jitter.clone(),signed_optional(d,e,ep,4,40)?];
                         dungeon_row_push(&mut tables[4],spawn.join("\t"),&mut budget)?;
                     }
@@ -1646,6 +1752,12 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
 }
 #[cfg(test)]
 mod tests{
+    #[test]fn loot_legacy_size_rules(){
+        assert_eq!(loot_size(46,"50MN Microwarpdrive"),Some(2));assert_eq!(loot_size(329,"1600mm Plate"),Some(3));
+        assert_eq!(loot_size(52,"Heavy Scrambler"),Some(0));assert_eq!(loot_named_size(52,"Heavy Scrambler"),Some(3));
+        assert_eq!(loot_launcher(1245),Some(3));assert!(loot_capital(329,"3200mm Plate"));
+        assert_eq!(loot_equipment(60,"Damage Control","shield",&BTreeSet::new()),vec![(1,"utility"),(2,"utility"),(3,"utility")]);
+    }
     #[test]fn pirate_regions_reference_rules(){
         let pirates=BTreeSet::from([1,2]);
         let kills=vec![(Some(10),Some(1)),(Some(10),Some(2)),(Some(10),Some(20)),(Some(11),Some(20))];

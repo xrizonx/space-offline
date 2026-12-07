@@ -223,6 +223,21 @@ def main():
                 expected.extend([("npc/regions.tsv",regions.REGIONS_HEADER,regions.region_rows(table)),
                                  ("npc/home-pirate.tsv",regions.HOME_HEADER,sorted(home.items())),
                                  ("npc/trades.tsv",regions.TRADES_HEADER,regions.trade_rows(rc))])
+                # Build the independent loot inputs from legacy-generated NPC
+                # profiles, not the native profile files under test.
+                import tempfile
+                with tempfile.TemporaryDirectory(prefix="offline-npc-parity-") as temp:
+                    refctx=content.Ctx(ctx.args,temp)
+                    refctx._client=local
+                    refctx._cache=ctx._cache
+                    Path(temp,"npc").mkdir()
+                    for rel,header,records,_ in npc.section(refctx):
+                        if rel in ("npc/factions.tsv","npc/types.tsv"):
+                            with open(Path(temp,rel),"w",encoding="utf-8",newline="\n") as stream:
+                                stream.write("#"+"\t".join(header)+"\n")
+                                for row in records:
+                                    stream.write(content.encode_row(row)+"\n")
+                    expected.append(("npc/loot.tsv",regions.LOOT_HEADER,regions._loot(refctx)))
                 ops=fsd.rows(local,"stationoperations")
                 expected.append(("stations/operations.tsv",econ.OPERATIONS_HEADER,econ.operation_rows(ops)))
                 data=econ.gather(ctx)
@@ -285,6 +300,11 @@ def main():
                 id=uuid.uuid4().hex
                 native(binary,"semantic-catalogue",client,id)
                 stage=ROOT/"out"/f"semantic-catalogue-{id}"
+                import content_lp as lp
+                import content
+                compare(rows(stage/"cosmetics/ship-licences.tsv","#"+"\t".join(lp.LICENCES_HEADER)),
+                        runtime_skill_rows(content.encode_row(r) for r in lp.licence_rows(fsd.rows(local,"shipcosmeticlicenses"))),
+                        "cosmetics/ship-licences.tsv")
                 ctx=content.Ctx(SimpleNamespace(systems_list=None,client=str(client),resfiles=str(client.parent/"ResFiles")),str(stage))
                 ctx._client=local
                 expected=[(rel,records) for rel,_,records,_ in ct.section(ctx)]

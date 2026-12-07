@@ -10,7 +10,8 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
     rows.extend(agent_rows);
     let(missions,mission_pins)=semantic_dogma::mission_rows(client)?;
     rows.extend(missions);
-    stage_rows(root,id,"catalogue","runtime-catalogue-preview-1",&["types","agents"],rows,pins.into_iter().chain(station_pins).chain(agent_pins).chain(mission_pins))
+    let(licences,licence_pins)=semantic_dogma::licence_rows(client)?;rows.extend(licences);
+    stage_rows(root,id,"catalogue","runtime-catalogue-preview-1",&["types","agents","cosmetics"],rows,pins.into_iter().chain(station_pins).chain(agent_pins).chain(mission_pins).chain(licence_pins))
 }
 pub(super) fn run_dungeons(root:&Path,client:&Path,id:&str)->Result<(),String>{
     if id.len()!=32||!id.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')){return Err("Invalid dungeon stage ID".into());}

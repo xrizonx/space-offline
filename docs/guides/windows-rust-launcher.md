@@ -258,3 +258,6 @@ The existing NPC/station action stages all six legacy NPC files plus both statio
 
 ### L7.29 regional NPC and trade completion
 The existing NPC/station stage now adds regional pirate assignments, home-pirate selection and corporate trades. It derives pirate membership from corporation security and kill missions, uses multi-source gate BFS and classic station ownership, preserves R3 priority/secondary/override rules, and rechecks authored override bytes during consolidation. No new controls or active content writes. Eleven staged NPC/station files; 58 consolidated runtime writers. Loot remains outstanding. Independent parity includes the three new projections; real client qualification still required.
+
+### L7.30/L7.31 cumulative repair and content pass
+Classic preview accepts schema-described string-key footers including secondary indices; integer runtime projections remain restricted. Dungeon dictionary keys now follow the established generator rather than requiring redundant row IDs to match; mismatches are counted, container and room references remain checked. NPC loot pools and ship cosmetic licence rows are native, with independent legacy comparison. 60/90 audited writers; no active publication. Price oracle, LP offers, CONCORD/police and other required writers are still open. Live extraction/CI pending.
