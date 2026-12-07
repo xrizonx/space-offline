@@ -639,6 +639,37 @@ fn lookup_id(m:&BTreeMap<u32,u32>,id:u32)->String{m.get(&id).map(u32::to_string)
 fn signed_optional(d:&[u8],row:usize,mask:u32,bit:u32,off:usize)->Result<String,String>{
     if mask&bit==0{Ok(String::new())}else{Ok(i32_at(d,row+off)?.to_string())}
 }
+pub(super) fn lp_names(client:&Path,wanted:&BTreeSet<u32>)->Result<(BTreeMap<u32,String>,Vec<(String,String)>),String>{
+    let pins=pins_for(client,&["types"])?;let resources=client.parent().ok_or("Missing type resource parent")?.join("ResFiles");unlinked(&resources)?;
+    let mut ids=BTreeMap::new();let mut mids=BTreeSet::new();
+    walk("types",&load(&resources,&pins["types"])?,152,None,|d,id,r,_|{if wanted.contains(&id){let mid=u32_at(d,r+132)?;ids.insert(id,mid);mids.insert(mid);}Ok(())})?;
+    let(names,hash,_)=super::semantic_localization::selected_messages(client,&mids)?;
+    Ok((ids.into_iter().filter_map(|(id,mid)|names.get(&mid).map(|s|(id,clean(s)))).collect(),vec![("types".into(),pins["types"].md5.clone()),("en-us".into(),hash)]))
+}
+pub(super) fn mutator_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String)>),String>{
+    let stem="dynamicitemattributes";let pins=pins_for(client,&[stem])?;
+    let resources=client.parent().ok_or("Missing mutator resource parent")?.join("ResFiles");unlinked(&resources)?;
+    let mut ranges=BTreeMap::new();let mut mappings=BTreeSet::new();
+    walk(stem,&load(&resources,&pins[stem])?,32,None,|d,id,r,a|{
+        // range struct width 16, alignment 4: integer-key entry 20,
+        // pointer-key entry 24. Optional highIsGood presence at +12.
+        let rs=numeric_dict(d,r+8,20,4,24,8,&a,|p|{
+            let min=f32_at(d,p+4)?;let max=f32_at(d,p)?;
+            if min>max{return Err("Invalid mutator range".into());}
+            let high=if u32_at(d,p+12)?&1!=0{Some(bool_at(d,p+8)?)}else{None};Ok((min,max,high))
+        })?;
+        for(attr,(min,max,high))in rs{ranges.insert((id,attr),format!("{id}\t{attr}\t{min}\t{max}\t{}",high.map(|b|u8::from(b).to_string()).unwrap_or_default()));}
+        let(p,n)=array(d,r+24,16,&a,MAX_ARRAY)?;
+        for i in 0..n{let at=p+i*16;let result=u32_at(d,at+8)?;let(start,count)=array(d,at,4,&a,MAX_ARRAY)?;
+            for j in 0..count{mappings.insert((id,result,u32_at(d,start+j*4)?));if mappings.len()>2_000_000{return Err("Mutator mapping row limit".into());}}
+        }
+        Ok(())
+    })?;
+    if ranges.is_empty()||mappings.is_empty(){return Err("Empty mutator tables".into());}
+    Ok((vec![("mutators/ranges.tsv","#mutator_type_id\tattribute_id\tmin\tmax\thigh_is_good",ranges.into_values().collect()),
+        ("mutators/mappings.tsv","#mutator_type_id\tresult_type_id\tsource_type_id",mappings.into_iter().map(|(m,r,s)|format!("{m}\t{r}\t{s}")).collect())],
+        vec![(stem.into(),pins[stem].md5.clone())]))
+}
 pub(super) fn licence_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String)>),String>{
     let stem="shipcosmeticlicenses";let pins=pins_for(client,&[stem])?;
     let resources=client.parent().ok_or("Missing licence resource parent")?.join("ResFiles");unlinked(&resources)?;

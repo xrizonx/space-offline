@@ -270,3 +270,6 @@ Variable list and object spans are bounded by the next physical offset even when
 
 ### Dialogs enum compatibility
 Build #121's live diagnostic isolates the refusal to the suppressable enum schema. Native enum decoding now preserves scalar key types and the first matching label, and numeric-mode enums skip unused name tables as the reference does. Add synthetic boolean-labelled and aliased enums; retain all source and data bounds. Exact client schema and row parity are still to be qualified.
+
+### L7.33 cumulative writer pass
+Operator confirmed #122 consolidated all 61 native files, including 11,023 reference prices. Native core stage adds LP offers, salvage wreck/yield tables and mutator ranges/mappings (66 writers target). Uses existing receipt-checked dependencies and hashes of LP authored inputs; compares legacy derivations in the operator economy qualification mode. No active content writes. CI and pinned-client parity remain pending.

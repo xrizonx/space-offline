@@ -202,6 +202,9 @@ def main():
             elif section=="economy":
                 import content
                 import content_econ as econ
+                import content_lp as lp
+                import content_salvage as salvage
+                import content_mutators as mutators
                 from types import SimpleNamespace
                 id=uuid.uuid4().hex
                 native(binary,"semantic-builtins",client,id)
@@ -217,6 +220,21 @@ def main():
                 compare(rows(stage/"econ/prices.tsv","#"+"\t".join(econ.PRICES_HEADER)),
                         runtime_skill_rows(content.encode_row(r) for r in econ.derive(ctx)["econ/prices.tsv"]),
                         "Economy reference prices",price_equal)
+                offers,_=lp.derive_offers(*lp.gather(ctx))
+                compare(rows(stage/"agents/lp-offers.tsv","#"+"\t".join(lp.OFFERS_HEADER)),
+                        runtime_skill_rows(content.encode_row(r) for r in offers),"LP offers")
+                wrecks,yields=salvage.derive(*salvage.gather(ctx))
+                compare(rows(stage/"salvage/wrecks.tsv","#"+"\t".join(salvage.WRECKS_HEADER)),
+                        runtime_skill_rows(content.encode_row(r) for r in wrecks),"Salvage wrecks")
+                compare(rows(stage/"salvage/yields.tsv","#"+"\t".join(salvage.YIELDS_HEADER)),
+                        runtime_skill_rows(content.encode_row(r) for r in yields),"Salvage yields",
+                        lambda a,b:a[:6]==b[:6] and math.isclose(float(a[6]),float(b[6]),rel_tol=1e-12))
+                ranges,mappings=mutators.derive(fsd.rows(local,"dynamicitemattributes"))
+                compare(rows(stage/"mutators/ranges.tsv","#"+"\t".join(mutators.RANGES_HEADER)),
+                        runtime_skill_rows(content.encode_row(r) for r in ranges),"Mutator ranges",
+                        lambda a,b:a[:2]==b[:2] and a[4:]==b[4:] and float(a[2])==float(b[2]) and float(a[3])==float(b[3]))
+                compare(rows(stage/"mutators/mappings.tsv","#"+"\t".join(mutators.MAPPINGS_HEADER)),
+                        runtime_skill_rows(content.encode_row(r) for r in mappings),"Mutator mappings")
             elif section=="npc-stations":
                 import content
                 import content_npc as npc
