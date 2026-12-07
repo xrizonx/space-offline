@@ -3,7 +3,7 @@
 //! additional sections. Never write MANIFEST.tsv or out/content here.
 use std::{collections::{BTreeMap,BTreeSet},fs::{self,File,OpenOptions},io::{Read,Write},path::Path};
 use super::{unlinked,fresh,bundle_verify::{rel_path,file_rows},semantic_classic,semantic_taxonomy};
-const SECTIONS:[(&str,&str,&[&str]);21]=[
+const SECTIONS:[(&str,&str,&[&str]);24]=[
     ("universe","runtime-universe-preview-1",&["universe/regions.tsv","universe/constellations.tsv","universe/centers.tsv","universe/systems.tsv","universe/system-effects.tsv","universe/celestials.tsv","universe/dock-locators.tsv"]),
     ("belts","runtime-belts-preview-1",&["belts/rocks.tsv"]),
     ("types","runtime-types-preview-1",&["types/typedata.tsv"]),
@@ -24,11 +24,14 @@ const SECTIONS:[(&str,&str,&[&str]);21]=[
     ("proving","runtime-proving-preview-1",&["proving/match_types.tsv","proving/match_rewards.tsv"]),
     ("geodes","runtime-geodes-preview-1",&["mining/geodes.tsv","mining/geode-candidates.tsv"]),
     ("police","runtime-police-preview-1",&["npc/police.tsv","npc/concord.tsv"]),
-    ("explore","runtime-explore-preview-1",&["explore/loot.tsv","explore/site-loot.tsv"])
+    ("explore","runtime-explore-preview-1",&["explore/loot.tsv","explore/site-loot.tsv"]),
+    ("facwar","runtime-facwar-preview-1",&["facwar/systems.tsv","facwar/scoreboards.tsv","facwar/capture_points.tsv"]),
+    ("dailygoals","runtime-dailygoals-preview-1",&["dailygoals/goals.tsv"]),
+    ("store","runtime-store-preview-1",&["store/catalogue.tsv","store/types.tsv"])
 ];
 // Native price oracle, ported from content_econ.py. Inputs are generated
 // in this run, receipt-checked, never read from the active runtime bundle.
-const ECON_INPUTS:[(&str,&str);9]=[
+const ECON_INPUTS:[(&str,&str);12]=[
     ("content/econ/meta-mult.tsv","meta_group_id\tmult\twhy"),
     ("content/econ/price-overrides.tsv","type_id\tprice\twhy"),
     ("content/econ/recipe-markup.tsv","markup\twhy"),
@@ -37,7 +40,10 @@ const ECON_INPUTS:[(&str,&str);9]=[
     ("content/agents/lp-overrides.tsv","table_id\ttype_id\taction\tlp_cost\tisk_cost\twhy"),
     ("content/agents/emblem-prices.tsv","kind\tid\tlp_cost\twhy"),
     ("content/wormholes/combat-sites.tsv","name\tclass\twhy"),
-    ("content/econ/geode-picks.tsv","name\ttier\twhy")
+    ("content/econ/geode-picks.tsv","name\ttier\twhy"),
+    ("content/dailygoals/goals.tsv","key\tcategory\tmethod\ttarget\tcareer\tname\tdescription\thelp\tweight\tisk\twhy"),
+    ("content/store/offers.tsv","key\tcategory\tselector\tqty\tprice_plx\tbase_plx\tsingle\twhy"),
+    ("content/store/categories.tsv","path\tname\twhy")
 ];
 fn econ_source(i:usize)->String{format!("authored:/{}",ECON_INPUTS[i].0)}
 fn econ_authored(root:&Path,i:usize)->Result<(Vec<Vec<String>>,String),String>{
@@ -607,6 +613,103 @@ fn exploration_stage(root:&Path,id:&str)->Result<(),String>{
         ("explore/site-loot.tsv","#dungeon_id\tcan_type_id\ttype_id\tchance_ppm\tqty_min\tqty_max\tbands",site)
     ],pins.into_iter())
 }
+fn daily_rows(rows:Vec<Vec<String>>,labels:&BTreeMap<String,u32>)->Result<Vec<String>,String>{
+    let mut out=Vec::new();let mut seen=BTreeSet::new();let mut bonus=0;
+    for r in rows{econ_cols(&r,11)?;
+        if r[0].is_empty()||!seen.insert(r[0].clone()){return Err("Duplicate/empty daily goal key".into());}
+        if !matches!(r[1].as_str(),"daily"|"bonus")||!matches!(r[2].as_str(),"kill_npc"|"mine_ore"|"space_jump"|"salvage_wreck"|"earn_lp"|"complete_daily")||
+            !matches!(r[4].as_str(),"none"|"explorer"|"industrialist"|"enforcer"|"sof"){return Err("Unknown daily goal category, method or career".into());}
+        let is_bonus=r[1]=="bonus";if is_bonus!=(r[2]=="complete_daily"){return Err("Daily goal bonus/method mismatch".into());}
+        if is_bonus{bonus+=1;}let target=econ_id(&r[3])?;if !is_bonus&&target==0{return Err("Daily goal target is zero".into());}
+        let weight=econ_id(&r[8])?;let isk=r[9].parse::<u64>().map_err(|_|"Invalid daily goal ISK")?;
+        let id=|i:usize|labels.get(&r[i]).copied().ok_or_else(||format!("Daily goal {} label column {i} unresolved",r[0]));
+        out.push(format!("{}\t{}\t{}\t{target}\t{}\t{}\t{}\t{}\t{weight}\t{isk}",r[0],r[1],r[2],r[4],id(5)?,id(6)?,id(7)?));
+    }
+    if bonus>1{return Err("More than one daily completion bonus".into());}Ok(out)
+}
+fn daily_stage(root:&Path,client:&Path,id:&str)->Result<(),String>{
+    let(rows,hash)=econ_authored(root,9)?;let(labels,md5)=super::semantic_localization::label_index(client)?;
+    let rows=daily_rows(rows,&labels)?;
+    super::semantic_catalogue::stage_rows(root,id,"dailygoals","runtime-dailygoals-preview-1",&["dailygoals"],vec![
+        ("dailygoals/goals.tsv","#key\tcategory\tmethod\ttarget\tcareer\tname_id\tdesc_id\thelp_id\tweight\tisk",rows)
+    ],[(econ_source(9),hash),(super::semantic_localization::MAIN_RESOURCE.into(),md5)].into_iter())
+}
+fn hull_class(g:u32)->Option<&'static str>{Some(match g{
+    25|324|831|830|834|893|1527|1283|31|237=>"frigate",420|1534|1305=>"destroyer",
+    26|358|832|833|541|894|963|906|1202|380|543|463|28|1972=>"cruiser",
+    419|1201|540|941|4902=>"battlecruiser",27|900|898=>"battleship",
+    485|659|30|547|513|902|1538|883|4594|5120=>"capital",_=>return None
+})}
+fn fnv31(s:&str)->u32{let mut h=0x811c9dc5u32;for b in s.bytes(){h=(h^u32::from(b)).wrapping_mul(0x01000193);}(h&0x7fffffff).max(1)}
+fn store_clean(s:&str)->String{s.split_whitespace().collect::<Vec<_>>().join(" ")}
+struct StoreOffer{key:String,category:String,qty:u32,price:u32,base:u32,single:u32}
+fn store_stage(root:&Path,client:&Path,id:&str)->Result<(),String>{
+    let mut pins=BTreeMap::new();
+    let market=econ_market(stage_input(root,id,"catalogue","types/market.tsv",&mut pins)?)?;
+    let mut licences=BTreeMap::new();
+    for r in stage_input(root,id,"extensions","skins/licenses.tsv",&mut pins)?{
+        econ_cols(&r,7)?;licences.insert(econ_id(&r[0])?,(econ_id(&r[2])?,r[3].parse::<i32>().map_err(|_|"Invalid SKIN duration")?,r[4]=="1"));
+    }
+    let mut skins=BTreeMap::new();
+    for r in stage_input(root,id,"extensions","skins/skins.tsv",&mut pins)?{econ_cols(&r,4)?;
+        skins.insert(econ_id(&r[0])?,(r[1]=="1",r[2]=="1",list_ids(&r[3])?));
+    }
+    let(offers,hash)=econ_authored(root,10)?;pins.insert(econ_source(10),hash);
+    let(cats,hash)=econ_authored(root,11)?;pins.insert(econ_source(11),hash);
+    let categories=cats.into_iter().map(|r|r[0].clone()).collect::<BTreeSet<_>>();
+    // Select exactly the products the legacy selector selects, then resolve
+    // names/descriptions in one pass over the pinned type/localization tables.
+    let mut products=Vec::<(StoreOffer,u32,String)>::new();let mut used=BTreeSet::from([44992u32]);
+    for r in offers{econ_cols(&r,8)?;
+        let o=StoreOffer{key:r[0].clone(),category:r[1].clone(),qty:econ_id(&r[3])?,price:econ_id(&r[4])?,base:econ_id(&r[5])?,single:econ_id(&r[6])?};
+        if o.price<1||!categories.contains(&o.category){return Err("Invalid NES offer price/category".into());}
+        let(kind,selector)=r[2].split_once(':').ok_or("Invalid NES selector")?;
+        match(kind,selector){
+            ("const","skill_extractor")=>{if !market.contains_key(&40519){return Err("Skill extractor type missing".into());}used.insert(40519);products.push((o,40519,String::new()));},
+            ("service","bonus_remap")=>products.push((o,0,"bonus_remap".into())),
+            ("skin",opts)=>{
+                let mut class=None;let mut permanent=false;let mut cap=None;
+                for opt in opts.split(':'){
+                    if opt=="permanent"{permanent=true;}else if let Some(c)=opt.strip_prefix("hullclass="){class=Some(c);}
+                    else if let Some(n)=opt.strip_prefix("cap="){cap=Some(econ_id(n)? as usize);}else{return Err("Unknown NES SKIN selector option".into());}
+                }
+                let class=class.ok_or("Missing SKIN hullclass")?;
+                if !["frigate","destroyer","cruiser","battlecruiser","battleship","capital"].contains(&class){return Err("Invalid NES hull class".into());}
+                let mut best=BTreeMap::new();
+                for(&lid,&(sid,duration,single))in &licences{if !permanent||(duration==-1&&!single){best.entry(sid).or_insert(lid);}}
+                let mut count=0;
+                for(sid,lid)in best{
+                    let Some((visible,structure,hulls))=skins.get(&sid)else{continue;};
+                    if !*visible||*structure||hulls.is_empty()||!hulls.iter().all(|h|market.get(h).and_then(|m|hull_class(m.group))==Some(class)){continue;}
+                    if market.get(&lid).and_then(|m|m.cat)!=Some(91){return Err("NES licence not a SKIN type".into());}
+                    if cap.is_some_and(|n|n!=0&&count>=n){break;}
+                    used.insert(lid);count+=1;
+                    products.push((StoreOffer{key:format!("{}:{sid}",o.key),category:o.category.clone(),qty:o.qty,price:o.price,base:o.base,single:o.single},lid,"skin".into()));
+                }
+            }
+            _=>return Err("Unknown NES selector".into())
+        }
+    }
+    let(facts,sources)=super::semantic_dogma::store_type_facts(client,&used)?;
+    for(k,v)in sources{let key=source_name(&k)?;if let Some(old)=pins.insert(key,v.clone()){if old!=v{return Err("NES source changed".into());}}}
+    let mut out=Vec::new();let mut ids=BTreeSet::new();
+    for(o,t,service)in products{
+        let oid=fnv31(&o.key);if !ids.insert(oid){return Err("NES offer ID collision".into());}
+        let (name,desc,service)=if service=="bonus_remap"{("Bonus Neural Remap".to_owned(),"One extra neural remap, applied to the pilot at purchase.".to_owned(),service)}
+        else{let(name,desc,_)=facts.get(&t).ok_or("Missing NES product facts")?;(name.clone(),if service=="skin"{"A permanent SKIN licence for this hull class.".into()}else{desc.clone()},String::new())};
+        out.push(format!("{}\t{oid}\t{}\t{}\t{}\t{}\t{}\t{}\t{t}\t{}\t{service}",o.key,o.category,store_clean(&name),store_clean(&desc),o.price,o.base,o.single,o.qty));
+    }
+    let mut types=Vec::new();
+    for t in used{
+        let(name,_,volume)=facts.get(&t).ok_or("Missing NES delivered type")?;
+        let m=market.get(&t).ok_or("Missing NES market type")?;
+        types.push(format!("{t}\t{}\t{}\t0\t{volume}\t{}",m.group,m.cat.unwrap_or(0),store_clean(name)));
+    }
+    super::semantic_catalogue::stage_rows(root,id,"store","runtime-store-preview-1",&["store"],vec![
+        ("store/catalogue.tsv","#key\toffer_id\tcategory\tname\tdescription\tprice_plx\tbase_plx\tsingle\ttype_id\tqty\tservice",out),
+        ("store/types.tsv","#type_id\tgroup_id\tcategory_id\tsingleton\tvolume\tname",types)
+    ],pins.into_iter())
+}
 fn hex(s:&str,n:usize)->bool{s.len()==n&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
 fn source_name(s:&str)->Result<String,String>{
     if s==super::semantic_sqlite::MAP_SOURCE||s==super::semantic_dogma::REGION_SOURCE||s==LOCAL_GEODE_SOURCE||(0..ECON_INPUTS.len()).any(|i|s==econ_source(i)){return Ok(s.to_owned());}
@@ -690,7 +793,7 @@ fn consolidate(root:&Path,client:&Path,id:&str)->Result<(),String>{
     if let Some(expected)=sources.get(LOCAL_GEODE_SOURCE){let(_,actual)=local_geode_picks(root)?;if &actual!=expected{return Err("Local geode picks changed during staging".into());}matched.insert(LOCAL_GEODE_SOURCE.into());}
     if matched.len()!=sources.len(){return Err("Source missing from selected client index".into());}
     fs::create_dir(&pending).map_err(|e|e.to_string())?;
-    for dir in ["universe","belts","types","planets","wallet","deploy","moon","skins","fighters","dbuffs","industry","agents","dungeons","npc","stations","cosmetics","econ","salvage","mutators","wormholes","pochven","proving","mining","explore"]{fs::create_dir(pending.join(dir)).map_err(|e|e.to_string())?;}
+    for dir in ["universe","belts","types","planets","wallet","deploy","moon","skins","fighters","dbuffs","industry","agents","dungeons","npc","stations","cosmetics","econ","salvage","mutators","wormholes","pochven","proving","mining","explore","facwar","dailygoals","store"]{fs::create_dir(pending.join(dir)).map_err(|e|e.to_string())?;}
     let mut text=String::from("native-builtins-1\nbuild\t3720952\nscope\tbuiltins-and-selected-extensions\npublication\tblocked\n");
     for(rel,(stage,rec)) in &inventory{
         let src=rel_path(stage,rel)?;
@@ -756,11 +859,22 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
     geode_stage(root,client,id)?;
     police_stage(root,id)?;
     exploration_stage(root,id)?;
+    let(rows,pins)=super::semantic_dogma::fw_rows(client)?;
+    super::semantic_catalogue::stage_rows(root,id,"facwar","runtime-facwar-preview-1",&["facwar"],rows,pins.into_iter())?;
+    daily_stage(root,client,id)?;
+    store_stage(root,client,id)?;
     consolidate(root,client,id)
 }
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn store_and_daily_reference_rules(){
+        assert_ne!(fnv31("extractor"),0);assert_eq!(hull_class(25),Some("frigate"));assert_eq!(hull_class(999999),None);
+        let labels=BTreeMap::from([("n".into(),1),("d".into(),2),("h".into(),3)]);
+        let r=["test","daily","kill_npc","25","enforcer","n","d","h","1","100","test"].iter().map(|s|s.to_string()).collect::<Vec<_>>();
+        assert_eq!(daily_rows(vec![r.clone()],&labels).unwrap(),vec!["test\tdaily\tkill_npc\t25\tenforcer\t1\t2\t3\t1\t100"]);
+        assert!(daily_rows(vec![r.clone(),r],&labels).is_err());
+    }
     #[test]fn police_and_exploration_reference_rules(){
         let mut t=vec![String::new();14];t[0]="type".into();t[1]="123".into();t[2]="182".into();t[13]="CONCORD SWAT Officer".into();
         let(p,c)=police_rows(&[t]).unwrap();assert_eq!(p,vec!["500006\tchatDefaultPoliceWarning\t123"]);assert_eq!(c,vec!["swat_frigate\t123"]);
@@ -797,12 +911,12 @@ mod tests{
         let required=BTreeSet::from(["types/a.tsv".to_owned(),"types/b.tsv".to_owned()]);
         let writers=BTreeSet::from(["types/a.tsv".to_owned(),"types/c.tsv".to_owned()]);
         assert_eq!(coverage(&required,&writers),(1,vec!["types/b.tsv".to_owned()],vec!["types/c.tsv".to_owned()]));
-        assert_eq!(writer_inventory().len(),77);
+        assert_eq!(writer_inventory().len(),83);
     }
     #[test]fn source_normalization_and_inventory(){
         assert_eq!(source_name("groups").unwrap(),"res:/staticdata/groups.fsdbinary");
         assert!(source_name("../x").is_err());assert!(source_name("res:/a/../b").is_err());
         let files=SECTIONS.iter().flat_map(|(_,_,f)|f.iter()).copied().collect::<BTreeSet<_>>();
-        assert_eq!(files.len(),77);
+        assert_eq!(files.len(),83);
     }
 }

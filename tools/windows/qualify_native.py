@@ -211,6 +211,9 @@ def main():
                 import content_geodes as geodes
                 import content_police as police
                 import content_explore as explore
+                import content_facwar as fw
+                import content_dailygoals as dg
+                import content_store as store
                 from types import SimpleNamespace
                 id=uuid.uuid4().hex
                 native(binary,"semantic-builtins",client,id)
@@ -274,6 +277,24 @@ def main():
                         "Exploration loot",lambda a,b:a[:7]==b[:7] and math.isclose(float(a[7]),float(b[7]),rel_tol=1e-12))
                 compare(rows(stage/"explore/site-loot.tsv","#"+"\t".join(explore.SITE_LOOT_HEADER)),
                         runtime_skill_rows(content.encode_row(r) for r in explore.derive_site_loot(*explore.gather_sites(ctx))),"Exploration site loot")
+                for rel,header,expected in [
+                    ("facwar/systems.tsv",fw.HEADER,fw._derive(ctx)),
+                    ("facwar/scoreboards.tsv",fw.SCOREBOARD_HEADER,fw._scoreboards(fw._components(ctx))),
+                    ("facwar/capture_points.tsv",fw.CAPTURE_HEADER,fw._capture_points(fw._components(ctx)))]:
+                    records,problems=expected
+                    if problems:
+                        raise ValueError("Legacy FW derivation refused")
+                    compare(rows(stage/rel,"#"+"\t".join(header)),runtime_skill_rows(content.encode_row(r) for r in records),rel)
+                compare(rows(stage/"dailygoals/goals.tsv","#"+"\t".join(dg.BUNDLE_HEADER)),
+                        runtime_skill_rows(content.encode_row(r) for r in dg._derive(ctx)),"Daily goals")
+                catalogue,storetypes,problems=store._derive(ctx)
+                if problems:
+                    raise ValueError("Legacy store derivation refused")
+                compare(rows(stage/"store/catalogue.tsv","#"+"\t".join(store.CATALOGUE_HEADER)),
+                        runtime_skill_rows(content.encode_row(r) for r in catalogue),"Store catalogue")
+                compare(rows(stage/"store/types.tsv","#"+"\t".join(store.TYPES_HEADER)),
+                        runtime_skill_rows(content.encode_row(r) for r in storetypes),"Store types",
+                        lambda a,b:a[:4]==b[:4] and float(a[4])==float(b[4]) and a[5:]==b[5:])
             elif section=="npc-stations":
                 import content
                 import content_npc as npc

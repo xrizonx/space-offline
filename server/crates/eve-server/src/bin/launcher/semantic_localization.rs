@@ -5,6 +5,7 @@
 use std::{collections::BTreeMap,fs::{self,File,OpenOptions},io::{BufRead,BufReader,BufWriter,Read,Write},path::{Path,PathBuf}};
 use super::{unlinked,fresh,bundle_verify::{rel_path,digest}};
 const RESOURCE:&str="res:/localizationfsd/localization_fsd_en-us.pickle";
+pub(super) const MAIN_RESOURCE:&str="res:/localizationfsd/localization_fsd_main.pickle";
 const CAP:u64=128*1024*1024;
 const MAX_TEXT:usize=128*1024*1024;
 const MAX_NODES:usize=3_000_000;
@@ -207,12 +208,40 @@ fn messages(g:&Graph,root:usize)->Result<BTreeMap<u32,usize>,String>{
     }
     Ok(out)
 }
+fn label_rows(g:&Graph,root:usize)->Result<BTreeMap<String,u32>,String>{
+    fn field(g:&Graph,root:usize,key:&str)->Result<Option<usize>,String>{
+        let Some(Node::Dict(xs))=g.nodes.get(root)else{return Err("Expected label mapping".into());};
+        Ok(xs.chunks_exact(2).find(|p|matches!(g.nodes.get(p[0]),Some(Node::Text(s))if s==key)).map(|p|p[1]))
+    }
+    let label_node=field(g,root,"labels")?.ok_or("Localization label index absent")?;
+    let Some(Node::Dict(xs))=g.nodes.get(label_node)else{return Err("Invalid localization label index".into());};
+    if xs.len()/2>MAX_MESSAGES{return Err("Localization label limit".into());}
+    let mut out=BTreeMap::new();
+    for p in xs.chunks_exact(2){
+        let Some(Node::Int(mid))=g.nodes.get(p[0])else{return Err("Invalid localization label ID".into());};
+        let mid=u32::try_from(*mid).map_err(|_|"Invalid localization label ID")?;
+        let label=field(g,p[1],"label")?.ok_or("Missing localization label")?;
+        let Some(Node::Text(label))=g.nodes.get(label)else{return Err("Invalid localization label text".into());};
+        let full=field(g,p[1],"FullPath")?;
+        let path=match full.and_then(|n|g.nodes.get(n)){
+            Some(Node::Text(s))if !s.is_empty()=>format!("{s}/{label}"),
+            None|Some(Node::None)|Some(Node::Text(_))=>label.clone(),_=>return Err("Invalid localization label path".into())
+        };
+        if path.len()>65536{return Err("Localization label path exceeds bound".into());}
+        out.insert(path,mid);
+    }Ok(out)
+}
+pub(super) fn label_index(client:&Path)->Result<(BTreeMap<String,u32>,String),String>{
+    let(raw,hash)=load_resource(client,MAIN_RESOURCE)?;
+    let(g,root)=parse(&raw)?;drop(raw);Ok((label_rows(&g,root)?,hash))
+}
 pub(super) fn escape(s:&str)->String{
     let mut out=String::with_capacity(s.len());
     for c in s.chars(){match c{'\\'=>out.push_str("\\\\"),'\t'=>out.push_str("\\t"),'\r'=>out.push_str("\\r"),'\n'=>out.push_str("\\n"),c if c.is_control()=>out.push_str(&format!("\\u{:04x}",u32::from(c))),c=>out.push(c)}}
     out
 }
-fn load(client:&Path)->Result<(Vec<u8>,String),String>{
+fn load(client:&Path)->Result<(Vec<u8>,String),String>{load_resource(client,RESOURCE)}
+fn load_resource(client:&Path,resource:&str)->Result<(Vec<u8>,String),String>{
     let mut r=BufReader::with_capacity(65536,File::open(rel_path(client,"resfileindex.txt")?).map_err(|e|e.to_string())?);
     let mut line=String::new();let mut count=0;let mut found=None;
     loop{
@@ -220,13 +249,13 @@ fn load(client:&Path)->Result<(Vec<u8>,String),String>{
         if n==0{break;}count+=1;
         if n>65536||count>5_000_000{return Err("Resource index limit".into());}
         let cols:Vec<_>=line.trim().split(',').collect();
-        if !cols.first().is_some_and(|s|s.eq_ignore_ascii_case(RESOURCE)){continue;}
+        if !cols.first().is_some_and(|s|s.eq_ignore_ascii_case(resource)){continue;}
         if found.is_some()||cols.len()!=5||cols[2].len()!=32||!cols[2].bytes().all(|b|b.is_ascii_hexdigit()){return Err("Invalid or duplicate localization pin".into());}
         let size=cols[3].parse::<u64>().map_err(|_|"Invalid localization size")?;
         if size==0||size>CAP{return Err("Localization source exceeds limit".into());}
         found=Some((cols[1].to_owned(),cols[2].to_ascii_lowercase(),size));
     }
-    let (rel,md5,size)=found.ok_or("English localization resource missing")?;
+    let (rel,md5,size)=found.ok_or_else(||format!("Localization resource missing: {resource}"))?;
     let resources=client.parent().ok_or("Missing resource parent")?.join("ResFiles");unlinked(&resources)?;
     let mut raw=Vec::new();
     File::open(rel_path(&resources,&rel)?).map_err(|_|"Localization resource unavailable")?.take(size+1).read_to_end(&mut raw).map_err(|_|"Localization resource read failed")?;

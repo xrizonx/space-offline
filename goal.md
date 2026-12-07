@@ -692,3 +692,8 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 
 - [x] Source: exact faction police prefixes and CONCORD role names, exploration can classification, legacy loot weights and item pools, BPC/rig selection, ancient datacores, site-specific capital components and pirate condensers, AEGIS and Sleeper Cache rules. Receipt-verified dependencies, deterministic outputs, synthetic tests and independent legacy comparisons. 77/90 writer target, 13 remaining (6 conquest, 4 FW, 2 store, 1 daily goals).
 - [ ] CI and live verification of 16 additional writers after baseline #122; #123 failed Rust 2024 binding rules, corrected in predecessor. Full native manifest/publication still blocked. No new unrelated features.
+
+### L7.36 static faction warfare, daily goals, NES
+
+- [x] Source: three FW static writers (territory, capture points, scoreboard), native data-only main localization label index, daily goal label and authored-rule validation, NES stable offer IDs, authored selection and SKIN hull/visibility filters, product facts and delivery types. Six additional writers; 83/90 target. Tests/parity comparisons added.
+- [ ] Remaining seven: six conquest writers and FW maximum LP from provenance-bound client bytecode. All post-#122 writers require compile and live verification. Publication remains blocked.

@@ -639,6 +639,49 @@ fn lookup_id(m:&BTreeMap<u32,u32>,id:u32)->String{m.get(&id).map(u32::to_string)
 fn signed_optional(d:&[u8],row:usize,mask:u32,bit:u32,off:usize)->Result<String,String>{
     if mask&bit==0{Ok(String::new())}else{Ok(i32_at(d,row+off)?.to_string())}
 }
+pub(super) fn fw_rows(client:&Path)->Result<(RuntimeRows,Vec<(String,String)>),String>{
+    let stems=["warzonespositiondata","spacecomponentsbytype"];let pins=pins_for(client,&stems)?;
+    let resources=client.parent().ok_or("Missing FW resource parent")?.join("ResFiles");unlinked(&resources)?;
+    let read=|s:&str|load(&resources,pins.get(s).ok_or("Missing FW source")?);
+    let mut systems=BTreeMap::new();
+    walk("warzonespositiondata",&read("warzonespositiondata")?,32,None,|d,id,r,a|{
+        // value struct width 48, alignment 8 (territory sprite string
+        // pointer); integer and pointer keys both align value to +8.
+        let rows=numeric_dict(d,r+8,56,8,56,8,&a,|p|{
+            let bits=u32_at(d,p+40)?;
+            let visible=bits&1!=0&&bool_at(d,p+36)?;
+            Ok((u32_at(d,p+24)?,visible&&bits&2!=0))
+        })?;
+        for(key,(sid,visible))in rows{if !visible{continue;}if key as u32!=sid{return Err("FW system key mismatch".into());}
+            if systems.insert(sid,format!("{sid}\t{id}")).is_some(){return Err("FW system in multiple warzones".into());}}
+        Ok(())
+    })?;
+    let mut scores=BTreeMap::new();let mut captures=BTreeMap::new();
+    walk("spacecomponentsbytype",&read("spacecomponentsbytype")?,1824,None,|d,id,r,_|{
+        let mask=u32_at(d,r+1812)?;
+        if mask&0x2000!=0{let at=r+1512;let p=u32_at(d,at+8)?;
+            scores.insert(id,format!("{id}\t{}\t{}",signed_optional(d,at,p,1,0)?,signed_optional(d,at,p,2,4)?));}
+        if mask&0x800!=0{let at=r+1488;
+            captures.insert(id,format!("{id}\t{}\t{}\t{}\t{}\t{}\t{}",i32_at(d,at+8)?,i32_at(d,at+16)?,i32_at(d,at+12)?,u8::from(bool_at(d,at+20)?),i32_at(d,at+4)?,i32_at(d,at)?));}
+        Ok(())
+    })?;
+    Ok((vec![("facwar/systems.tsv","#system_id\twarzone_id",systems.into_values().collect()),
+        ("facwar/scoreboards.tsv","#type_id\tattacker_wins\toccupier_wins",scores.into_values().collect()),
+        ("facwar/capture_points.tsv","#type_id\tseconds\trange\tpoint_value\tlooping\tcapturing\tblocking",captures.into_values().collect())],
+        stems.iter().map(|s|((*s).into(),pins[*s].md5.clone())).collect()))
+}
+pub(super) fn store_type_facts(client:&Path,wanted:&BTreeSet<u32>)->Result<(BTreeMap<u32,(String,String,f64)>,Vec<(String,String)>),String>{
+    let pins=pins_for(client,&["types"])?;let resources=client.parent().ok_or("Missing store type parent")?.join("ResFiles");unlinked(&resources)?;
+    let mut types=BTreeMap::new();let mut mids=BTreeSet::new();
+    walk("types",&load(&resources,&pins["types"])?,152,None,|d,id,r,_|{if wanted.contains(&id){
+        let p=u32_at(d,r+148)?;let name=u32_at(d,r+132)?;let desc=npc_optional(d,r,p,8,68)?;
+        let volume=if p&0x800000!=0{finite(f64::from_bits(u64_at(d,r+56)?))?}else{0.0};
+        mids.insert(name);mids.extend(desc);types.insert(id,(name,desc,volume));}Ok(())
+    })?;
+    let(names,hash,_)=super::semantic_localization::selected_messages(client,&mids)?;
+    let rows=types.into_iter().map(|(id,(n,d,v))|(id,(names.get(&n).cloned().unwrap_or_default(),d.and_then(|d|names.get(&d).cloned()).unwrap_or_default(),v))).collect();
+    Ok((rows,vec![("types".into(),pins["types"].md5.clone()),("en-us".into(),hash)]))
+}
 pub(super) fn special_npc_needs(attrs:BTreeMap<u32,f64>,effects:Vec<u32>)->(String,&'static str){
     let t=NpcType{attrs,effects,..NpcType::default()};
     let needs=npc_needs(&t);(needs.join(","),npc_role(&needs))

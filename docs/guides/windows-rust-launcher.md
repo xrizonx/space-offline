@@ -279,3 +279,6 @@ Native core stage adds wormhole sites/Sleepers, Pochven Triglavians, proving mat
 
 ### L7.35 police and exploration conversion
 Native core stage adds police forces, CONCORD roles, exploration general pools and site-specific loot following authored legacy selection and weighting. 77/90 source writer target. Full source parity and Windows live acceptance pending. No active publication.
+
+### L7.36 static FW, daily goals and store
+Adds faction-war territories, capture points and scoreboards, main localization labels, authored daily goals, NES offers and delivery types. 83/90 source target; maximum LP is still a separate bytecode task. Live qualification required.
