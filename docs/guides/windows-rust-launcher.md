@@ -264,3 +264,6 @@ Classic preview accepts schema-described string-key footers including secondary 
 
 ### L7.31/L7.32 corrective economy pass
 Build #119 failed at Rust E0282: ambiguous NPC loot tag set. Use explicit u32 and copied IDs. The existing core stage now derives reference prices and build-min values with the legacy recipe/reaction/PI/base/parent/salvage rules, floor and cycle/depth semantics, receipt-checked dependencies and five authored input hashes. 61/90 writers, controls unchanged. The parity harness compares the independent legacy price algorithm over the staged dependencies; separate source parity remains required. LP, CONCORD/police and other missing files remain open. No active publication.
+
+### Classic reader follow-up after #120
+Variable list and object spans are bounded by the next physical offset even when schema order differs from byte order or values share offsets. Generic string-key primary footers preserve declared order and enforce unique keys. Diagnostics identify source/schema, primary/secondary index, row ordinal and schema field without dumping client row data. This is a candidate repair for the generic live refusal, not confirmed root cause. Retest against pinned client; no active content changed.

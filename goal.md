@@ -662,3 +662,9 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 - [x] Build #119 failed at E0282 in semantic_dogma.rs all_tags; desktop smoke passed. Explicit BTreeSet<u32> and copied IDs fix the reported compiler error. No validated #119 artifact.
 - [x] Source: price oracle (override, recipes/reactions, PI anchors/markup, base/parent, salvage, reprocessing floor, memoization with path/depth cuts and recursive build-min); receipt-checked staged dependencies, five authored hashes rechecked at consolidation. Synthetic oracle tests and independent algorithm parity mode. 61/90 writer target, 72 controls unchanged.
 - [ ] CI and live reader/price parity; LP offers, CONCORD/police, remaining resource systems and other audited writers. Keep grouped milestones and feature freeze. Active content publication blocked.
+
+### L7.32 classic reader live refusal follow-up (2026-12-07)
+
+- [x] Build #120 passed CI. Operator verified types 44006, skills 513, seven universe files, belts 249314, PI 470, taxonomy/localization/dogma/classic primary previews. Portrait functional as previously reported.
+- [x] Source hardening: classic variable list/object value bounds now follow physical offsets, not logical row/field order; support bounded shared/reordered values as legacy lookup does, retain containment and size limits. Generic string-key primary footers retain unique keys without imposing Rust string collation or unique value offsets. Declared unstored attributes omitted as legacy mapping does. Add context for resource, schema node, field, footer and row ordinal; no client row text in error. Add synthetic reordered/shared offset tests.
+- [ ] Real cause of generic classic refusal is not established (operator supplied only generic error). Retest additional classic indexes and send contextual refusal if still failing. CI and live parity pending. 61/90 inventory unchanged; no publication or unrelated features.

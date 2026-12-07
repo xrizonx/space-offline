@@ -1,6 +1,6 @@
 //! Native classic FSD embedded-schema preview. Format documented by tools/fsd.py.
 //! Decode only data; do not execute embedded Python code or import modules.
-//! Bounded primary and named integer secondary indexes; unsupported layouts refuse.
+//! Bounded primary and named secondary indexes; unsupported layouts refuse.
 use std::{collections::{BTreeMap,BTreeSet},fs::{self,File,OpenOptions},io::{BufRead,BufReader,BufWriter,Read,Write},path::Path};
 use super::{unlinked,fresh,bundle_verify::{rel_path,digest},semantic_localization::{Graph,Node,parse_schema}};
 const CAP:u64=256*1024*1024;
@@ -30,7 +30,7 @@ fn map(g:&Graph,id:usize)->R<BTreeMap<String,usize>>{
     for p in pairs(g,id)?.chunks_exact(2){if m.insert(strval(g,p[0])?.to_owned(),p[1]).is_some(){return Err("Duplicate classic schema key".into());}}
     Ok(m)
 }
-fn get(m:&BTreeMap<String,usize>,k:&str)->R<usize>{m.get(k).copied().ok_or_else(bad)}
+fn get(m:&BTreeMap<String,usize>,k:&str)->R<usize>{m.get(k).copied().ok_or_else(||format!("Missing classic schema property: {k}"))}
 fn optnat(g:&Graph,m:&BTreeMap<String,usize>,k:&str)->R<Option<usize>>{m.get(k).map(|id|natural(g,*id)).transpose()}
 fn flag(g:&Graph,m:&BTreeMap<String,usize>,k:&str)->R<bool>{
     match m.get(k){None=>Ok(false),Some(id)=>match node(g,*id)?{Node::Bool(b)=>Ok(*b),Node::Int(0)=>Ok(false),Node::Int(1)=>Ok(true),_=>Err(bad())}}
@@ -80,7 +80,7 @@ fn compile(g:&Graph,id:usize,depth:usize,budget:&mut usize)->R<Schema>{
     let size=optnat(g,&m,"size")?;
     if size.is_some_and(|n|n==0||n>CAP as usize){return Err(bad());}
     let double=match m.get("precision"){None=>false,Some(id)=>match strval(g,*id)?{"single"=>false,"double"=>true,_=>return Err(bad())}};
-    let shape=if INT_TYPES.contains(&t)||t=="factionID"{
+    let shape=(||->R<Shape>{Ok(if INT_TYPES.contains(&t)||t=="factionID"{
         let unsigned=m.get("min").map(|id|number(g,*id)).transpose()?.is_some_and(|n|n>=0.0)||
             m.get("exclusiveMin").map(|id|number(g,*id)).transpose()?.is_some_and(|n|n>=-1.0);
         Shape::Int(unsigned)
@@ -115,7 +115,7 @@ fn compile(g:&Graph,id:usize,depth:usize,budget:&mut usize)->R<Schema>{
             let key=map(g,get(&m,"keyTypes")?)?;
             let kind=strval(g,get(&key,"type")?)?;
             let key_footer=if kind=="int"{None}else if matches!(kind,"string"|"unicode"|"resPath"){
-                Some(Box::new(compile(g,get(&m,"keyFooter")?,depth+1,budget)?))
+                Some(Box::new(compile(g,get(&m,"keyFooter")?,depth+1,budget).map_err(|e|format!("dictionary keyFooter: {e}"))?))
             }else{return Err(format!("Unsupported classic dictionary key kind: {kind}"));};
             let secondary=if flag(g,&m,"multiIndex")?{
                 let lookup=compile(g,get(&m,"subIndexOffsetLookup")?,depth+1,budget)?;
@@ -152,7 +152,7 @@ fn compile(g:&Graph,id:usize,depth:usize,budget:&mut usize)->R<Schema>{
                 let mask=masks.get(&name).map(|x|intval(g,*x).and_then(|v|u64::try_from(v).map_err(|_|bad()))).transpose()?;
                 if offset.is_some_and(|o|o>=fixed_end)||mask==Some(0){return Err(bad());}
                 let default=if let Some(&x)=sub.get("default"){let mut s=String::new();let mut left=10000;literal(g,x,&mut s,0,&mut left)?;Some(s)}else{None};
-                let schema=compile(g,id,depth+1,budget)?;
+                let schema=compile(g,id,depth+1,budget).map_err(|e|format!("schema attribute {name}: {e}"))?;
                 if let (Some(o),Some(n))=(offset,schema.size){if add(o,n)?>fixed_end{return Err(bad());}}
                 fields.push(Field{name,schema,offset,mask,default});
             }
@@ -164,11 +164,12 @@ fn compile(g:&Graph,id:usize,depth:usize,budget:&mut usize)->R<Schema>{
                     if variable.contains(&i){return Err(bad());}variable.push(i);
                 }
             }
-            if fields.iter().enumerate().any(|(i,f)|f.offset.is_none()&&!variable.contains(&i)&&f.default.is_none()){return Err(bad());}
+            // The legacy mapping exposes only stored attributes or defaults. A
+            // declared but unstored attribute is absent, not malformed data.
             Shape::Object{fields,fixed_end,variable,has_mask:!masks.is_empty()}
         }
         _=>return Err(format!("Unsupported classic schema node {t}"))
-    }};
+    }})})().map_err(|e|format!("schema node {t}: {e}"))?;
     Ok(Schema{size,shape})
 }
 fn float(d:&[u8],double:bool)->R<f64>{
@@ -213,11 +214,11 @@ impl DictKey{
 // relative to the enclosing dictionary's value area (+4), not the footer.
 fn key_entries(footer:&[u8],sized:bool,key_footer:Option<&Schema>)->R<Vec<(DictKey,usize,usize)>>{
     if let Some(schema)=key_footer{
-        let entries=View::Data(schema,footer).list()?;
+        let entries=View::Data(schema,footer).list().map_err(|e|format!("string footer list: {e}"))?;
         if entries.len()>ITEMS{return Err(bad());}
         let mut rows=Vec::with_capacity(entries.len());
-        for entry in entries{
-            let key=entry.field("key")?.ok_or_else(bad)?.scalar()?;
+        for (i,entry) in entries.into_iter().enumerate(){
+            let key=entry.field("key").and_then(|v|v.ok_or_else(bad)).and_then(View::scalar).map_err(|e|format!("string footer entry {i} key: {e}"))?;
             if key.len()>MAX_VALUE{return Err(bad());}
             rows.push((DictKey::Text(key),add(4,entry.id("offset")? as usize)?,if sized{entry.id("size")? as usize}else{0}));
         }Ok(rows)
@@ -229,10 +230,11 @@ fn key_entries(footer:&[u8],sized:bool,key_footer:Option<&Schema>)->R<Vec<(DictK
 }
 fn bounded_key_entries(footer:&[u8],sized:bool,key_footer:Option<&Schema>,limit:usize,primary:bool)->R<Vec<(DictKey,usize,usize)>>{
     let mut rows=key_entries(footer,sized,key_footer)?;
-    let mut physical=BTreeSet::new();let mut previous=None;
+    let mut physical=BTreeSet::new();let mut keys=BTreeSet::new();
     for(k,p,_)in &rows{
-        if *p>=limit||*p<4||(primary&&(!physical.insert(*p)||previous.as_ref().is_some_and(|v|v>=k))){return Err(bad());}
-        physical.insert(*p);previous=Some(k.clone());
+        if *p>=limit||*p<4{return Err("Dictionary value offset outside data area".into());}
+        if primary&&!keys.insert(k){return Err("Duplicate primary dictionary key".into());}
+        physical.insert(*p);
     }
     for(_,p,n)in &mut rows{
         let next=physical.range((std::ops::Bound::Excluded(*p),std::ops::Bound::Unbounded)).next().copied().unwrap_or(limit);
@@ -245,6 +247,21 @@ fn generic_rows(d:&[u8],sized:bool,key_footer:Option<&Schema>)->R<Vec<(DictKey,u
     let end=at(d,0)?;let size=at(d,end)?;let start=end.checked_sub(size).ok_or_else(bad)?;
     if start<4{return Err(bad());}
     bounded_key_entries(span(d,start,size)?,sized,key_footer,start,true)
+}
+fn physical_spans(d:&[u8],base:usize,offsets:&[usize])->R<Vec<(usize,usize)>>{
+    if base>d.len()||offsets.iter().any(|&p|p<base||p>d.len()){return Err("Classic value offset outside containing data".into());}
+    let physical=offsets.iter().copied().collect::<BTreeSet<_>>();
+    Ok(offsets.iter().map(|&p|{let end=physical.range((std::ops::Bound::Excluded(p),std::ops::Bound::Unbounded)).next().copied().unwrap_or(d.len());(p,end-p)}).collect())
+}
+fn list_spans(d:&[u8],base:usize,n:usize)->R<Vec<(usize,usize)>>{
+    let start=add(base,mul(n,4)?)?;span(d,0,start)?;
+    let offsets=(0..n).map(|i|at(d,base+i*4)).collect::<R<Vec<_>>>()?;
+    physical_spans(d,start,&offsets).map_err(|e|format!("variable list: {e}"))
+}
+fn object_spans(d:&[u8],fixed_end:usize,present:&[usize])->R<Vec<(usize,usize)>>{
+    let table=add(fixed_end,8)?;let base=add(table,mul(present.len(),4)?)?;span(d,0,base)?;
+    let offsets=(0..present.len()).map(|i|add(base,at(d,table+i*4)?)).collect::<R<Vec<_>>>()?;
+    physical_spans(d,base,&offsets).map_err(|e|format!("variable object: {e}"))
 }
 fn decode(s:&Schema,d:&[u8],out:&mut String,depth:usize,budget:&mut usize)->R<()>{
     if depth>DEPTH||*budget==0||out.len()>MAX_VALUE{return Err("Classic value complexity limit".into());}*budget-=1;
@@ -274,11 +291,8 @@ fn decode(s:&Schema,d:&[u8],out:&mut String,depth:usize,budget:&mut usize)->R<()
                 let size=item.size.ok_or_else(bad)?;span(d,base,mul(n,size)?)?;
                 for i in 0..n{if i>0{out.push(',');}decode(item,span(d,base+i*size,size)?,out,depth+1,budget)?;}
             }else{
-                let start=add(base,mul(n,4)?)?;span(d,0,start)?;
-                for i in 0..n{
-                    let p=at(d,base+4*i)?;let end=if i+1<n{at(d,base+4*(i+1))?}else{d.len()};
-                    if p<start||p>end{return Err(bad());}
-                    if i>0{out.push(',');}decode(item,span(d,p,end-p)?,out,depth+1,budget)?;
+                for (i,(p,len)) in list_spans(d,base,n)?.into_iter().enumerate(){
+                    if i>0{out.push(',');}decode(item,span(d,p,len)?,out,depth+1,budget).map_err(|e|format!("list entry {i}: {e}"))?;
                 }
             }out.push(']');
         }
@@ -293,11 +307,7 @@ fn decode(s:&Schema,d:&[u8],out:&mut String,depth:usize,budget:&mut usize)->R<()
             if s.size.is_none(){
                 let mask=if *has_mask{u64_at(d,*fixed_end)?}else{0};
                 let present=variable.iter().copied().filter(|i|fields[*i].mask.is_none_or(|m|mask&m!=0)).collect::<Vec<_>>();
-                let table=add(*fixed_end,8)?;let base=add(table,mul(present.len(),4)?)?;span(d,0,base)?;
-                for (i,index) in present.iter().enumerate(){
-                    let p=add(base,at(d,table+i*4)?)?;let end=if i+1<present.len(){add(base,at(d,table+(i+1)*4)?)?}else{d.len()};
-                    if p>end||end>d.len(){return Err(bad());}offsets.insert(*index,(p,end-p));
-                }
+                for (&index,range) in present.iter().zip(object_spans(d,*fixed_end,&present)?){offsets.insert(index,range);}
             }
             out.push('{');let mut first=true;
             for (i,f) in fields.iter().enumerate(){
@@ -307,7 +317,7 @@ fn decode(s:&Schema,d:&[u8],out:&mut String,depth:usize,budget:&mut usize)->R<()
                 }else if let Some((p,n))=offsets.get(&i){Some(span(d,*p,*n)?)}else{None};
                 if data.is_none()&&f.default.is_none(){continue;}
                 if !first{out.push(',');}first=false;quote(out,&f.name)?;out.push(':');
-                if let Some(data)=data{decode(&f.schema,data,out,depth+1,budget)?;}else if let Some(v)=&f.default{out.push_str(v);}
+                if let Some(data)=data{decode(&f.schema,data,out,depth+1,budget).map_err(|e|format!("attribute {}: {e}",f.name))?;}else if let Some(v)=&f.default{out.push_str(v);}
             }out.push('}');
         }
     }
@@ -332,12 +342,9 @@ impl<'a> View<'a>{
         if s.size.is_none(){
             let mask=if *has_mask{u64_at(d,*fixed_end)?}else{0};
             let present=variable.iter().copied().filter(|i|fields[*i].mask.is_none_or(|m|mask&m!=0)).collect::<Vec<_>>();
-            let table=add(*fixed_end,8)?;let base=add(table,mul(present.len(),4)?)?;span(d,0,base)?;
             if let Some(j)=present.iter().position(|&x|x==i){
-                let p=add(base,at(d,table+j*4)?)?;
-                let end=if j+1<present.len(){add(base,at(d,table+(j+1)*4)?)?}else{d.len()};
-                if p>end||end>d.len(){return Err(bad());}
-                return Ok(Some(Self::Data(&f.schema,span(d,p,end-p)?)));
+                let ranges=object_spans(d,*fixed_end,&present)?;
+                let(p,len)=ranges[j];return Ok(Some(Self::Data(&f.schema,span(d,p,len)?)));
             }
         }
         Ok(f.default.as_deref().filter(|s|*s!="null").map(Self::Default))
@@ -392,9 +399,7 @@ impl<'a> View<'a>{
                 let mut out=Vec::with_capacity(n);
                 if *fixed{let size=item.size.ok_or_else(bad)?;span(d,base,mul(n,size)?)?;
                     for i in 0..n{out.push(Self::Data(item,span(d,base+i*size,size)?));}}
-                else{let start=add(base,mul(n,4)?)?;span(d,0,start)?;
-                    for i in 0..n{let p=at(d,base+i*4)?;let end=if i+1<n{at(d,base+(i+1)*4)?}else{d.len()};
-                        if p<start||p>end{return Err(bad());}out.push(Self::Data(item,span(d,p,end-p)?));}}
+                else{for(p,len)in list_spans(d,base,n)?{out.push(Self::Data(item,span(d,p,len)?));}}
                 Ok(out)
             },_=>Err(bad())
         }
@@ -446,7 +451,7 @@ fn secondary_entries<'a>(schema:&'a Schema,d:&'a[u8])->R<Vec<(String,DictKey,Vie
             let(start,n)=*ranges.get(id).ok_or("Missing secondary index lookup entry")?;
             let part=sec.parts.get(id).ok_or_else(bad)?;
             let Shape::Dict{value,sized,key_footer,..}=&part.shape else{return Err(bad());};
-            let entries=bounded_key_entries(span(d,start,n)?,*sized,key_footer.as_deref(),value_limit,false)?;
+            let entries=bounded_key_entries(span(d,start,n)?,*sized,key_footer.as_deref(),value_limit,false).map_err(|e|format!("secondary index {name} id={id}: {e}"))?;
             if output.len().saturating_add(entries.len())>ITEMS{return Err(bad());}
             for(key,off,n)in entries{output.push((name.clone(),key,View::Data(value,span(d,off,n)?)));}
         }
@@ -459,7 +464,7 @@ fn write_secondary(schema:&Schema,d:&[u8],out:&mut impl Write)->R<usize>{
     for (name,key,view) in &entries{
         let View::Data(s,data)=view else{return Err(bad());};
         let mut line=String::from("[");quote(&mut line,name)?;line.push(',');key.json(&mut line)?;line.push(',');
-        let mut budget=ITEMS;decode(s,data,&mut line,0,&mut budget)?;line.push(']');
+        let mut budget=ITEMS;decode(s,data,&mut line,0,&mut budget).map_err(|e|format!("secondary index {name} value: {e}"))?;line.push(']');
         bytes=bytes.checked_add(line.len() as u64+1).ok_or_else(bad)?;
         if bytes>OUTPUT{return Err("Secondary index output limit".into());}
         writeln!(out,"{line}").map_err(|e|e.to_string())?;
@@ -472,11 +477,11 @@ fn extract(raw:&[u8],out:&mut impl Write)->R<usize>{
 }
 fn extract_rows(schema:&Schema,data:&[u8],out:&mut impl Write)->R<usize>{
     let Shape::Dict{value,sized,key_footer,..}=&schema.shape else{return Err("Classic table root is not a dictionary".into());};
-    let rows=generic_rows(data,*sized,key_footer.as_deref())?;
+    let rows=generic_rows(data,*sized,key_footer.as_deref()).map_err(|e|format!("primary dictionary footer: {e}"))?;
     let mut bytes=0u64;
-    for (key,offset,size) in &rows{
+    for (i,(key,offset,size)) in rows.iter().enumerate(){
         let mut json=String::from("[");key.json(&mut json)?;json.push(',');let mut budget=ITEMS;
-        decode(value,span(data,*offset,*size)?,&mut json,0,&mut budget)?;json.push(']');
+        decode(value,span(data,*offset,*size)?,&mut json,0,&mut budget).map_err(|e|format!("primary row {i} offset={offset} size={size}: {e}"))?;json.push(']');
         bytes=bytes.checked_add(json.len() as u64+1).ok_or_else(bad)?;
         if bytes>OUTPUT{return Err("Classic table output exceeds limit".into());}
         writeln!(out,"{json}").map_err(|e|e.to_string())?;
@@ -544,6 +549,9 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->R<()>{
 struct Source{schema:Schema,raw:Vec<u8>,offset:usize,pins:Vec<(String,String)>}
 impl Source{
     fn open(client:&Path,stem:&str,sidecar:bool)->R<Self>{
+        Self::open_inner(client,stem,sidecar).map_err(|e|format!("classic {stem} source/schema: {e}"))
+    }
+    fn open_inner(client:&Path,stem:&str,sidecar:bool)->R<Self>{
         let res=format!("res:/staticdata/{stem}.static");
         let (raw,md5)=load(client,&res)?;let mut pins=vec![(res,md5)];
         let (schema,offset)=if sidecar{
@@ -705,7 +713,7 @@ pub(super) fn run_more(root:&Path,client:&Path,id:&str)->R<()>{
         let filename=format!("{stem}.jsonl");
         let mut w=BufWriter::new(OpenOptions::new().write(true).create_new(true).open(stage.join(&filename)).map_err(|e|e.to_string())?);
         let n=match &src.schema.shape{
-            Shape::Dict{..}=>extract_rows(&src.schema,&src.raw[src.offset..],&mut w)?,
+            Shape::Dict{..}=>extract_rows(&src.schema,&src.raw[src.offset..],&mut w).map_err(|e|format!("classic {stem} primary: {e}"))?,
             Shape::List{..}=>{
                 let entries=src.view().list()?;let mut bytes=0u64;
                 for(i,view) in entries.iter().enumerate(){
@@ -722,7 +730,7 @@ pub(super) fn run_more(root:&Path,client:&Path,id:&str)->R<()>{
         if matches!(&src.schema.shape,Shape::Dict{secondary:Some(_),..}){
             let name=format!("{stem}.secondary.jsonl");
             let mut w=BufWriter::new(OpenOptions::new().write(true).create_new(true).open(stage.join(&name)).map_err(|e|e.to_string())?);
-            let n=write_secondary(&src.schema,&src.raw[src.offset..],&mut w)?;
+            let n=write_secondary(&src.schema,&src.raw[src.offset..],&mut w).map_err(|e|format!("classic {stem} secondary: {e}"))?;
             w.flush().and_then(|_|w.get_ref().sync_all()).map_err(|e|e.to_string())?;drop(w);
             receipt.push_str(&format!("file\t{name}\t{n}\t{}\n",digest(&stage,&name)?));
         }
@@ -1034,6 +1042,15 @@ mod tests{
         assert_eq!(bounded_key_entries(&raw,false,Some(&footer),8,true).unwrap(),vec![(DictKey::Text("abc".into()),4,4)]);
         raw[8..12].copy_from_slice(&100u32.to_le_bytes());
         assert!(bounded_key_entries(&raw,false,Some(&footer),8,true).is_err());
+    }
+    #[test]fn classic_physical_offsets_and_shared_values(){
+        let raw=[0u8;32];
+        assert_eq!(physical_spans(&raw,12,&[24,12,24,16]).unwrap(),vec![(24,8),(12,4),(24,8),(16,8)]);
+        assert!(physical_spans(&raw,12,&[11]).is_err());assert!(physical_spans(&raw,12,&[33]).is_err());
+        let mut list=Vec::new();for n in [3u32,20,16,20,99,42]{list.extend(n.to_le_bytes());}
+        assert_eq!(list_spans(&list,4,3).unwrap(),vec![(20,4),(16,4),(20,4)]);
+        let mut object=Vec::new();for n in [0u32,0,4,0,4,99,42]{object.extend(n.to_le_bytes());}
+        assert_eq!(object_spans(&object,0,&[0,1,2]).unwrap(),vec![(24,4),(20,4),(24,4)]);
     }
     #[test]fn checked_integer_footer(){
         // one invented key and four-byte scalar, footer at 8, end at 20
