@@ -267,3 +267,6 @@ Build #119 failed at Rust E0282: ambiguous NPC loot tag set. Use explicit u32 an
 
 ### Classic reader follow-up after #120
 Variable list and object spans are bounded by the next physical offset even when schema order differs from byte order or values share offsets. Generic string-key primary footers preserve declared order and enforce unique keys. Diagnostics identify source/schema, primary/secondary index, row ordinal and schema field without dumping client row data. This is a candidate repair for the generic live refusal, not confirmed root cause. Retest against pinned client; no active content changed.
+
+### Dialogs enum compatibility
+Build #121's live diagnostic isolates the refusal to the suppressable enum schema. Native enum decoding now preserves scalar key types and the first matching label, and numeric-mode enums skip unused name tables as the reference does. Add synthetic boolean-labelled and aliased enums; retain all source and data bounds. Exact client schema and row parity are still to be qualified.

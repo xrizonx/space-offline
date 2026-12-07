@@ -62,8 +62,31 @@ fn literal(g:&Graph,id:usize,out:&mut String,depth:usize,budget:&mut usize)->R<(
     }
     if out.len()>MAX_VALUE{return Err(bad());}Ok(())
 }
+// YAML/pickle enum labels are scalar keys, not necessarily strings.
+enum EnumLabel{Text(String),Bool(bool),Int(i64),Null,Float(f64)}
+impl EnumLabel{
+    fn from_node(n:&Node)->R<Self>{match n{
+        Node::Text(s)=>Ok(Self::Text(s.clone())),Node::Bool(b)=>Ok(Self::Bool(*b)),
+        Node::Int(i)=>Ok(Self::Int(*i)),Node::None=>Ok(Self::Null),
+        Node::Float(v) if v.is_finite()=>Ok(Self::Float(*v)),
+        _=>Err("Enum label is not a supported scalar key".into())
+    }}
+    fn json(&self,out:&mut String)->R<()>{match self{
+        Self::Text(s)=>quote(out,s),Self::Bool(b)=>{out.push_str(if *b{"true"}else{"false"});Ok(())},
+        Self::Int(n)=>{out.push_str(&n.to_string());Ok(())},Self::Null=>{out.push_str("null");Ok(())},
+        Self::Float(n)=>{out.push_str(&n.to_string());Ok(())}
+    }}
+    fn scalar(&self)->String{match self{
+        Self::Text(s)=>s.clone(),Self::Bool(b)=>u8::from(*b).to_string(),Self::Int(n)=>n.to_string(),
+        Self::Null=>String::new(),Self::Float(n)=>n.to_string()
+    }}
+}
+fn enum_number(n:&Node)->R<i64>{match n{
+    Node::Int(v)=>Ok(*v),Node::Bool(b)=>Ok(i64::from(*b)),
+    _=>Err("Enum numeric value is not an integer or boolean".into())
+}}
 enum Shape{
-    Int(bool),Float(bool),Bool,Text(bool),Enum(usize,bool,BTreeMap<u32,String>),
+    Int(bool),Float(bool),Bool,Text(bool),Enum(usize,bool,BTreeMap<u32,EnumLabel>),
     Vector(usize,bool,Vec<(String,usize)>),Union(Vec<Schema>),
     List{item:Box<Schema>,length:Option<usize>,fixed:bool},
     Dict{value:Box<Schema>,sized:bool,key_footer:Option<Box<Schema>>,secondary:Option<Box<Secondary>>},
@@ -87,13 +110,21 @@ fn compile(g:&Graph,id:usize,depth:usize,budget:&mut usize)->R<Schema>{
     }else{match t{
         "float"=>Shape::Float(double),"bool"=>Shape::Bool,"string"|"resPath"|"unicode"=>Shape::Text(t=="unicode"),
         "enum"=>{
-            let max=natural(g,get(&m,"maxEnumValue")?)?;
+            let max=enum_number(node(g,get(&m,"maxEnumValue")?)?).map_err(|e|format!("maxEnumValue: {e}"))?;
+            if max<0||max>u32::MAX as i64{return Err("Enum maxEnumValue outside u32 range".into());}
             let width=if max<=255{1}else if max<=65536{2}else{4};
+            let raw=flag(g,&m,"readEnumValue").map_err(|e|format!("readEnumValue: {e}"))?;
             let mut values=BTreeMap::new();
-            for p in pairs(g,get(&m,"values")?)?.chunks_exact(2){
-                let name=strval(g,p[0])?.to_owned();let v=u32::try_from(intval(g,p[1])?).map_err(|_|bad())?;
-                if values.insert(v,name).is_some(){return Err(bad());}
-            }Shape::Enum(width,flag(g,&m,"readEnumValue")?,values)
+            // Legacy _enum returns immediately in numeric mode; otherwise it
+            // returns the first matching label, allowing aliases.
+            if !raw{
+                for (i,p) in pairs(g,get(&m,"values")?)?.chunks_exact(2).enumerate(){
+                    let name=EnumLabel::from_node(node(g,p[0])?).map_err(|e|format!("enum entry {i} label: {e}"))?;
+                    let v=enum_number(node(g,p[1])?).map_err(|e|format!("enum entry {i} value: {e}"))?;
+                    // Negative labels cannot match an unsigned stored enum.
+                    if let Ok(v)=u32::try_from(v){values.entry(v).or_insert(name);}
+                }
+            }Shape::Enum(width,raw,values)
         }
         "vector2"|"vector3"|"vector4"|"color"=>{
             let n=match t{"vector2"=>2,"vector3"=>3,_=>4};let mut aliases=Vec::new();
@@ -276,7 +307,7 @@ fn decode(s:&Schema,d:&[u8],out:&mut String,depth:usize,budget:&mut usize)->R<()
         }
         Shape::Enum(width,raw,names)=>{
             let b=span(d,0,*width)?;let mut n=[0;4];n[..*width].copy_from_slice(b);let n=u32::from_le_bytes(n);
-            if !raw&&names.contains_key(&n){quote(out,&names[&n])?;}else{out.push_str(&n.to_string());}
+            if let Some(label)=names.get(&n).filter(|_|!*raw){label.json(out)?;}else{out.push_str(&n.to_string());}
         }
         Shape::Vector(n,double,aliases)=>{
             let width=if *double{8}else{4};
@@ -364,7 +395,7 @@ impl<'a> View<'a>{
                     if *strict{Ok(std::str::from_utf8(b).map_err(|_|bad())?.to_owned())}else{Ok(String::from_utf8_lossy(b).into_owned())}},
                 Shape::Enum(width,raw,names)=>{
                     let b=span(d,0,*width)?;let mut n=[0;4];n[..*width].copy_from_slice(b);let n=u32::from_le_bytes(n);
-                    Ok(if !raw{names.get(&n).cloned().unwrap_or_else(||n.to_string())}else{n.to_string()})
+                    Ok(if !raw{names.get(&n).map(EnumLabel::scalar).unwrap_or_else(||n.to_string())}else{n.to_string()})
                 }
                 Shape::Bool=>Ok(match span(d,0,1)?[0]{0=>"0",255=>"1",_=>return Err(bad())}.into()),
                 Shape::Int(unsigned)=>{let n=u32_at(d,0)?;Ok(if *unsigned{n.to_string()}else{(n as i32).to_string()})},
@@ -993,6 +1024,19 @@ mod tests{
         let (s,d)=embedded(&raw).unwrap();
         let mut out=String::new();decode(&s,d,&mut out,0,&mut 10).unwrap();assert_eq!(out,"123");
         assert!(parse_schema(b"cos\nsystem\n(tR.").is_err());
+    }
+    #[test]fn enum_boolean_labels_aliases_and_raw_mode(){
+        fn check(raw:&[u8],n:u8,expected:&str){
+            let(g,id)=super::super::semantic_yaml::parse(raw).unwrap();
+            let s=compile(&g,id,0,&mut 100).unwrap();let mut out=String::new();
+            decode(&s,&[n],&mut out,0,&mut 100).unwrap();assert_eq!(out,expected);
+        }
+        let schema=b"type: enum\nmaxEnumValue: 2\nsize: 1\nvalues: {false: 0, true: 1, alias: 1, 17: 2}\n";
+        check(schema,0,"false");check(schema,1,"true");check(schema,2,"17");check(schema,3,"3");
+        check(b"type: enum\nmaxEnumValue: 1\nsize: 1\nvalues: {'false': 0, 'true': 1}\n",1,"\"true\"");
+        check(b"type: enum\nmaxEnumValue: 1\nsize: 1\nreadEnumValue: true\n",1,"1");
+        check(b"type: enum\nmaxEnumValue: true\nsize: 1\nvalues: {No: false, Yes: true}\n",1,"true");
+        check(b"type: enum\nmaxEnumValue: 1\nsize: 1\nvalues: {first: 1, second: 1}\n",1,"\"first\"");
     }
     #[test]fn yaml_schema_compiles_and_decodes(){
         let (g,id)=super::super::semantic_yaml::parse(b"type: object\nattributes: {a: &s {type: int, size: 4}, b: *s}\nconstantAttributeOffsets: {a: 0, b: 4}\nsize: 8\n").unwrap();

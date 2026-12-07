@@ -23,7 +23,7 @@ impl Parser{
         }else if s.starts_with('"')&&s.ends_with('"')&&s.len()>=2{
             let inner=&s[1..s.len()-1];if inner.contains(['\\','"']){return Err(bad());}Node::Text(inner.to_owned())
         }else if s.starts_with(['\'','"']){return Err(bad());}
-        else{match s{"null"|"~"|""=>Node::None,"true"=>Node::Bool(true),"false"=>Node::Bool(false),_=>{
+        else{match s{"null"|"Null"|"NULL"|"~"|""=>Node::None,"true"|"True"|"TRUE"|"yes"|"Yes"|"YES"|"on"|"On"|"ON"=>Node::Bool(true),"false"|"False"|"FALSE"|"no"|"No"|"NO"|"off"|"Off"|"OFF"=>Node::Bool(false),_=>{
             if let Ok(n)=s.parse::<i64>(){Node::Int(n)}
             else if let Ok(n)=s.parse::<f64>(){if !n.is_finite(){return Err(bad());}Node::Float(n)}
             else{if s.contains(['[',']','{','}',',']){return Err(bad());}Node::Text(s.to_owned())}
