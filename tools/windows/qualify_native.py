@@ -116,7 +116,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client",type=Path)
     parser.add_argument("--self-test",action="store_true")
-    parser.add_argument("--section",choices=("all","dogma","localization","classic","stock","existing","skills","types","universe","belts","planets","extensions","classic-more","industry","catalogue","dungeon-resources","dungeon-geometry","npc-stations"),default="all")
+    parser.add_argument("--section",choices=("all","dogma","localization","classic","stock","existing","skills","types","universe","belts","planets","extensions","classic-more","industry","catalogue","dungeon-resources","dungeon-geometry","npc-stations","economy"),default="all")
     args=parser.parse_args()
     if args.self_test:
         assert escape("a\tb\\c\n")=="a\\tb\\\\c\\n"
@@ -136,7 +136,7 @@ def main():
     import dogma
     import loctable
     local=fsd.Client(str(client),str(client.parent/"ResFiles"))
-    checks=("existing","stock","localization","dogma","types","skills","classic","universe","belts","planets","extensions","classic-more","industry","catalogue","dungeon-resources","dungeon-geometry","npc-stations") if args.section=="all" else (args.section,)
+    checks=("existing","stock","localization","dogma","types","skills","classic","universe","belts","planets","extensions","classic-more","industry","catalogue","dungeon-resources","dungeon-geometry","npc-stations","economy") if args.section=="all" else (args.section,)
     failed=0
     for section in checks:
         try:
@@ -199,6 +199,24 @@ def main():
                 path=ROOT/"out"/f"semantic-skills-{id}"/"types"/"skills.tsv"
                 with path.open(encoding="utf-8") as stream:
                     compare(runtime_skill_rows(stream),runtime_skill_rows(expected.splitlines()),"Runtime skills",skill_equal)
+            elif section=="economy":
+                import content
+                import content_econ as econ
+                from types import SimpleNamespace
+                id=uuid.uuid4().hex
+                native(binary,"semantic-builtins",client,id)
+                stage=ROOT/"out"/f"native-builtins-{id}"
+                ctx=content.Ctx(SimpleNamespace(systems_list=None,client=str(client),resfiles=str(client.parent/"ResFiles")),str(stage))
+                ctx._client=local
+                # Independent reference algorithm over staged dependencies;
+                # their individual source parity is a separate check.
+                def price_equal(a,b):
+                    return len(a)==len(b)==9 and a[0]==b[0] and a[2]==b[2] and a[4:8]==b[4:8] and all(
+                        (x==y if not x or not y else math.isclose(float(x),float(y),rel_tol=1e-12,abs_tol=1e-9))
+                        for x,y in ((a[1],b[1]),(a[3],b[3]),(a[8],b[8])))
+                compare(rows(stage/"econ/prices.tsv","#"+"\t".join(econ.PRICES_HEADER)),
+                        runtime_skill_rows(content.encode_row(r) for r in econ.derive(ctx)["econ/prices.tsv"]),
+                        "Economy reference prices",price_equal)
             elif section=="npc-stations":
                 import content
                 import content_npc as npc

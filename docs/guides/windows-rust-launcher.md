@@ -261,3 +261,6 @@ The existing NPC/station stage now adds regional pirate assignments, home-pirate
 
 ### L7.30/L7.31 cumulative repair and content pass
 Classic preview accepts schema-described string-key footers including secondary indices; integer runtime projections remain restricted. Dungeon dictionary keys now follow the established generator rather than requiring redundant row IDs to match; mismatches are counted, container and room references remain checked. NPC loot pools and ship cosmetic licence rows are native, with independent legacy comparison. 60/90 audited writers; no active publication. Price oracle, LP offers, CONCORD/police and other required writers are still open. Live extraction/CI pending.
+
+### L7.31/L7.32 corrective economy pass
+Build #119 failed at Rust E0282: ambiguous NPC loot tag set. Use explicit u32 and copied IDs. The existing core stage now derives reference prices and build-min values with the legacy recipe/reaction/PI/base/parent/salvage rules, floor and cycle/depth semantics, receipt-checked dependencies and five authored input hashes. 61/90 writers, controls unchanged. The parity harness compares the independent legacy price algorithm over the staged dependencies; separate source parity remains required. LP, CONCORD/police and other missing files remain open. No active publication.

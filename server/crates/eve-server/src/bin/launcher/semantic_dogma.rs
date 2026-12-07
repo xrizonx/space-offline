@@ -1373,12 +1373,12 @@ fn loot_map(s:&str)->Result<BTreeMap<u32,u32>,String>{
     s.split(';').filter(|s|!s.is_empty()).map(|s|{let(k,v)=s.split_once('=').ok_or("Invalid derived ammo group")?;Ok((k.parse().map_err(|_|"Invalid ammo size")?,v.parse().map_err(|_|"Invalid ammo group")?))}).collect()
 }
 fn loot_rows_native(client:&Path,read:impl Fn(&str)->Result<Vec<u8>,String>,factions:&[String],npcs:&[String])->Result<(Vec<String>,String),String>{
-    let mut groups=BTreeMap::new();let mut all_tags=BTreeSet::new();let mut needs=BTreeMap::<u32,BTreeSet<String>>::new();
+    let mut groups=BTreeMap::new();let mut all_tags=BTreeSet::<u32>::new();let mut needs=BTreeMap::<u32,BTreeSet<String>>::new();
     let mut profiles=Vec::new();
     for row in factions{
         let c=row.split('\t').collect::<Vec<_>>();if c.len()!=20{return Err("Invalid derived faction profile".into());}if c[6].is_empty(){continue;}
         let tags=c[11].split(',').filter(|s|!s.is_empty()).map(|s|s.parse::<u32>().map_err(|_|"Invalid faction tag")).collect::<Result<BTreeSet<_>,_>>()?;
-        all_tags.extend(&tags);profiles.push((c[0].parse::<u32>().map_err(|_|"Invalid faction ID")?,loot_map(c[9])?,loot_map(c[19])?,c[10],tags,c[14],c[15],c[16]));
+        all_tags.extend(tags.iter().copied());profiles.push((c[0].parse::<u32>().map_err(|_|"Invalid faction ID")?,loot_map(c[9])?,loot_map(c[19])?,c[10],tags,c[14],c[15],c[16]));
     }
     for row in npcs{let c=row.split('\t').collect::<Vec<_>>();if c.len()!=10{return Err("Invalid derived NPC type".into());}needs.entry(c[2].parse::<u32>().map_err(|_|"Invalid NPC faction")?).or_default().extend(c[8].split(',').filter(|s|!s.is_empty()).map(str::to_owned));}
     walk("groups",&read("groups")?,32,Some(8),|d,id,r,_|{groups.insert(id,u32_at(d,r+4)?);Ok(())})?;

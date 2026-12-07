@@ -25,7 +25,7 @@ pub(super) fn run_npc_stations(root:&Path,client:&Path,id:&str)->Result<(),Strin
     let(rows,pins)=semantic_dogma::npc_station_rows(root,client)?;
     stage_rows(root,id,"npc-stations","runtime-npc-stations-preview-1",&["npc","stations"],rows,pins.into_iter())
 }
-fn stage_rows(root:&Path,id:&str,section:&str,version:&str,dirs:&[&str],rows:semantic_dogma::RuntimeRows,pins:impl Iterator<Item=(String,String)>)->Result<(),String>{
+pub(super) fn stage_rows(root:&Path,id:&str,section:&str,version:&str,dirs:&[&str],rows:semantic_dogma::RuntimeRows,pins:impl Iterator<Item=(String,String)>)->Result<(),String>{
     let mut sources=BTreeMap::new();
     for(s,md5) in pins{
         if let Some(old)=sources.insert(s,md5.clone()){if old!=md5{return Err("Catalogue source conflict".into());}}

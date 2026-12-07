@@ -3,7 +3,7 @@
 //! additional sections. Never write MANIFEST.tsv or out/content here.
 use std::{collections::{BTreeMap,BTreeSet},fs::{self,File,OpenOptions},io::{Read,Write},path::Path};
 use super::{unlinked,fresh,bundle_verify::{rel_path,file_rows},semantic_classic,semantic_taxonomy};
-const SECTIONS:[(&str,&str,&[&str]);11]=[
+const SECTIONS:[(&str,&str,&[&str]);12]=[
     ("universe","runtime-universe-preview-1",&["universe/regions.tsv","universe/constellations.tsv","universe/centers.tsv","universe/systems.tsv","universe/system-effects.tsv","universe/celestials.tsv","universe/dock-locators.tsv"]),
     ("belts","runtime-belts-preview-1",&["belts/rocks.tsv"]),
     ("types","runtime-types-preview-1",&["types/typedata.tsv"]),
@@ -14,11 +14,155 @@ const SECTIONS:[(&str,&str,&[&str]);11]=[
     ("catalogue","runtime-catalogue-preview-1",&["types/market.tsv","types/marketgroups.tsv","types/typelists.tsv","types/materials.tsv","types/materials-random.tsv","types/compress.tsv","agents/agents.tsv","agents/schools.tsv","agents/races.tsv","agents/bloodlines.tsv","agents/epic-arcs.tsv","agents/missions.tsv","agents/mission-messages.tsv","cosmetics/ship-licences.tsv"]),
     ("dungeon-resources","runtime-dungeon-resources-preview-1",&["dungeons/resources.tsv","dungeons/room-rocks.tsv"]),
     ("dungeon-geometry","runtime-dungeon-geometry-preview-1",&["dungeons/dungeons.tsv","dungeons/rooms.tsv","dungeons/objects.tsv","dungeons/gates.tsv","dungeons/spawns.tsv","dungeons/archetypes.tsv","dungeons/agents-in-space.tsv"]),
-    ("npc-stations","runtime-npc-stations-preview-1",&["npc/corporations.tsv","npc/components.tsv","npc/reactive-spawn.tsv","npc/bounty.tsv","npc/factions.tsv","npc/types.tsv","npc/regions.tsv","npc/home-pirate.tsv","npc/trades.tsv","npc/loot.tsv","stations/operations.tsv","stations/stations.tsv"])
+    ("npc-stations","runtime-npc-stations-preview-1",&["npc/corporations.tsv","npc/components.tsv","npc/reactive-spawn.tsv","npc/bounty.tsv","npc/factions.tsv","npc/types.tsv","npc/regions.tsv","npc/home-pirate.tsv","npc/trades.tsv","npc/loot.tsv","stations/operations.tsv","stations/stations.tsv"]),
+    ("economy","runtime-economy-preview-1",&["econ/prices.tsv"])
 ];
+// Native price oracle, ported from content_econ.py. Inputs are generated
+// in this run, receipt-checked, never read from the active runtime bundle.
+const ECON_INPUTS:[(&str,&str);5]=[
+    ("content/econ/meta-mult.tsv","meta_group_id\tmult\twhy"),
+    ("content/econ/price-overrides.tsv","type_id\tprice\twhy"),
+    ("content/econ/recipe-markup.tsv","markup\twhy"),
+    ("content/econ/pi-markup.tsv","markup\twhy"),
+    ("content/econ/pi-anchor.tsv","scale\twhy")
+];
+fn econ_source(i:usize)->String{format!("authored:/{}",ECON_INPUTS[i].0)}
+fn econ_authored(root:&Path,i:usize)->Result<(Vec<Vec<String>>,String),String>{
+    let(path,header)=ECON_INPUTS[i];let mut bytes=Vec::new();
+    File::open(rel_path(root,path)?).map_err(|e|e.to_string())?.take(4_194_305).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+    if bytes.len()>4_194_304{return Err("Authored economy input too large".into());}
+    let hash=super::md5::digest(bytes.as_slice()).map_err(|_|"Authored economy hash failed")?;
+    let text=std::str::from_utf8(&bytes).map_err(|_|"Invalid authored input UTF-8")?;
+    let mut lines=text.lines().filter(|l|!l.trim().is_empty()&&!l.starts_with('#'));
+    if lines.next()!=Some(header){return Err(format!("Invalid authored header: {path}"));}
+    let mut rows=Vec::new();
+    for l in lines{let r=l.split('\t').map(str::to_owned).collect::<Vec<_>>();
+        if r.len()==header.split('\t').count(){rows.push(r);}else if i>=2{return Err(format!("Invalid scalar input: {path}"));}else{eprintln!("Skipping malformed authored row: {path}");}}
+    Ok((rows,hash))
+}
+fn stage_input(root:&Path,id:&str,section:&str,rel:&str,pins:&mut BTreeMap<String,String>)->Result<Vec<Vec<String>>,String>{
+    let(_,version,expected)=SECTIONS.iter().find(|(s,_,_)|*s==section).ok_or("Unknown dependency stage")?;
+    let stage=root.join("out").join(format!("semantic-{section}-{id}"));unlinked(&stage)?;
+    let records=receipt(&stage,version,expected,pins)?;let record=records.get(rel).ok_or("Missing dependency file")?;
+    let mut text=String::new();File::open(rel_path(&stage,rel)?).map_err(|e|e.to_string())?.take(268_435_457).read_to_string(&mut text).map_err(|e|e.to_string())?;
+    if text.len()>268_435_456{return Err("Dependent file exceeds limit".into());}
+    let rows=text.lines().filter(|s|!s.is_empty()&&!s.starts_with('#')).map(|s|s.split('\t').map(str::to_owned).collect::<Vec<_>>()).collect::<Vec<_>>();
+    if rows.len() as u64!=record.rows{return Err("Dependent row count changed".into());}
+    Ok(rows)
+}
+fn econ_id(s:&str)->Result<u32,String>{s.parse().map_err(|_|"Invalid economy integer".into())}
+fn econ_opt(s:&str)->Result<Option<u32>,String>{if s.is_empty(){Ok(None)}else{econ_id(s).map(Some)}}
+fn econ_real(s:&str)->Result<f64,String>{let x=s.parse::<f64>().map_err(|_|"Invalid economy number")?;if x.is_finite(){Ok(x)}else{Err("Non-finite economy input".into())}}
+fn econ_cols(r:&[String],n:usize)->Result<(),String>{if r.len()==n{Ok(())}else{Err("Economy input field count mismatch".into())}}
+fn econ_show(v:Option<u32>)->String{v.map(|n|n.to_string()).unwrap_or_default()}
+type Parts=Vec<(u32,f64)>;
+type Prices=BTreeMap<u32,f64>;
+fn econ_parts(s:&str)->Result<Parts,String>{
+    s.split(';').filter(|s|!s.is_empty()).map(|s|{let(k,v)=s.split_once('=').ok_or("Invalid economy map")?;Ok((econ_id(k)?,econ_real(v)?))}).collect()
+}
+#[derive(Clone,Default)]
+struct Market{group:u32,cat:Option<u32>,market:Option<u32>,base:f64,meta:Option<u32>,parent:Option<u32>,portion:u32}
+#[derive(Clone)]
+struct Recipe{activity:u32,materials:Parts,quantity:f64}
+fn econ_market(rows:Vec<Vec<String>>)->Result<BTreeMap<u32,Market>,String>{
+    let mut out=BTreeMap::new();
+    for r in rows{econ_cols(&r,14)?;let id=econ_id(&r[0])?;
+        let m=Market{group:econ_id(&r[1])?,cat:econ_opt(&r[2])?,market:econ_opt(&r[3])?,base:econ_real(&r[4])?,meta:econ_opt(&r[5])?,parent:econ_opt(&r[8])?,portion:econ_id(&r[12])?.max(1)};
+        if out.insert(id,m).is_some(){return Err("Duplicate market type".into());}
+    }Ok(out)
+}
+fn econ_recipes(rows:Vec<Vec<String>>)->Result<BTreeMap<u32,Vec<Recipe>>,String>{
+    let mut mats=BTreeMap::<(u32,u32),Parts>::new();let mut prods=BTreeMap::<(u32,u32),Parts>::new();
+    for r in rows{econ_cols(&r,8)?;let bp=econ_id(&r[0])?;let a=econ_id(&r[1])?;if ![1,9].contains(&a){continue;}
+        if r[2]=="material"{mats.entry((bp,a)).or_default().push((econ_id(&r[3])?,econ_real(&r[4])?));}
+        else if r[2]=="product"{prods.entry((bp,a)).or_default().push((econ_id(&r[3])?,econ_real(&r[4])?));}}
+    let mut out=BTreeMap::<u32,Vec<Recipe>>::new();
+    for((bp,a),ps)in prods{for(t,q)in ps{if q>0.0{out.entry(t).or_default().push(Recipe{activity:a,materials:mats.get(&(bp,a)).cloned().unwrap_or_default(),quantity:q});}}}Ok(out)
+}
+fn econ_positive(rows:Vec<Vec<String>>)->Prices{
+    let mut out=BTreeMap::new();for r in rows{match(econ_id(&r[0]),econ_real(&r[1])){(Ok(k),Ok(v))if v>0.0=>{out.insert(k,v);},_=>eprintln!("Skipping invalid authored price/multiplier")}}out
+}
+fn econ_markup(rows:Vec<Vec<String>>,lo:f64,hi:f64)->Result<f64,String>{
+    if rows.len()!=1{return Err("Expected exactly one authored scalar row".into());}
+    let v=econ_real(&rows[0][0])?;if v<lo||v>hi{return Err("Authored scalar out of bounds".into());}Ok(v)
+}
+#[derive(Clone,Copy)]
+struct Quote{value:f64,source:&'static str,floor:f64}
+struct Recursion<T>{memo:BTreeMap<u32,Option<T>>,path:BTreeSet<u32>,cut:bool}
+impl<T> Default for Recursion<T>{fn default()->Self{Self{memo:BTreeMap::new(),path:BTreeSet::new(),cut:false}}}
+struct Oracle{market:BTreeMap<u32,Market>,recipes:BTreeMap<u32,Vec<Recipe>>,materials:BTreeMap<u32,Parts>,pi:BTreeMap<u32,(Parts,f64)>,tax:Prices,mult:Prices,overrides:Prices,salvage:Prices,markup:f64,pi_markup:f64,anchor:f64,prices:Recursion<Quote>,build:Recursion<f64>}
+impl Oracle{
+    fn reference(&mut self,t:u32,d:usize)->Option<f64>{self.price(t,d+1).map(|q|q.value)}
+    fn sum(&mut self,parts:&Parts,d:usize)->Option<f64>{if parts.is_empty(){return None;}let mut total=0.0;for &(t,q)in parts{let p=self.reference(t,d)?;if p<=0.0{return None;}total+=p*q;}Some(total)}
+    fn derive(&mut self,t:u32,d:usize)->Option<(f64,&'static str)>{
+        if let Some(&p)=self.overrides.get(&t){return Some((p,"override"));}
+        for r in self.recipes.get(&t).cloned().unwrap_or_default(){if let Some(v)=self.sum(&r.materials,d){return Some((self.markup*v/r.quantity,if r.activity==9{"reaction"}else{"recipe"}));}}
+        if let Some((ins,q))=self.pi.get(&t).cloned(){
+            if let Some(&tax)=self.tax.get(&t){if !ins.iter().any(|(m,_)|self.pi.contains_key(m)){return Some((self.anchor*tax,"pi"));}}
+            if q>0.0{if let Some(v)=self.sum(&ins,d){return Some((self.pi_markup*v/q,"pi"));}}
+        }
+        let row=self.market.get(&t).cloned().unwrap_or_default();
+        if row.base>0.0{return Some((row.base,"base"));}
+        if let(Some(parent),Some(mult))=(row.parent,row.meta.and_then(|m|self.mult.get(&m).copied())){if let Some(v)=self.reference(parent,d).filter(|p|*p>0.0){return Some((v*mult,"parent"));}}
+        self.salvage.get(&t).map(|&v|(v,"override"))
+    }
+    fn price(&mut self,t:u32,d:usize)->Option<Quote>{
+        if let Some(&q)=self.prices.memo.get(&t){return q;}
+        if d>12||self.prices.path.contains(&t){self.prices.cut=true;return None;}
+        let outer=self.prices.cut;self.prices.cut=false;self.prices.path.insert(t);
+        let got=self.derive(t,d).map(|(value,source)|{
+            let mut floor=0.0;for(m,q)in self.materials.get(&t).cloned().unwrap_or_default(){if m!=t{floor+=self.reference(m,d).unwrap_or(0.0)*q;}}
+            floor/=self.market.get(&t).map(|m|m.portion.max(1)).unwrap_or(1) as f64;
+            Quote{value:value.max(floor),source,floor}
+        });
+        self.prices.path.remove(&t);if !self.prices.cut{self.prices.memo.insert(t,got);}self.prices.cut|=outer;got
+    }
+    fn build_min(&mut self,t:u32,d:usize)->Option<f64>{
+        if let Some(&v)=self.build.memo.get(&t){return v;}
+        if d>12||self.build.path.contains(&t){self.build.cut=true;return None;}
+        let outer=self.build.cut;self.build.cut=false;self.build.path.insert(t);let mut best:Option<f64>=None;
+        for r in self.recipes.get(&t).cloned().unwrap_or_default(){
+            if r.materials.is_empty(){continue;}let factor=if r.activity==1{0.9}else{1.0};let mut total=0.0;let mut valid=true;
+            for(m,q)in r.materials{let Some(p)=self.reference(m,d).filter(|p|*p>0.0)else{valid=false;break;};
+                let unit=self.build_min(m,d+1).map(|v|v.min(p)).unwrap_or(p);total+=q*factor*unit;}
+            if valid{let p=total/r.quantity;best=Some(best.map(|v|v.min(p)).unwrap_or(p));}
+        }
+        self.build.path.remove(&t);if !self.build.cut{self.build.memo.insert(t,best);}self.build.cut|=outer;best
+    }
+}
+fn economy_stage(root:&Path,id:&str)->Result<(),String>{
+    let mut pins=BTreeMap::new();
+    let market=econ_market(stage_input(root,id,"catalogue","types/market.tsv",&mut pins)?)?;
+    let recipes=econ_recipes(stage_input(root,id,"industry","industry/blueprints.tsv",&mut pins)?)?;
+    let mut materials=BTreeMap::<u32,Parts>::new();
+    for r in stage_input(root,id,"catalogue","types/materials.tsv",&mut pins)?{econ_cols(&r,3)?;materials.entry(econ_id(&r[0])?).or_default().push((econ_id(&r[1])?,econ_real(&r[2])?));}
+    let mut pi=BTreeMap::new();let mut tax=Prices::new();
+    for r in stage_input(root,id,"planets","planets/pi-statics.tsv",&mut pins)?{match r.first().map(String::as_str){
+        Some("schematic")=>{econ_cols(&r,6)?;let mut ins=econ_parts(&r[4])?;ins.sort_by_key(|(k,_)|*k);for(t,q)in econ_parts(&r[5])?{pi.entry(t).or_insert((ins.clone(),q));}},
+        Some("taxmult")=>{econ_cols(&r,3)?;let v=econ_real(&r[2])?;if v>0.0{tax.insert(econ_id(&r[1])?,v);}},
+        _=>{}
+    }}
+    let mut tiers=BTreeMap::<u32,u8>::new();
+    for(&t,rs)in &recipes{let t2=market.get(&t).is_some_and(|m|m.meta==Some(2));for r in rs{for &(m,_)in &r.materials{if market.get(&m).is_some_and(|m|m.group==754){*tiers.entry(m).or_default()|=if t2{2}else{1};}}}}
+    let salvage=tiers.into_iter().map(|(id,mask)|(id,match mask{1=>2000.0,3=>6000.0,_=>18000.0})).collect();
+    let mut authored=Vec::new();for i in 0..5{let(rows,hash)=econ_authored(root,i)?;pins.insert(econ_source(i),hash);authored.push(rows);}
+    let mut a=authored.into_iter();
+    let mult=econ_positive(a.next().ok_or("Missing multipliers")?);let overrides=econ_positive(a.next().ok_or("Missing overrides")?);
+    let markup=econ_markup(a.next().ok_or("Missing recipe markup")?,1.0,2.0)?;
+    let pi_markup=econ_markup(a.next().ok_or("Missing PI markup")?,1.0,2.0)?;
+    let anchor=econ_markup(a.next().ok_or("Missing PI anchor")?,0.05,4.0)?;
+    let mut oracle=Oracle{market,recipes,materials,pi,tax,mult,overrides,salvage,markup,pi_markup,anchor,prices:Recursion::default(),build:Recursion::default()};
+    let ids=oracle.market.iter().filter(|(_,m)|m.market.is_some()).map(|(&id,_)|id).collect::<Vec<_>>();let mut rows=Vec::new();
+    for id in ids{if let Some(q)=oracle.price(id,0){let bm=oracle.build_min(id,0);
+        if !q.value.is_finite()||!q.floor.is_finite()||bm.is_some_and(|p|!p.is_finite()){return Err("Non-finite derived price".into());}
+        let m=&oracle.market[&id];rows.push(format!("{id}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",q.value,q.source,q.floor,econ_show(m.cat),m.group,econ_show(m.meta),m.portion,bm.map(|v|v.to_string()).unwrap_or_default()));
+    }}
+    if rows.is_empty(){return Err("No market prices derived".into());}
+    super::semantic_catalogue::stage_rows(root,id,"economy","runtime-economy-preview-1",&["econ"],vec![("econ/prices.tsv","#type_id\tref_price\tsource\tfloor_price\tcategory_id\tgroup_id\tmeta_group_id\tportion_size\tbuild_min",rows)],pins.into_iter())
+}
 fn hex(s:&str,n:usize)->bool{s.len()==n&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
 fn source_name(s:&str)->Result<String,String>{
-    if s==super::semantic_sqlite::MAP_SOURCE||s==super::semantic_dogma::REGION_SOURCE{return Ok(s.to_owned());}
+    if s==super::semantic_sqlite::MAP_SOURCE||s==super::semantic_dogma::REGION_SOURCE||(0..ECON_INPUTS.len()).any(|i|s==econ_source(i)){return Ok(s.to_owned());}
     if s=="en-us"{return Ok("res:/localizationfsd/localization_fsd_en-us.pickle".into());}
     let resource=if s.starts_with("res:/"){s.to_owned()}else{format!("res:/staticdata/{s}.fsdbinary")};
     let Some(rel)=resource.strip_prefix("res:/")else{return Err("Bad source resource".into());};
@@ -95,9 +239,10 @@ fn consolidate(root:&Path,client:&Path,id:&str)->Result<(),String>{
         if !actual.eq_ignore_ascii_case(expected){return Err("Authored region overrides changed since staging".into());}
         matched.insert(super::semantic_dogma::REGION_SOURCE.to_owned());
     }
+    for i in 0..ECON_INPUTS.len(){let key=econ_source(i);if let Some(expected)=sources.get(&key){let(_,actual)=econ_authored(root,i)?;if !actual.eq_ignore_ascii_case(expected){return Err("Authored economy input changed since staging".into());}matched.insert(key);}}
     if matched.len()!=sources.len(){return Err("Source missing from selected client index".into());}
     fs::create_dir(&pending).map_err(|e|e.to_string())?;
-    for dir in ["universe","belts","types","planets","wallet","deploy","moon","skins","fighters","dbuffs","industry","agents","dungeons","npc","stations","cosmetics"]{fs::create_dir(pending.join(dir)).map_err(|e|e.to_string())?;}
+    for dir in ["universe","belts","types","planets","wallet","deploy","moon","skins","fighters","dbuffs","industry","agents","dungeons","npc","stations","cosmetics","econ"]{fs::create_dir(pending.join(dir)).map_err(|e|e.to_string())?;}
     let mut text=String::from("native-builtins-1\nbuild\t3720952\nscope\tbuiltins-and-selected-extensions\npublication\tblocked\n");
     for(rel,(stage,rec)) in &inventory{
         let src=rel_path(stage,rel)?;
@@ -149,6 +294,7 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
     super::semantic_extensions::run(root,client,id)?;
     super::semantic_industry::run(root,client,id)?;
     super::semantic_catalogue::run(root,client,id)?;
+    economy_stage(root,id)?;
     semantic_classic::run_dungeon_resources(root,client,id)?;
     super::semantic_catalogue::run_dungeons(root,client,id)?;
     super::semantic_catalogue::run_npc_stations(root,client,id)?;
@@ -157,16 +303,23 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn economy_reference_rules(){
+        let market=BTreeMap::from([(1,Market{base:100.0,portion:1,..Market::default()}),(2,Market{portion:1,..Market::default()}),(3,Market{base:10.0,portion:2,..Market::default()}),(4,Market{parent:Some(4),meta:Some(2),portion:1,..Market::default()})]);
+        let mut o=Oracle{market,recipes:BTreeMap::from([(2,vec![Recipe{activity:1,materials:vec![(1,4.0)],quantity:2.0}])]),materials:BTreeMap::from([(3,vec![(1,2.0)])]),pi:BTreeMap::new(),tax:Prices::new(),mult:BTreeMap::from([(2,2.0)]),overrides:Prices::new(),salvage:Prices::new(),markup:1.1,pi_markup:1.1,anchor:1.0,prices:Recursion::default(),build:Recursion::default()};
+        let q=o.price(2,0).unwrap();assert!((q.value-220.0).abs()<1e-9);assert_eq!(q.source,"recipe");
+        assert_eq!(o.build_min(2,0),Some(180.0));assert_eq!(o.price(3,0).unwrap().value,100.0);
+        assert!(o.price(4,0).is_none());assert!(!o.prices.memo.contains_key(&4));
+    }
     #[test]fn inventory_coverage_reports_missing_and_extra(){
         let required=BTreeSet::from(["types/a.tsv".to_owned(),"types/b.tsv".to_owned()]);
         let writers=BTreeSet::from(["types/a.tsv".to_owned(),"types/c.tsv".to_owned()]);
         assert_eq!(coverage(&required,&writers),(1,vec!["types/b.tsv".to_owned()],vec!["types/c.tsv".to_owned()]));
-        assert_eq!(writer_inventory().len(),60);
+        assert_eq!(writer_inventory().len(),61);
     }
     #[test]fn source_normalization_and_inventory(){
         assert_eq!(source_name("groups").unwrap(),"res:/staticdata/groups.fsdbinary");
         assert!(source_name("../x").is_err());assert!(source_name("res:/a/../b").is_err());
         let files=SECTIONS.iter().flat_map(|(_,_,f)|f.iter()).copied().collect::<BTreeSet<_>>();
-        assert_eq!(files.len(),60);
+        assert_eq!(files.len(),61);
     }
 }
