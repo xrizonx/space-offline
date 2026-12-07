@@ -209,6 +209,8 @@ def main():
                 import content_pochven as pochven
                 import content_proving as proving
                 import content_geodes as geodes
+                import content_police as police
+                import content_explore as explore
                 from types import SimpleNamespace
                 id=uuid.uuid4().hex
                 native(binary,"semantic-builtins",client,id)
@@ -262,6 +264,16 @@ def main():
                 compare(rows(stage/"mining/geode-candidates.tsv","#"+"\t".join(geodes.CANDIDATES_HEADER)),
                         runtime_skill_rows(content.encode_row(r) for r in candidates),"Geode candidates",
                         lambda a,b:a[:3]==b[:3] and float(a[3])==float(b[3]))
+                typedata=list(content.read_rows(ctx.path("types/typedata.tsv")))
+                compare(rows(stage/"npc/police.tsv","#"+"\t".join(police.HEADER)),
+                        runtime_skill_rows(content.encode_row(r) for r in police.derive(typedata)),"Police forces")
+                compare(rows(stage/"npc/concord.tsv","#"+"\t".join(police.HEADER_ROLES)),
+                        runtime_skill_rows(content.encode_row(r) for r in police.derive_roles(typedata)),"CONCORD roles")
+                compare(rows(stage/"explore/loot.tsv","#"+"\t".join(explore.LOOT_HEADER)),
+                        runtime_skill_rows(content.encode_row(r) for r in explore.derive_loot(*explore.gather(ctx))),
+                        "Exploration loot",lambda a,b:a[:7]==b[:7] and math.isclose(float(a[7]),float(b[7]),rel_tol=1e-12))
+                compare(rows(stage/"explore/site-loot.tsv","#"+"\t".join(explore.SITE_LOOT_HEADER)),
+                        runtime_skill_rows(content.encode_row(r) for r in explore.derive_site_loot(*explore.gather_sites(ctx))),"Exploration site loot")
             elif section=="npc-stations":
                 import content
                 import content_npc as npc

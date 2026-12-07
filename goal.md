@@ -687,3 +687,8 @@ Run 47484680119 succeeded in targeted mode; development release build, package, 
 - [ ] Build #123 was in progress when this cumulative build was prepared; CI and local tests of all twelve added writers remain outstanding. Missing: CONCORD/police, exploration, conquest, faction warfare, store, daily goals. Preserve feature freeze and publication gate. Native manifest, full parity, transactional publication and fresh install are not completed by counting writers.
 
 - [x] Build #123 failed cargo check on three Rust 2024 iterator reference patterns in LP filters; add explicit outer reference patterns, retaining the same selection logic. Cumulative successor includes the seven L7.34 writers. CI and live qualification pending.
+
+### L7.35 cumulative police/exploration conversion
+
+- [x] Source: exact faction police prefixes and CONCORD role names, exploration can classification, legacy loot weights and item pools, BPC/rig selection, ancient datacores, site-specific capital components and pirate condensers, AEGIS and Sleeper Cache rules. Receipt-verified dependencies, deterministic outputs, synthetic tests and independent legacy comparisons. 77/90 writer target, 13 remaining (6 conquest, 4 FW, 2 store, 1 daily goals).
+- [ ] CI and live verification of 16 additional writers after baseline #122; #123 failed Rust 2024 binding rules, corrected in predecessor. Full native manifest/publication still blocked. No new unrelated features.

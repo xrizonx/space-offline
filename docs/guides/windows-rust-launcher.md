@@ -276,3 +276,6 @@ Operator confirmed #122 consolidated all 61 native files, including 11,023 refer
 
 ### L7.34 combined registered sections
 Native core stage adds wormhole sites/Sleepers, Pochven Triglavians, proving matches/rewards and geode picks/candidates. Authored wormhole names must resolve; local geode picks are optional but their presence and checksum are bound to consolidation. No geodes are selected when picks are empty (legacy behavior). 73/90 source target. Live verification and parity remain outstanding; publication blocked.
+
+### L7.35 police and exploration conversion
+Native core stage adds police forces, CONCORD roles, exploration general pools and site-specific loot following authored legacy selection and weighting. 77/90 source writer target. Full source parity and Windows live acceptance pending. No active publication.

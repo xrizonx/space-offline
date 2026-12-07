@@ -3,7 +3,7 @@
 //! additional sections. Never write MANIFEST.tsv or out/content here.
 use std::{collections::{BTreeMap,BTreeSet},fs::{self,File,OpenOptions},io::{Read,Write},path::Path};
 use super::{unlinked,fresh,bundle_verify::{rel_path,file_rows},semantic_classic,semantic_taxonomy};
-const SECTIONS:[(&str,&str,&[&str]);19]=[
+const SECTIONS:[(&str,&str,&[&str]);21]=[
     ("universe","runtime-universe-preview-1",&["universe/regions.tsv","universe/constellations.tsv","universe/centers.tsv","universe/systems.tsv","universe/system-effects.tsv","universe/celestials.tsv","universe/dock-locators.tsv"]),
     ("belts","runtime-belts-preview-1",&["belts/rocks.tsv"]),
     ("types","runtime-types-preview-1",&["types/typedata.tsv"]),
@@ -22,7 +22,9 @@ const SECTIONS:[(&str,&str,&[&str]);19]=[
     ("wormholes","runtime-wormholes-preview-1",&["wormholes/sites.tsv","wormholes/sleepers.tsv"]),
     ("pochven","runtime-pochven-preview-1",&["pochven/triglavians.tsv"]),
     ("proving","runtime-proving-preview-1",&["proving/match_types.tsv","proving/match_rewards.tsv"]),
-    ("geodes","runtime-geodes-preview-1",&["mining/geodes.tsv","mining/geode-candidates.tsv"])
+    ("geodes","runtime-geodes-preview-1",&["mining/geodes.tsv","mining/geode-candidates.tsv"]),
+    ("police","runtime-police-preview-1",&["npc/police.tsv","npc/concord.tsv"]),
+    ("explore","runtime-explore-preview-1",&["explore/loot.tsv","explore/site-loot.tsv"])
 ];
 // Native price oracle, ported from content_econ.py. Inputs are generated
 // in this run, receipt-checked, never read from the active runtime bundle.
@@ -469,6 +471,142 @@ fn geode_stage(root:&Path,client:&Path,id:&str)->Result<(),String>{
         ("mining/geodes.tsv","#type_id\ttier",rows),("mining/geode-candidates.tsv","#type_id\tname\tgroup_id\tvolume",cands)
     ],pins.into_iter())
 }
+// The police rules are exact names/prefixes from content_police.py;
+// no fallback NPC IDs or invented forces.
+fn police_rows(types:&[Vec<String>])->Result<(Vec<String>,Vec<String>),String>{
+    const FORCES:[(&str,u32,&str);7]=[
+        ("Caldari Police",500001,"chatCaldariStatePoliceWarning"),("Minmatar Security",500002,"chatMinmatarRepublicPoliceWarning"),
+        ("Amarr Surveillance",500003,"chatAmarrEmpirePoliceWarning"),("Gallente Police",500004,"chatGallenteFederationPoliceWarning"),
+        ("CONCORD SWAT",500006,"chatDefaultPoliceWarning"),("Ammatar Surveillance",500007,"chatDefaultPoliceWarning"),
+        ("Khanid Surveillance",500008,"chatDefaultPoliceWarning")
+    ];
+    const ROLES:[(&str,&str);7]=[
+        ("CONCORD Police Commander","executioner"),("CONCORD Police Captain","captain"),("CONCORD Police Officer","officer"),
+        ("DED Special Operation Officer","special_frigate"),("DED Special Operation Commander","special_battleship"),
+        ("CONCORD SWAT Officer","swat_frigate"),("CONCORD SWAT Commander","swat_battleship")
+    ];
+    let mut forces=BTreeMap::<u32,(&str,Vec<u32>)>::new();let mut names=BTreeMap::new();
+    for r in types{if r.first().map(String::as_str)!=Some("type"){continue;}econ_cols(r,14)?;
+        let id=econ_id(&r[1])?;let name=r[13].as_str();
+        names.entry(name).and_modify(|old:&mut u32|*old=(*old).min(id)).or_insert(id);
+        if r[2]=="182"{if let Some((_,f,w))=FORCES.iter().find(|(p,_,_)|name.starts_with(p)){
+            forces.entry(*f).or_insert_with(||(*w,vec![])).1.push(id);
+        }}
+    }
+    let police=forces.into_iter().map(|(f,(w,mut ids))|{ids.sort_unstable();format!("{f}\t{w}\t{}",ids.into_iter().map(|n|n.to_string()).collect::<Vec<_>>().join(","))}).collect();
+    let concord=ROLES.iter().filter_map(|(n,r)|names.get(n).map(|id|format!("{r}\t{id}"))).collect();Ok((police,concord))
+}
+fn police_stage(root:&Path,id:&str)->Result<(),String>{
+    let mut pins=BTreeMap::new();let types=stage_input(root,id,"types","types/typedata.tsv",&mut pins)?;
+    let(police,concord)=police_rows(&types)?;
+    super::semantic_catalogue::stage_rows(root,id,"police","runtime-police-preview-1",&["npc"],vec![
+        ("npc/police.tsv","#faction_id\twarning_key\ttype_ids",police),("npc/concord.tsv","#role\ttype_id",concord)
+    ],pins.into_iter())
+}
+struct ExploreType{name:String,hackable:bool,archaeology:bool,rig:bool}
+fn can_kind(t:&ExploreType)->Option<usize>{
+    if !t.hackable{None}else if !t.archaeology{Some(0)}else if t.name.contains("Sleeper")||t.name.contains("Talocan"){Some(2)}else{Some(1)}
+}
+fn exploration_types(rows:Vec<Vec<String>>)->Result<BTreeMap<u32,ExploreType>,String>{
+    let mut out=BTreeMap::new();for r in rows{if r.first().map(String::as_str)!=Some("type"){continue;}econ_cols(&r,14)?;
+        let attrs=econ_parts(&r[12])?.into_iter().collect::<BTreeMap<_,_>>();
+        out.insert(econ_id(&r[1])?,ExploreType{name:r[13].clone(),hackable:attrs.get(&1927).copied().unwrap_or(0.0)>=0.5,
+            archaeology:attrs.get(&182).copied().unwrap_or(0.0) as i64==13278,rig:attrs.contains_key(&1547)});
+    }Ok(out)
+}
+const EXPLORE_KINDS:[&str;3]=["data","relic","ancient"];
+type LootRow=(usize,&'static str,u32,u32,u32,u32,bool,f64);
+fn explore_rows(market:&BTreeMap<u32,Market>,prices:&Prices,types:&BTreeMap<u32,ExploreType>,products:&BTreeMap<u32,u32>)->Vec<String>{
+    let mut rows=Vec::<LootRow>::new();
+    let value=|t:u32|prices.get(&t).copied().unwrap_or_else(||market.get(&t).map(|m|m.base).unwrap_or(0.0));
+    let name=|t:u32|types.get(&t).map(|t|t.name.as_str()).unwrap_or("");
+    let mut salvage=Vec::new();
+    let mut push=|k,cls,t,w,lo,hi,copy|rows.push((k,cls,t,w,lo,hi,copy,value(t)));
+    for(&t,m)in market{if !m.published{continue;}
+        match m.group{
+            333=>{if !["Takmahl","Sleeper","Talocan","Yan Jung","Jove","Civilian","Subsystems","Triglavian","Upwell"].iter().any(|s|name(t).contains(s)){push(0,"datacore",t,40,1,3,false);}
+                if name(t).contains("Subsystems Engineering"){push(2,"t3_datacore",t,20,1,3,false);}},
+            1304=>push(0,"decryptor",t,15,1,1,false),716=>push(0,"data_interface",t,10,1,1,false),
+            754=>{push(1,"salvage",t,60,1,5,false);salvage.push(t);},
+            966=>push(2,"ancient_salvage",t,70,1,6,false),_=>{}
+        }
+        if m.cat==Some(16)&&value(t)>0.0&&value(t)<=1_000_000.0{push(0,"filler",t,15,1,1,false);}
+        if m.cat==Some(34){push(2,"t3_relic",t,30,1,1,false);}
+    }
+    salvage.sort_by(|a,b|value(*a).total_cmp(&value(*b)).then(a.cmp(b)));
+    for &t in &salvage[..salvage.len()/3]{push(1,"relic_component",t,15,2,8,false);}
+    for(&bp,&product)in products{
+        if let(Some(b),Some(p))=(market.get(&bp),market.get(&product)){
+            if !b.published||!p.published||!p.meta.is_none_or(|m|m==1)||!p.tech.is_none_or(|m|m==1)||!matches!(p.cat,Some(7|8)){continue;}
+            if p.cat==Some(7)&&types.get(&product).is_some_and(|t|t.rig){push(1,"rig_bpc",bp,25,1,10,true);}else{push(0,"bpc",bp,20,1,10,true);}
+        }
+    }
+    rows.sort_by_key(|r|(r.0,r.1,r.2));
+    let mut out=rows.into_iter().map(|(k,c,t,w,lo,hi,copy,v)|format!("{}\t{c}\t{t}\t{w}\t{lo}\t{hi}\t{}\t{v}",EXPLORE_KINDS[k],u8::from(copy))).collect::<Vec<_>>();
+    let mut cans=types.iter().filter_map(|(&t,r)|can_kind(r).map(|k|(k,t))).collect::<Vec<_>>();cans.sort_unstable();
+    out.extend(cans.into_iter().map(|(k,t)|format!("{}\tcan\t{t}\t0\t0\t0\t0\t0",EXPLORE_KINDS[k])));out
+}
+fn site_loot_rows(dungeons:&BTreeMap<u32,(Option<u32>,u32)>,cans:&BTreeMap<u32,BTreeSet<u32>>,types:&BTreeMap<u32,ExploreType>,factions:&BTreeMap<u32,String>)->Vec<String>{
+    let mut ids=BTreeMap::new();for(&t,r)in types{ids.entry(r.name.as_str()).or_insert(t);}
+    let name=|t:u32|types.get(&t).map(|r|r.name.as_str()).unwrap_or("");
+    let mut rows=BTreeSet::<(u32,u32,u32,u32,u32,u32,&str)>::new();
+    let mut caches=BTreeMap::new();
+    let empty=BTreeSet::new();
+    for(&d,&(f,diff))in dungeons{
+        let cs=cans.get(&d).unwrap_or(&empty);
+        let named=cs.iter().map(|&t|(name(t),t)).collect::<Vec<_>>();
+        let has=|s:&str|named.iter().any(|(n,_)|*n==s);
+        let find=|s:&str|named.iter().find(|(n,_)|*n==s).map(|(_,t)|*t);
+        let pirate=f.and_then(|f|factions.get(&f)).map(String::as_str);
+        let variant=match pirate{
+            Some("Guristas Pirates")=>Some("AG-Composite Molecular Condenser"),
+            Some("Angel Cartel")=>Some("AV-Composite Molecular Condenser"),
+            Some("Blood Raider Covenant"|"Sansha's Nation")=>Some("LM-Composite Molecular Condenser"),
+            Some("Serpentis")=>Some("CV-Composite Molecular Condenser"),_=>None};
+        let mut add=|can,item,ppm,bands|{if let Some(&t)=ids.get(item){rows.insert((d,can,t,ppm,1,1,bands));}};
+        if let Some(vault)=find("AEGIS Security Vault"){
+            add(vault,"Electro-Neural Signaller",1_000_000,"");add(vault,"Enhanced Electro-Neural Signaller",100_000,"");continue;
+        }
+        if let Some(v)=variant{
+            if ["Secure Depot","Secure Lab","Secure Databank","Secure Mainframe","Secure Vault"].iter().any(|s|has(s)){
+                let frame=find("Secure Mainframe");
+                for item in ["Counter-Subversion Sensor Array","Meta-Molecular Combiner","Nanoscale Filter Plate","Nano Regulation Gate"]{
+                    add(frame.unwrap_or(0),item,if frame.is_some(){50_000}else{5_000},"");
+                }
+                add(0,v,30_000,"");continue;
+            }
+        }
+        let depots=cs.iter().copied().filter(|&t|name(t).ends_with("Storage Depot")).collect::<Vec<_>>();
+        if !depots.is_empty(){caches.insert(d,(diff,depots));continue;}
+        if let Some(v)=variant{if cs.iter().any(|t|types.get(t).and_then(can_kind)==Some(0)){add(0,v,5_000,"hl");}}
+    }
+    let top=caches.values().map(|(d,_)|*d).max().unwrap_or(0);let low=caches.values().map(|(d,_)|*d).min().unwrap_or(0);
+    if let Some(&item)=ids.get("Isotropic Deposition Guide"){
+        for(d,(diff,depots))in caches{for t in depots{let ppm=if top>low&&diff==top&&name(t)=="Pristine Storage Depot"{1_000_000}else{30_000};rows.insert((d,t,item,ppm,1,1,""));}}
+    }
+    rows.into_iter().map(|(d,c,t,p,l,h,b)|format!("{d}\t{c}\t{t}\t{p}\t{l}\t{h}\t{b}")).collect()
+}
+fn exploration_stage(root:&Path,id:&str)->Result<(),String>{
+    let mut pins=BTreeMap::new();
+    let market=econ_market(stage_input(root,id,"catalogue","types/market.tsv",&mut pins)?)?;
+    let prices=derived_prices(root,id,&mut pins)?;
+    let types=exploration_types(stage_input(root,id,"types","types/typedata.tsv",&mut pins)?)?;
+    let mut products=BTreeMap::new();
+    for r in stage_input(root,id,"industry","industry/blueprints.tsv",&mut pins)?{econ_cols(&r,8)?;if r[1]=="1"&&r[2]=="product"{products.entry(econ_id(&r[0])?).or_insert(econ_id(&r[3])?);}}
+    let mut dungeons=BTreeMap::new();
+    for r in stage_input(root,id,"dungeon-geometry","dungeons/dungeons.tsv",&mut pins)?{econ_cols(&r,9)?;dungeons.insert(econ_id(&r[0])?,(econ_opt(&r[2])?,econ_opt(&r[3])?.unwrap_or(0)));}
+    let mut cans=BTreeMap::<u32,BTreeSet<u32>>::new();
+    for r in stage_input(root,id,"dungeon-geometry","dungeons/objects.tsv",&mut pins)?{
+        if r.len()<4{return Err("Invalid dungeon object dependency".into());}
+        let t=econ_id(&r[3])?;if types.get(&t).is_some_and(|t|t.hackable){cans.entry(econ_id(&r[0])?).or_default().insert(t);}
+    }
+    let mut factions=BTreeMap::new();for r in stage_input(root,id,"npc-stations","npc/factions.tsv",&mut pins)?{econ_cols(&r,20)?;factions.insert(econ_id(&r[0])?,r[18].clone());}
+    let loot=explore_rows(&market,&prices,&types,&products);let site=site_loot_rows(&dungeons,&cans,&types,&factions);
+    super::semantic_catalogue::stage_rows(root,id,"explore","runtime-explore-preview-1",&["explore"],vec![
+        ("explore/loot.tsv","#kind\tclass\ttype_id\tweight\tqty_min\tqty_max\tcopy\tvalue",loot),
+        ("explore/site-loot.tsv","#dungeon_id\tcan_type_id\ttype_id\tchance_ppm\tqty_min\tqty_max\tbands",site)
+    ],pins.into_iter())
+}
 fn hex(s:&str,n:usize)->bool{s.len()==n&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
 fn source_name(s:&str)->Result<String,String>{
     if s==super::semantic_sqlite::MAP_SOURCE||s==super::semantic_dogma::REGION_SOURCE||s==LOCAL_GEODE_SOURCE||(0..ECON_INPUTS.len()).any(|i|s==econ_source(i)){return Ok(s.to_owned());}
@@ -552,7 +690,7 @@ fn consolidate(root:&Path,client:&Path,id:&str)->Result<(),String>{
     if let Some(expected)=sources.get(LOCAL_GEODE_SOURCE){let(_,actual)=local_geode_picks(root)?;if &actual!=expected{return Err("Local geode picks changed during staging".into());}matched.insert(LOCAL_GEODE_SOURCE.into());}
     if matched.len()!=sources.len(){return Err("Source missing from selected client index".into());}
     fs::create_dir(&pending).map_err(|e|e.to_string())?;
-    for dir in ["universe","belts","types","planets","wallet","deploy","moon","skins","fighters","dbuffs","industry","agents","dungeons","npc","stations","cosmetics","econ","salvage","mutators","wormholes","pochven","proving","mining"]{fs::create_dir(pending.join(dir)).map_err(|e|e.to_string())?;}
+    for dir in ["universe","belts","types","planets","wallet","deploy","moon","skins","fighters","dbuffs","industry","agents","dungeons","npc","stations","cosmetics","econ","salvage","mutators","wormholes","pochven","proving","mining","explore"]{fs::create_dir(pending.join(dir)).map_err(|e|e.to_string())?;}
     let mut text=String::from("native-builtins-1\nbuild\t3720952\nscope\tbuiltins-and-selected-extensions\npublication\tblocked\n");
     for(rel,(stage,rec)) in &inventory{
         let src=rel_path(stage,rel)?;
@@ -616,11 +754,21 @@ pub(super) fn run(root:&Path,client:&Path,id:&str)->Result<(),String>{
     let(rows,pins)=super::semantic_dogma::proving_rows(client)?;
     super::semantic_catalogue::stage_rows(root,id,"proving","runtime-proving-preview-1",&["proving"],rows,pins.into_iter())?;
     geode_stage(root,client,id)?;
+    police_stage(root,id)?;
+    exploration_stage(root,id)?;
     consolidate(root,client,id)
 }
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn police_and_exploration_reference_rules(){
+        let mut t=vec![String::new();14];t[0]="type".into();t[1]="123".into();t[2]="182".into();t[13]="CONCORD SWAT Officer".into();
+        let(p,c)=police_rows(&[t]).unwrap();assert_eq!(p,vec!["500006\tchatDefaultPoliceWarning\t123"]);assert_eq!(c,vec!["swat_frigate\t123"]);
+        let mut types=BTreeMap::new();
+        types.insert(1,ExploreType{name:"Sleeper Relic".into(),hackable:true,archaeology:true,rig:false});
+        assert_eq!(can_kind(&types[&1]),Some(2));
+        assert_eq!(explore_rows(&BTreeMap::new(),&Prices::new(),&types,&BTreeMap::new()),vec!["ancient\tcan\t1\t0\t0\t0\t0\t0"]);
+    }
     #[test]fn wormhole_and_pochven_reference_rules(){
         assert_eq!(sleeper_class(984),Some(("Cruiser","awakened")));assert_eq!(trig_class(419),Some("BattleCruiser"));
         let row=|id:&str,arch:&str,mid:&str|vec![id.into(),arch.into(),"500021".into(),"3".into(),"".into(),"".into(),"".into(),mid.into()];
@@ -649,12 +797,12 @@ mod tests{
         let required=BTreeSet::from(["types/a.tsv".to_owned(),"types/b.tsv".to_owned()]);
         let writers=BTreeSet::from(["types/a.tsv".to_owned(),"types/c.tsv".to_owned()]);
         assert_eq!(coverage(&required,&writers),(1,vec!["types/b.tsv".to_owned()],vec!["types/c.tsv".to_owned()]));
-        assert_eq!(writer_inventory().len(),73);
+        assert_eq!(writer_inventory().len(),77);
     }
     #[test]fn source_normalization_and_inventory(){
         assert_eq!(source_name("groups").unwrap(),"res:/staticdata/groups.fsdbinary");
         assert!(source_name("../x").is_err());assert!(source_name("res:/a/../b").is_err());
         let files=SECTIONS.iter().flat_map(|(_,_,f)|f.iter()).copied().collect::<BTreeSet<_>>();
-        assert_eq!(files.len(),73);
+        assert_eq!(files.len(),77);
     }
 }
